@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.37 — 2026-11-28
 
-- **Shipped:** — · — · TattooAI/provider-apis · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Shipped:** [#99](https://github.com/tattooinmtl/omni/pull/99) · 643de82 · TattooAI/provider-apis · session fdbf92f2-27de-4fdf-a1cb-42da54823403
 - **Anthropic's Messages API, spoken natively** (new
   `src/core/provider-anthropic.mjs`). A provider with `"api": "anthropic"`
   is sent `/v1/messages` with `x-api-key` and `anthropic-version`, so
