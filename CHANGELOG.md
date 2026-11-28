@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.41 — 2026-11-28
 
-- **Shipped:** — · — · TattooAI/media-generation · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Shipped:** [#103](https://github.com/tattooinmtl/omni/pull/103) · f162fd1 · TattooAI/media-generation · session fdbf92f2-27de-4fdf-a1cb-42da54823403
 - **Image and video generation on cloud providers** (new
   `src/integrations/media-providers.mjs` and `extensions/media-generate.js`,
   on by default).
