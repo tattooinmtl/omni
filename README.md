@@ -789,8 +789,14 @@ gets the code, a model that sees images gets the screenshots, and a fast,
 free model gets the chores. It prefers another provider than yours, so the
 sub-agent runs in parallel instead of sharing your rate limit. If the picked
 model fails, the task reruns on your own model, and that model is left out
-of picks for six hours. `agent_status` shows which model ran and why. Your
-conversation stays on its own model the whole time and takes the result.
+of picks for six hours, or for good when the provider says it is gone (end
+of life, or no such model). Models on a local server (llama.cpp, Ollama) are
+picked only when they are your own model or `"allowLocal": true` is set.
+`agent_status` shows which model ran and why. Your conversation stays on its
+own model the whole time and takes the result.
+
+A sub-agent gets 40 steps (`"maxSteps"` changes it). One that runs out says
+so, so a cut-off progress note isn't taken for its answer.
 
 Steer it in `settings.json`:
 
@@ -925,6 +931,11 @@ Shift+Tab cycles the mode; the prompt box shows which one is on.
 | `accept-edits` | file edits run without asking; shell commands still follow your settings |
 | `plan` | read-only: the agent investigates, then shows you a plan to approve |
 | `auto` | nothing asks, except high-risk shell commands (`/mode auto` confirms first) |
+
+High-risk shell commands include recursive deletes, Registry, firewall and
+boot changes, scheduled tasks and services, and writing into Omni's own
+install or home (its extensions, `omni.config.json`, settings and keys) from
+another folder. They always ask, and a run with no one to ask refuses them.
 
 No mode overrides a `deny`. In plan mode, reads, searches and read-only shell
 commands (`git status`, `ls`, `rg`, …) run; anything else is refused. When the

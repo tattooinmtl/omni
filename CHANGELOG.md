@@ -8,6 +8,34 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.44 — 2026-11-28
+
+- **Shipped:** — · — · TattooAI/subagent-pick-fixes · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Fixes from a full end-to-end build run** (a one-page site with copy and
+  review sub-agents, a commit, and a GitHub repo step, driven headless on
+  minimax.io/m3.1-flash).
+- **The shell can no longer write into Omni's own install or home** from
+  another folder. In a 3.6.19 run, create_tool (no one to confirm) and
+  write_file (outside the workspace) both refused, and the agent then
+  copied its own extension into the install and registered it in
+  omni.config.json with run_shell. Such a command is now high risk
+  (touchesOmniInstall in src/tools/index.mjs): it asks, and a run with no
+  one to ask refuses it. Reading the install, stream redirects, and working
+  on Omni itself (the workspace inside the install) are unaffected.
+- **Automatic model choice:**
+  - A model the provider says is gone (410, end of life, no such model) is
+    kept in subagent-models.json as gone and left out of every pick, not
+    just for six hours. The run's first pick, nvidia/qwen3.5-397b, had
+    reached end of life; the rerun on the session's model saved the task.
+  - Models on a local server are picked only when they are the session's,
+    or with subagents.allowLocal. A key on the provider no longer makes a
+    local llama.cpp or Ollama server count as running.
+- **Sub-agents get 40 steps instead of 20** (subagents.maxSteps changes it),
+  and one that runs out says so at the top of its result: in the run, a
+  reviewer stopped at 20 and its last progress line read like its answer.
+- tests/model-choice.test.mjs covers the gone and local rules and the
+  install guard.
+
 ## 3.6.43 — 2026-11-28
 
 - **Shipped:** [#105](https://github.com/tattooinmtl/omni/pull/105) · bc2f9ec · TattooAI/subagent-model-choice · session fdbf92f2-27de-4fdf-a1cb-42da54823403

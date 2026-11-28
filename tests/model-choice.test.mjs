@@ -71,6 +71,17 @@ await ok("only models that can run right now are considered", () => {
   assert.equal(r("other/big-coder-pro").ready, true);
   assert.match(r("nokey/claude-opus-9").why, /no key/);
   assert.match(r("local/coder").why, /local server/);
+  s.providers.local.apiKey = "sk-local";
+  assert.match(r("local/coder").why, /local server/, "a key doesn't make a local server known to be up");
+  s.subagents = { allowLocal: true };
+  assert.equal(r("local/coder").ready, true, "subagents.allowLocal lets it be picked");
+  delete s.subagents;
+  const gone = { "other/big-coder-pro": { ok: 0, fail: 1, gone: true, lastFail: new Date(Date.now() - 30 * 86400_000).toISOString(), lastError: "Provider 410 Gone: The model has reached its end of life" } };
+  assert.match(r("other/big-coder-pro", { outcomes: gone }).why, /the provider says it is gone \(Provider 410 Gone/, "a gone model sits out for good, not just six hours");
+  assert.equal(mc.isGoneError("Provider 400 Bad Request: model foo does not exist"), true);
+  assert.equal(mc.isGoneError("Provider 410 Gone: end of life"), true);
+  assert.equal(mc.isGoneError("Provider 429 Too Many Requests"), false);
+  assert.equal(mc.isGoneError("Provider 500 Internal Server Error"), false);
   assert.match(r("other/tiny-8k").why, /too small/);
   coolDown("other", null, "rate-limit", { retryAfter: Date.now() + 60_000 });
   assert.match(r("other/big-coder-pro").why, /cooling down/);
@@ -153,6 +164,10 @@ try {
   };
   s.defaultModel = "mockhome/plain-chat";
   s.fallback = { enabled: false };
+  s.subagents = { allowLocal: true }; // the mock providers are on 127.0.0.1
+  await saveSettings(s);
+  // Loading merges the shipped models back in; only the mocks may be picked.
+  s.subagents.avoid = Object.keys((await loadSettings()).models).filter((k) => !k.startsWith("mock"));
   await saveSettings(s);
 } catch (e) { console.log("setup failed:", e); fail++; }
 
@@ -168,8 +183,9 @@ await ok("a picked model that fails: the task reruns on the session's model, and
   assert.deepEqual(seen, ["broken-coder-pro", "plain-chat"]);
   const out = mc.readOutcomes(home);
   assert.equal(out["mockother/broken-coder-pro"].fail, 1);
+  assert.equal(out["mockother/broken-coder-pro"].gone, true, "'does not exist' marks it gone");
   const again = await runTool("spawn_agent", { prompt: "Refactor src/app.mjs and fix the bug in the tests" });
-  assert.match(again, /on model mockhome\/plain-chat/, "the failed model is left out next time");
+  assert.match(again, /on model mockhome\/plain-chat/, `the failed model is left out next time: ${again}`);
   await waitDone(/spawned (A\d+)/.exec(again)[1]);
 });
 
@@ -181,6 +197,28 @@ await ok("model:'session' and an explicit model are used as given", async () => 
   await waitDone(/spawned (A\d+)/.exec(a)[1]);
   const stB = await waitDone(/spawned (A\d+)/.exec(b)[1]);
   assert.match(stB, /\[error\]/, "an explicit model that fails is not silently swapped");
+});
+
+await ok("the shell can't write into Omni's install or home from another folder", async () => {
+  const { touchesOmniInstall, commandRisk } = await import(u("tools/index.mjs"));
+  const install = "C:\\Tools\\omni";
+  const opts = { cwd: "C:\\work\\site", installRoot: install, home: "C:\\Users\\me\\.omni-home" };
+  // What the agent actually ran when create_tool and write_file refused it.
+  assert.equal(touchesOmniInstall(`$root = 'C:\\Tools\\omni'; Copy-Item .staging\\image-generate.js "$root\\extensions\\image-generate.js"`, opts), true);
+  assert.equal(touchesOmniInstall(`Set-Content C:/Tools/omni/omni.config.json $json`, opts), true);
+  assert.equal(touchesOmniInstall(`echo x > "C:\\Users\\me\\.omni-home\\settings.json"`, opts), true);
+  assert.equal(touchesOmniInstall(`node -e "require('fs').writeFileSync('C:\\\\Tools\\\\omni\\\\x.js','')"`, opts), true);
+  // Reading it, redirecting streams, a sibling folder, or working on Omni itself are fine.
+  assert.equal(touchesOmniInstall(`Get-Content C:\\Tools\\omni\\src\\core\\agent.mjs | Select-String spawn 2>&1`, opts), false);
+  assert.equal(touchesOmniInstall(`Copy-Item a C:\\Tools\\omni-backup\\a`, opts), false);
+  assert.equal(touchesOmniInstall(`Copy-Item a C:\\Tools\\omni\\extensions\\a.js`, { ...opts, cwd: "C:\\Tools\\omni" }), false);
+  assert.equal(touchesOmniInstall(`Copy-Item a b`, opts), false);
+  // Through commandRisk with the real install: high risk, so it needs the user.
+  const { INSTALL_ROOT } = await import(u("paths.mjs"));
+  const prev = process.cwd();
+  process.chdir(os.tmpdir());
+  try { assert.match(commandRisk(`Copy-Item x.js "${INSTALL_ROOT}\\extensions\\x.js"`).reason, /Omni's own install/); }
+  finally { process.chdir(prev); }
 });
 
 server.close();
