@@ -259,6 +259,20 @@ A provider that sends no reply within 120 s counts as down. Local servers
 `settings.json` is written, and key-shaped strings are redacted from session
 logs.
 
+**Profiles.** A profile is a separate Omni home on the same PC, for example
+one for work and one for your own projects. Each has its own settings and
+keys, memory, sessions, schedule and inbox:
+
+```powershell
+omni --profile work                        # run with the "work" profile (made on first use)
+omni profile list                          # the profiles, and which one is in use
+omni profile create work --copy-settings   # start from a copy of your settings and keys
+omni profile delete work --yes             # remove it for good
+```
+
+A profile lives in `<home>/profiles/<name>`. `/profile` shows which one a
+session uses. A job you `/schedule` under a profile runs under it.
+
 ## Providers
 
 Shipped presets: `xkiro` (default), `nvidia`, `minimax.io`, `agnes`, `atria`,

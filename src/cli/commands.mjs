@@ -18,6 +18,7 @@ import {
 } from "../core/config.mjs";
 import { runTool, tools, refreshAgentCatalog } from "../tools/index.mjs";
 import { offeredTools } from "../core/tool-deferral.mjs";
+import { listProfiles } from "../core/profiles.mjs";
 import { contextBreakdown, formatBreakdown } from "../core/context-breakdown.mjs";
 import { estimateTokens, getLastThinking, steeringMessage } from "../core/agent.mjs";
 import {
@@ -951,6 +952,18 @@ export const COMMANDS = [
       } else {
         errorLine("usage: /perm            (list)  |  /perm <tool|*> <allow|deny|ask>  |  /perm <tool> clear");
       }
+    },
+  },
+  {
+    name: "profile", aliases: ["profiles"], usage: "/profile", category: "Agent",
+    summary: "which profile (separate settings, keys, memory, sessions) this session uses, and the others",
+    handler: () => {
+      const cur = process.env.OMNI_PROFILE || null;
+      infoLine(`this session: ${cur ? `profile ${cur}` : "the default profile"} (${HOME})`);
+      const list = listProfiles();
+      if (list.length) for (const p of list) infoLine(`  ${p.name === cur ? "*" : " "} ${p.name}${p.configured ? "" : " (not set up yet)"}`);
+      else infoLine("  no other profiles yet");
+      infoLine("start one with: omni --profile <name>  (made on first use; omni profile create <name> --copy-settings copies your settings and keys)");
     },
   },
   {

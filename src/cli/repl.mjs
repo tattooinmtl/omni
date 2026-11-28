@@ -161,6 +161,7 @@ export function isInterruptKey(chunk) {
 
 export async function startRepl(ctx, { resumeMode = false } = {}) {
   banner(ctx.model.key);
+  if (process.env.OMNI_PROFILE) infoLine(`profile: ${process.env.OMNI_PROFILE} (${process.env.OMNI_HOME})`);
   // Cache-only, instant — never delays startup. Refreshes in the background
   // for next time (see integrations/update-check.mjs) if the cache is stale.
   const notice = updateNotice();
