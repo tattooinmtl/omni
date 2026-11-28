@@ -12,3 +12,7 @@ site/downloads/ export-ignore
 agent/ export-ignore
 router/__pycache__/ export-ignore
 *.pyc export-ignore
+
+# Shell scripts run on Linux and macOS: a CRLF checkout on Windows would break
+# them there ($'\r': command not found), so they always keep LF.
+*.sh text eol=lf

@@ -124,6 +124,21 @@ safe: your `.env` and `agent/settings.json` are never overwritten.
 .\install\install.ps1 -Force       # resync every file from GitHub
 ```
 
+**Linux and macOS.** [`install/install.sh`](install/install.sh) does the same
+with bash. Node.js 20+ is needed, and git is recommended:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tattooinmtl/omni/main/install/install.sh | bash
+~/.omni/install/install.sh             # later: update in place (--no-update, --force as above)
+```
+
+It installs to `~/.omni` (`--dir` to change it) and puts an `omni` launcher in
+`~/.local/bin` (`--bin-dir`), with no `sudo` and no `npm link`; it says so if
+that folder isn't on your `PATH`. Without git it syncs the branch archive and
+keeps `agent/`, `.env` and `vendor/`. The runtime pack and llama.cpp
+downloads are Windows-only, so on Linux and macOS install ripgrep, fd, jq,
+ffmpeg and llama.cpp with your package manager.
+
 The installer refuses to move a checkout with uncommitted changes to files the
 update also changes, or one with commits that exist nowhere on the remote. It
 names them and stops rather than losing work. Edits to files the update leaves

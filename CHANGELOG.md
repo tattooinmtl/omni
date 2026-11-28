@@ -8,6 +8,35 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.40 — 2026-11-28
+
+- **Shipped:** — · — · TattooAI/unix-installer · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **A Linux and macOS installer** (new `install/install.sh`, bash 3.2+),
+  the counterpart of `install/install.ps1`, with the same rules:
+  - **Updating:** clone, or fast-forward only. An uncommitted edit to a file
+    the update also changes stops it (edits elsewhere are kept), and so do
+    local commits that aren't on the remote. `--no-update` only reports, and
+    `--force` overrides.
+  - **Without git**, it syncs GitHub's branch archive (or
+    `OMNI_ARCHIVE_URL`) and keeps `agent/`, `.env` and `vendor/`.
+  - **Setup:** it checks `install/required-files.json`, runs
+    `scripts/setup.mjs` (`--with-router` too), and writes an `omni` launcher
+    to `~/.local/bin` (`--bin-dir`), with no sudo or `npm link`. A file that
+    isn't Omni's launcher is never overwritten, and it prints the line to
+    add when the folder isn't on `PATH`.
+  - It records `.setup-version`, and says plainly when the installed version
+    isn't the branch's.
+  - **Settings:** `--dir`/`OMNI_INSTALL_DIR`, `--branch`/`OMNI_BRANCH`,
+    `OMNI_REPO_URL` for a mirror. It refuses an existing folder that isn't
+    an Omni install.
+- `.gitattributes`: `*.sh text eol=lf`, so a Windows checkout can't give the
+  script CRLF line endings that break it on Linux and macOS. It is committed
+  executable.
+- New `tests/unix-installer.test.mjs` (8 checks), run for real with Git's
+  bash against a local git repo standing in for GitHub: a fresh install and
+  its launcher, nothing to do, `--no-update`, a fast-forward, both refusals,
+  an archive refresh that keeps your files, and bad input.
+
 ## 3.6.39 — 2026-11-28
 
 - **Shipped:** [#101](https://github.com/tattooinmtl/omni/pull/101) · 3159c8a · TattooAI/kanban · session fdbf92f2-27de-4fdf-a1cb-42da54823403
