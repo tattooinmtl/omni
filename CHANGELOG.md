@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.38 — 2026-11-28
 
-- **Shipped:** — · — · TattooAI/execute-code · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Shipped:** [#100](https://github.com/tattooinmtl/omni/pull/100) · f49cb8b · TattooAI/execute-code · session fdbf92f2-27de-4fdf-a1cb-42da54823403
 - **`execute_code`: programs that call Omni's tools** (new
   `extensions/execute-code.js`, on by default).
   - A JavaScript (Node, ES module) program runs in its own process in the
