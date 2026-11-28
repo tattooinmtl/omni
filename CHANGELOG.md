@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.42 — 2026-11-28
 
-- **Shipped:** — · — · TattooAI/github-connection · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Shipped:** [#104](https://github.com/tattooinmtl/omni/pull/104) · a3edc63 · TattooAI/github-connection · session fdbf92f2-27de-4fdf-a1cb-42da54823403
 - **A GitHub connection: the `github` tool** (new `extensions/github.js`, on
   by default), through the GitHub CLI as the account it is logged in with.
   - **No token in Omni:** `gh` keeps it. Every call is `gh` with an argument
