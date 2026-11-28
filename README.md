@@ -780,6 +780,35 @@ The agent can hand a self-contained task to a sub-agent that runs in
 parallel (`spawn_agent`), on another provider if you like, so the two don't
 share a rate limit.
 
+**Picking the model.** Unless the agent names a model, Omni picks one for
+the task. It reads what the task needs (code, looking at screenshots or
+images, careful reasoning, research, writing, a quick chore, or a big read)
+and chooses from the models that can run right now: configured, with a key,
+not cooling down after a rate limit, and not failing lately. A strong coder
+gets the code, a model that sees images gets the screenshots, and a fast,
+free model gets the chores. It prefers another provider than yours, so the
+sub-agent runs in parallel instead of sharing your rate limit. If the picked
+model fails, the task reruns on your own model, and that model is left out
+of picks for six hours. `agent_status` shows which model ran and why. Your
+conversation stays on its own model the whole time and takes the result.
+
+Steer it in `settings.json`:
+
+```json
+"subagents": {
+  "auto": true,
+  "models": { "code": "xkiro/devstral-medium", "quick": "agnes/agnes-2.5-flash" },
+  "avoid": ["openrouter/llama-3-8b"]
+}
+```
+
+`models` pins a model per kind (`code`, `vision`, `reasoning`, `research`,
+`writing`, `quick`, `general`, or `default`); `avoid` keeps models out;
+`"auto": false` runs sub-agents on your model, as before. A model entry can
+say what it is good at with `"strengths": ["code"]` and `"tier": "strong"`
+(or `balanced`, `fast`). Otherwise Omni guesses both from the model's name.
+The agent can pass `model: "session"` to keep a sub-agent on your model.
+
 **Named agents** give a sub-agent a role and limits. Omni ships three:
 
 | Agent | Does | Limits |
@@ -1005,8 +1034,8 @@ brain's own config.
   extension (`git_push`, `git_pull`, `git_fetch`, `git_clone`, `git_branch`,
   `git_checkout`, `git_log`, `git_merge`, `git_rebase`, `git_stash`,
   `git_tag`, …)
-- **Sub-agents:** `spawn_agent` runs a task in parallel, optionally on a
-  different provider or model, as a named agent, or on its own git branch.
+- **Sub-agents:** `spawn_agent` runs a task in parallel, on a model picked
+  for the task (or one you name), as a named agent, or on its own git branch.
   `agent_status` and `stop_agent` manage it; `merge_agent` reviews and merges
   a branch agent's work.
 - **Self-review:** `self_review` sends the task and the diff to an independent,

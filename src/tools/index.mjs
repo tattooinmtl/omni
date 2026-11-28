@@ -13,6 +13,7 @@ import { grep as nodeGrep, findEntries as nodeFind } from "./node-search.mjs";
 import { jqLite, formatJqResult, JqLiteError } from "./jq-lite.mjs";
 import { searchPc, formatPcSearch } from "./pc-search.mjs";
 import { HOME, loadSettings, saveSettings, resolveModel, Session } from "../core/config.mjs";
+import { chooseSubagentModel, recordOutcome, TASK_KINDS } from "../core/model-choice.mjs";
 import { getWorkspaceScope } from "../core/workspace.mjs";
 import { atomicWriteFileSync } from "../core/atomic-write.mjs";
 import {
@@ -1010,7 +1011,8 @@ export const tools = [
         type: "object",
         properties: {
           prompt: { type: "string", description: "Full, self-contained task description for the sub-agent — it has no memory of this conversation." },
-          model: { type: "string", description: "Model key to run it on, e.g. 'agnes/agnes-2.5-flash' or 'nvidia/nemotron-3-ultra-550b-a55b'. Defaults to the model this session is running on if omitted." },
+          model: { type: "string", description: "Model key to run it on, e.g. 'agnes/agnes-2.5-flash'. Omit it (or pass 'auto') and Omni picks one for the task from the models that can run right now (a strong coder for code, one that sees images for screenshots, a fast free one for a quick chore), preferring another provider so it runs in parallel; 'session' keeps it on your own model." },
+          task_kind: { type: "string", enum: TASK_KINDS, description: "Optional: what kind of task it is, when the prompt alone doesn't make it clear. Steers the automatic model choice." },
           name: { type: "string", description: "Optional short label shown in agent_status." },
           agent: { type: "string", description: "Run it as a named agent (its role, tool limits and model come from the definition). Available agents are listed in this tool's description." },
           isolation: {
@@ -2535,8 +2537,8 @@ export const impl = {
     return clip(fresh || `(input sent to ${id}; no new output yet)`);
   },
 
-  spawn_agent({ prompt, model, name, agent, isolation }, context) {
-    return spawnSubAgent({ prompt, model, name, agent, isolation, permissions: context?.permissions, confirmTool: context?.confirmTool });
+  spawn_agent({ prompt, model, name, agent, isolation, task_kind }, context) {
+    return spawnSubAgent({ prompt, model, name, agent, isolation, task_kind, permissions: context?.permissions, confirmTool: context?.confirmTool });
   },
 
   merge_agent(args) {
@@ -3367,7 +3369,25 @@ function childMode() {
   return m === "plan" ? "plan" : m === "auto" ? "auto" : "accept-edits";
 }
 
-function spawnSubAgent({ prompt, model, name, agent: agentName, isolation, permissions = null, confirmTool = null }) {
+// The model a sub-agent runs on: one it was given, its agent definition's,
+// or (no model, or model:"auto") one picked for the task from the models
+// that can run right now (core/model-choice.mjs). model:"session" keeps it
+// on the session's own model. -> { key, auto, why, sessionKey }
+async function subAgentModel(prompt, model, agent, kind) {
+  const asked = model ? String(model).trim() : "";
+  const settings = _sessionCtx?.settings || await loadSettings();
+  const sessionKey = _sessionCtx?.model?.key || settings.defaultModel;
+  if (asked && !/^(auto|session|same)$/i.test(asked)) return { key: asked, auto: false, why: null };
+  if (/^(session|same)$/i.test(asked)) return { key: sessionKey, auto: false, why: null };
+  if (agent?.model && !asked) return { key: agent.model, auto: false, why: null };
+  let sessionModel = _sessionCtx?.model || null;
+  if (!sessionModel) { try { sessionModel = resolveModel(settings, sessionKey); } catch { sessionModel = null; } }
+  const pick = chooseSubagentModel(prompt, settings, { sessionModel, kind });
+  if (!pick) return { key: sessionKey, auto: false, why: null };
+  return { key: pick.key, auto: true, why: pick.why, sessionKey };
+}
+
+async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation, task_kind = null, permissions = null, confirmTool = null }) {
   if (!prompt || !String(prompt).trim()) throw new Error("prompt is required");
   let agent = null;
   if (agentName) {
@@ -3377,13 +3397,16 @@ function spawnSubAgent({ prompt, model, name, agent: agentName, isolation, permi
   }
   const mode = isolation ? String(isolation).toLowerCase() : agent?.isolation || "shared";
   if (mode !== "shared" && mode !== "worktree") throw new Error('isolation must be "shared" or "worktree"');
+  const choice = await subAgentModel(prompt, model, agent, task_kind);
   const id = `A${String(nextAgentId++).padStart(3, "0")}`;
   const rec = {
     id,
     name: name || (agent ? `${agent.name}: ` : "") + String(prompt).slice(0, 60),
     agent: agent?.name || null,
     prompt,
-    model: model || agent?.model || "(default)",
+    model: choice.key || "(default)",
+    picked: choice.auto ? choice.why : null,
+    rerunFrom: null,
     isolation: mode,
     startedAt: new Date().toISOString(),
     status: "running",
@@ -3414,13 +3437,24 @@ function spawnSubAgent({ prompt, model, name, agent: agentName, isolation, permi
   (async () => {
     try {
       if (worktree) {
-        const out = await runHeadlessAgent({
+        const runIn = (key) => runHeadlessAgent({
           // Name the model: the child process would otherwise pick its own
           // last-good/default, not the model this session is on.
-          cwd: worktree.cwd, prompt, model: model || agent?.model || _sessionCtx?.model?.key || null, agent: agent?.name || null,
+          cwd: worktree.cwd, prompt, model: key || _sessionCtx?.model?.key || null, agent: agent?.name || null,
           mode: childMode(), signal: rec.controller.signal,
         });
+        let out = await runIn(choice.key);
         if (rec.controller.signal.aborted) throw new Error("stopped");
+        if (choice.auto) {
+          const worked = Boolean(out.result && out.result.ok !== false && out.result.result);
+          recordOutcome(choice.key, worked, { error: out.result?.error || out.stderr });
+          if (!worked && choice.sessionKey && choice.sessionKey !== choice.key) {
+            rec.rerunFrom = `${choice.key} failed (${String(out.result?.error || `exit ${out.code}`).slice(0, 120)})`;
+            rec.model = choice.sessionKey;
+            out = await runIn(choice.sessionKey);
+            if (rec.controller.signal.aborted) throw new Error("stopped");
+          }
+        }
         if (out.result?.model) rec.model = out.result.model;
         const committed = commitAgentWork({ path: worktree.path, message: `omni sub-agent ${id}${rec.agent ? ` (${rec.agent})` : ""}: ${String(prompt).split(/\r?\n/)[0].slice(0, 60)}` });
         rec.changes = committed.changes;
@@ -3432,7 +3466,7 @@ function spawnSubAgent({ prompt, model, name, agent: agentName, isolation, permi
       }
       const { runTurn, systemPrompt } = await import("../core/agent.mjs");
       const settings = await loadSettings();
-      const resolved = resolveModel(settings, subRunModelKey(settings, model, agent?.model));
+      const resolved = resolveModel(settings, subRunModelKey(settings, choice.key));
       rec.model = resolved.key;
       // The project's OMNI.md / AGENTS.md rules bind a sub-agent too.
       const rules = loadInstructions().text;
@@ -3447,8 +3481,8 @@ function spawnSubAgent({ prompt, model, name, agent: agentName, isolation, permi
       // every "ask" check. confirmTool falls back to null too, so a non-
       // interactive parent correctly produces a non-interactive sub-agent.
       // A named agent narrows both the tools it is offered and the gate.
-      await runTurn({
-        model: resolved,
+      const run = (onModel) => runTurn({
+        model: onModel,
         settings,
         messages,
         session,
@@ -3459,6 +3493,27 @@ function spawnSubAgent({ prompt, model, name, agent: agentName, isolation, permi
         confirmTool,
         allowedTools: agentAllowedTools(agent),
       });
+      // runTurn reports a provider error by returning { stop: "error" }.
+      const errorOf = (r) => (r?.stop === "error" && !lastAssistantText(messages) ? r.error || "the provider failed" : null);
+      let failed = null;
+      try { failed = errorOf(await run(resolved)); } catch (e) {
+        if (rec.controller.signal.aborted || !choice.auto) throw e;
+        failed = e?.message || String(e);
+      }
+      if (choice.auto) {
+        const worked = !failed && Boolean(lastAssistantText(messages));
+        recordOutcome(resolved.key, worked, { error: failed || "no final text" });
+        // The picked model didn't work out: do the task on the session's
+        // model, from the start, so the caller still gets an answer.
+        if (!worked && choice.sessionKey && choice.sessionKey !== resolved.key) {
+          rec.rerunFrom = `${resolved.key} ${failed ? `failed (${failed.slice(0, 120)})` : "ended with no answer"}`;
+          messages.splice(2);
+          const fallback = resolveModel(settings, choice.sessionKey);
+          rec.model = fallback.key;
+          const again = errorOf(await run(fallback));
+          if (again) throw new Error(again);
+        } else if (failed) throw new Error(failed);
+      } else if (failed) throw new Error(failed);
       rec.result = lastAssistantText(messages) || "(sub-agent finished with no final text)";
       await finishRun();
     } catch (e) {
@@ -3467,7 +3522,7 @@ function spawnSubAgent({ prompt, model, name, agent: agentName, isolation, permi
     }
   })();
 
-  return `spawned ${id}${rec.agent ? ` as ${rec.agent}` : ""}${name ? ` (${name})` : ""} on model ${rec.model}` +
+  return `spawned ${id}${rec.agent ? ` as ${rec.agent}` : ""}${name ? ` (${name})` : ""} on model ${rec.model}${rec.picked ? ` (picked for it: ${rec.picked})` : ""}` +
     (worktree
       ? ` in its own worktree on branch ${worktree.branch}${worktree.dirty ? " (it starts from your last commit, so your uncommitted changes are not in it)" : ""}. When it is done, merge_agent({id:"${id}"}) reviews its diff and merges it`
       : "") +
@@ -3476,8 +3531,8 @@ function spawnSubAgent({ prompt, model, name, agent: agentName, isolation, permi
 
 // For the task board (extensions/board.js): start a sub-agent and get its
 // id, and read a sub-agent's record later.
-export function startSubAgent(opts) {
-  const message = spawnSubAgent(opts);
+export async function startSubAgent(opts) {
+  const message = await spawnSubAgent(opts);
   return { id: /^spawned (A\d+)/.exec(message)?.[1] || null, message };
 }
 export function subAgentRecord(id) {
@@ -3487,7 +3542,7 @@ export function subAgentRecord(id) {
 function summarizeAgent(rec) {
   const base = [
     `${rec.id} [${rec.status}] ${rec.name}`,
-    `model: ${rec.model}${rec.agent ? ` · agent: ${rec.agent}` : ""}`,
+    `model: ${rec.model}${rec.agent ? ` · agent: ${rec.agent}` : ""}${rec.picked && !rec.rerunFrom ? ` (picked: ${rec.picked})` : ""}${rec.rerunFrom ? ` (rerun on the session's model: ${rec.rerunFrom})` : ""}`,
     `started: ${rec.startedAt}`,
   ];
   if (rec.worktree) {
