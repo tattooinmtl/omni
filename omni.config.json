@@ -10,6 +10,7 @@
     "extensions/scheduling.js",
     "extensions/media-tools.js",
     "extensions/execute-code.js",
+    "extensions/board.js",
     "extensions/vision-tools.js",
     "extensions/git-ops.js",
     "extensions/http-request.js",

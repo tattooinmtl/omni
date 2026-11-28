@@ -472,6 +472,32 @@ night's run found. Before it adds or removes a job, Omni shows you the
 timetable and the exact prompt and asks. A job the agent adds runs in
 default or plan mode only. A sub-agent or a scheduled run can't add jobs.
 
+### The task board
+
+Each project has a Kanban board: cards in todo, doing, review, done and
+blocked. The agent plans a big task on it with its `board` tool, and can
+hand independent cards to sub-agents that work in parallel. You see and
+change the same board:
+
+```
+/board                                   the board (/board full adds details, notes, results)
+/board add Fix the /api route -- it 500s on empty bodies
+/board move K3 done      /board note K3 checked on staging
+/board run K3 tester --worktree          hand K3 to a sub-agent (a named agent, its own branch)
+/board show K3    /board rm K3    /board clear      (clear removes the done cards)
+```
+
+- **Running a card:** it moves to doing, and a sub-agent gets the card's
+  title, details and notes as its task. When the sub-agent ends, the card
+  moves by itself to review with the agent's report, or to blocked with what
+  went wrong.
+- **Worktree cards:** a card run in its own worktree says how to merge its
+  branch (`merge_agent`).
+- **Limits:** up to four cards run at once, and only the main conversation
+  can run one.
+- **Plan mode:** everything on the board but `run` is allowed.
+- **Where it lives:** in Omni's home (`boards/`), not in your repo.
+
 ### Loops and background runs
 
 ```
@@ -542,7 +568,7 @@ Enter puts it in and sends. `/help` lists everything with usage strings. Unknown
 | Category | Commands |
 |---|---|
 | Session | `/help` `/image` `/status` `/clear` `/compact [now] [focus]` `/resume` `/history` `/fork` `/tree` `/export` `/rewind` `/cost` `/usage` `/cwd` `/config` `/version` `/exit` `/personality` `/compare-personality` `/expand-skill` `/expand` |
-| Agent | `/goal` `/effort` `/thinking` `/route` `/btw` `/diff` `/mode` `/plan` `/instructions` `/init` `/templates` `/agents` `/learned` `/schedule` `/loop` `/bg` `/inbox` `/hooks` `/memory` `/brain` `/rag` `/tools` `/perm` `/workspace` |
+| Agent | `/goal` `/effort` `/thinking` `/route` `/btw` `/diff` `/mode` `/plan` `/instructions` `/init` `/templates` `/agents` `/learned` `/schedule` `/loop` `/bg` `/board` `/inbox` `/hooks` `/memory` `/brain` `/rag` `/tools` `/perm` `/workspace` |
 | Models & Providers | `/model` `/models` `/getmodel` `/context` `/probe-contexts` `/default` `/doctor` `/addmodel` `/providers` `/provider` `/switch-provider` `/fallback` `/apikey` `/login` `/logout` `/addprovider` `/llama` `/llama-start` `/llama-stop` `/llama-restart` `/hardware` |
 | Tools | `/browser` `/computer` `/web` `/backend` `/runtime` `/update-omni` `/omnibots` |
 | Packages & Integrations | `/packages` `/install` `/uninstall` `/mcp` `/connections` `/connect` `/disconnect` `/bridge` |
