@@ -9,6 +9,7 @@
     "extensions/computer-use.js",
     "extensions/scheduling.js",
     "extensions/media-tools.js",
+    "extensions/media-generate.js",
     "extensions/execute-code.js",
     "extensions/board.js",
     "extensions/vision-tools.js",
