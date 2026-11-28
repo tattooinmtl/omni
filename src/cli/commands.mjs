@@ -57,6 +57,7 @@ import { runFallbackCommand, FALLBACK_USAGE } from "./fallback-cmd.mjs";
 import { runLoopCommand, LOOP_USAGE } from "./loop-cmd.mjs";
 import { runBgCommand, BG_USAGE } from "./bg-cmd.mjs";
 import { runBackendCommand, BACKEND_USAGE } from "./backend-cmd.mjs";
+import { runBoardCommand, BOARD_USAGE } from "./board-cmd.mjs";
 import { runOmnibotsCommand } from "./omnibots-cmd.mjs";
 import { goalCommand, goalStatusLine } from "./goal.mjs";
 import { providerKeyEnvVar } from "../core/config.mjs";
@@ -712,6 +713,11 @@ export const COMMANDS = [
         console.log(`  ${c.bold(j.id)}  ${sched.describeWhen(j.when)} ${c.dim(`· ${last} · ${j.cwd}`)}\n      ${j.prompt}`);
       }
     },
+  },
+  {
+    name: "board", aliases: ["kanban"], usage: BOARD_USAGE, category: "Agent",
+    summary: "the project's task board: cards in todo/doing/review/done/blocked, handed to sub-agents with run",
+    handler: (ctx, arg) => runBoardCommand(ctx, arg),
   },
   {
     name: "loop", aliases: [], usage: LOOP_USAGE, category: "Agent",
@@ -1780,7 +1786,7 @@ export async function dispatchCommand(ctx, cmdName, arg, parts) {
 // out of the text; other /words (paths like /tmp, unknown names) stay put.
 // The task text keeps its own line breaks and indentation. Returns null when
 // the line is a single /name at its start, so the usual path handles it.
-export const REST_OF_LINE_COMMANDS = new Set(["loop", "bg", "background", "schedule"]);
+export const REST_OF_LINE_COMMANDS = new Set(["loop", "bg", "background", "schedule", "board", "kanban"]);
 
 export function parseSlashLine(ctx, line) {
   const src = String(line || "");

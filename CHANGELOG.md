@@ -8,6 +8,38 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.39 — 2026-11-28
+
+- **Shipped:** — · — · TattooAI/kanban · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **A Kanban task board per project** (new `src/core/board.mjs`).
+  - Columns: todo, doing, review, done, blocked (with aliases like backlog,
+    in progress, finished).
+  - The board is stored in `<HOME>/boards/<project>.json`, keyed by the git
+    root, not in the repo. Cards have a title, detail and notes; ids look
+    like `K3`, and `3` or `#K3` work too.
+- **The agent's `board` tool** (new `extensions/board.js`): list (with
+  `full`), get, add, move (with a note), note, run, remove, clear (the done
+  cards).
+  - **`run`** hands a card to a sub-agent through spawn_agent's machinery,
+    with an optional named agent, `isolation: worktree` or a model. It is
+    exported from `src/tools/index.mjs` as `startSubAgent` and
+    `subAgentRecord`.
+  - The sub-agent's task is the card, with an instruction to check the work
+    and report. The card moves to doing at once.
+  - When the sub-agent ends, the next board read moves the card to review
+    (with the report, and for a worktree card the `merge_agent` line), or to
+    blocked (with the error). A card whose agent ran in an earlier Omni
+    session goes to blocked.
+  - Up to 4 cards run at once, and only the main conversation can run one.
+  - Plan mode allows everything but `run`.
+- **`/board`** (alias `/kanban`, new `src/cli/board-cmd.mjs`): show, full,
+  show `<id>`, add `<title> [-- detail]`, move, note, run `<id> [agent]
+  [--worktree]`, rm, clear. It takes its whole line, so a title can say
+  `/api`.
+- New `tests/board.test.mjs` (7 checks, including a real in-process
+  sub-agent on a mock model moving its card to review). Checked live in the
+  REPL.
+
 ## 3.6.38 — 2026-11-28
 
 - **Shipped:** [#100](https://github.com/tattooinmtl/omni/pull/100) · f49cb8b · TattooAI/execute-code · session fdbf92f2-27de-4fdf-a1cb-42da54823403

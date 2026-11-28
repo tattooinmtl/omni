@@ -3474,6 +3474,16 @@ function spawnSubAgent({ prompt, model, name, agent: agentName, isolation, permi
     ` — running in parallel, check with agent_status({id:"${id}"})`;
 }
 
+// For the task board (extensions/board.js): start a sub-agent and get its
+// id, and read a sub-agent's record later.
+export function startSubAgent(opts) {
+  const message = spawnSubAgent(opts);
+  return { id: /^spawned (A\d+)/.exec(message)?.[1] || null, message };
+}
+export function subAgentRecord(id) {
+  return managedAgents.get(id) || null;
+}
+
 function summarizeAgent(rec) {
   const base = [
     `${rec.id} [${rec.status}] ${rec.name}`,
