@@ -8,6 +8,43 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.37 — 2026-11-28
+
+- **Shipped:** — · — · TattooAI/provider-apis · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Anthropic's Messages API, spoken natively** (new
+  `src/core/provider-anthropic.mjs`). A provider with `"api": "anthropic"`
+  is sent `/v1/messages` with `x-api-key` and `anthropic-version`, so
+  `/models` listing, context detection and `/usage` follow along.
+  - System messages become the top-level `system`.
+  - Tool calls become `tool_use` blocks, and tool results become
+    `tool_result` blocks, merged into one user message and marked
+    `is_error` for ERROR, DENIED or BLOCKED.
+  - Same-role messages merge, so roles alternate. Image parts become base64
+    image blocks, and earlier think text isn't sent back.
+  - The stream is parsed for text, `tool_use` input in pieces, thinking
+    (shown as `<think>`), stop reasons and usage (cache tokens included). An
+    error event becomes "Provider 429/529/500 …", so failover classifies it.
+  - The `claude` preset uses it, and is no longer "needs proxy". An older
+    settings.json's `claude` provider on api.anthropic.com gets the API and
+    the new label on load. A provider on api.anthropic.com without `api` is
+    treated as Anthropic anyway.
+- **OpenAI's Responses API** (new `src/core/provider-responses.mjs`), with
+  `"api": "openai-responses"`.
+  - System messages become `instructions`. Tool calls and results become
+    `function_call` and `function_call_output` items, and images
+    `input_image`.
+  - `store: false`. Reasoning (`effort`, `summary: auto`) is sent only when
+    the provider takes a reasoning parameter.
+  - The stream is parsed for text, arguments in pieces, reasoning summaries
+    (as `<think>`), completed and incomplete results, and failures.
+- `provider.mjs`: `apiKind()` picks the wire, and `chatStream` dispatches
+  through the existing timeout, token-cap retry and error path. Text
+  tool-calling still flattens messages first. The one-request check
+  (`probeModel`) posts the right body to each API.
+- New `tests/provider-apis.test.mjs` (9 checks, a mock server for each API
+  in its real wire format, with a whole agent turn on each). The fallback,
+  provider-key and provider-card tests pass unchanged.
+
 ## 3.6.36 — 2026-11-28
 
 - **Shipped:** [#98](https://github.com/tattooinmtl/omni/pull/98) · 704e508 · TattooAI/profiles · session fdbf92f2-27de-4fdf-a1cb-42da54823403
