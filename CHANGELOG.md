@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.44 — 2026-11-28
 
-- **Shipped:** — · — · TattooAI/subagent-pick-fixes · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Shipped:** [#106](https://github.com/tattooinmtl/omni/pull/106) · 4e2a58a · TattooAI/subagent-pick-fixes · session fdbf92f2-27de-4fdf-a1cb-42da54823403
 - **Fixes from a full end-to-end build run** (a one-page site with copy and
   review sub-agents, a commit, and a GitHub repo step, driven headless on
   minimax.io/m3.1-flash).
