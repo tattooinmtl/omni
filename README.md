@@ -279,6 +279,21 @@ Shipped presets: `xkiro` (default), `nvidia`, `minimax.io`, `agnes`, `atria`,
 `reflection`, `openai`, `openrouter`, `groq`, `deepseek`, `google`, `xai`,
 `grok`, `mistral`, `kimi`, `claude`, `cursor`, `together`, `fireworks`, `tokenlab`,
 `ollama` and `local`.
+
+**Three wire formats.** Most providers speak OpenAI chat completions. Two
+others are spoken natively, set with `"api"` on the provider in
+`settings.json`:
+- **`"api": "anthropic"`** is Anthropic's Messages API (`/v1/messages`, an
+  `x-api-key` header). The `claude` preset uses it, so `/apikey claude
+  <key>` and `/provider claude` work directly. It also works for any host
+  that copies that API.
+- **`"api": "openai-responses"`** is OpenAI's Responses API (`/v1/responses`),
+  which some newer models are only served on. Nothing is stored on OpenAI's
+  side.
+
+Tool calls, tool results, images, streaming, usage, reasoning (shown as
+think blocks) and the fallback chain work the same on all three.
+
 Any other OpenAI-compatible endpoint works through `/addprovider`, which opens
 the **provider card**: a small window over the terminal where you pick a
 provider by number or name, fill in its endpoint and API key, and Enter. Omni

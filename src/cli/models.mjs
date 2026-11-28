@@ -51,10 +51,8 @@ export const PROVIDER_PRESETS = {
     api: "openai-completions",
     nativeTools: false,
   },
-  // Anthropic's native API is not OpenAI-compatible. The preset just gives
-  // the URL; users who actually want Anthropic wire it through OpenRouter
-  // or a compatible gateway — the picker label makes that explicit.
-  claude:    { baseUrl: "https://api.anthropic.com/v1", label: "Claude (Anthropic — needs proxy)", reasoningParam: "none" },
+  // Anthropic's own Messages API, spoken natively (core/provider-anthropic.mjs).
+  claude:    { baseUrl: "https://api.anthropic.com/v1", label: "Claude (Anthropic)", api: "anthropic", reasoningParam: "none" },
   openai:    { baseUrl: "https://api.openai.com/v1", label: "OpenAI", reasoningParam: "reasoning_effort" },
   openrouter:{ baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter", reasoningParam: "none" },
   // Cursor does not publish a public chat-completions endpoint. Preset ships

@@ -11,11 +11,29 @@
 import { providerKeyEnvVar } from "./env-keys.mjs";
 import { applyRequestExtras } from "../local/request-extras.mjs";
 import { recordRateLimits, noteRefusal } from "./rate-limits.mjs";
+import { ANTHROPIC_VERSION, buildAnthropicBody, readAnthropicStream } from "./provider-anthropic.mjs";
+import { buildResponsesBody, readResponsesStream } from "./provider-responses.mjs";
+
+// Which wire a provider speaks: "chat" (OpenAI chat completions, the
+// default), "anthropic" (Anthropic Messages: provider-anthropic.mjs) or
+// "responses" (OpenAI Responses: provider-responses.mjs). An older
+// settings.json has no `api` on its claude provider: its URL says it.
+export function apiKind(provider = {}) {
+  const api = String(provider.api || "").toLowerCase();
+  if (api === "anthropic" || api === "anthropic-messages") return "anthropic";
+  if (api === "openai-responses" || api === "responses") return "responses";
+  if (!api && /^https?:\/\/api\.anthropic\.com(\/|$)/i.test(String(provider.baseUrl || ""))) return "anthropic";
+  return "chat";
+}
 
 export function authHeaders(provider) {
   const headers = { "Content-Type": "application/json" };
   const key = String(provider.apiKey || "").trim();
-  if (key && key !== "not-needed") headers.Authorization = `Bearer ${key}`;
+  if (apiKind(provider) === "anthropic") {
+    // Anthropic takes the key as x-api-key, and every request names the API version.
+    if (key && key !== "not-needed") headers["x-api-key"] = key;
+    headers["anthropic-version"] = ANTHROPIC_VERSION;
+  } else if (key && key !== "not-needed") headers.Authorization = `Bearer ${key}`;
   if (provider.extraHeaders) Object.assign(headers, provider.extraHeaders);
   return headers;
 }
@@ -295,7 +313,19 @@ async function fetchWithTimeout(url, model, init, signal, timeoutMs) {
 }
 
 export async function chatStream({ model, messages, tools, signal, onToken, onTokenCap, timeoutMs = 0 }) {
-  const url = ensureValidBaseUrl(model.provider, `model ${model.key}`) + "/chat/completions";
+  const base = ensureValidBaseUrl(model.provider, `model ${model.key}`);
+  const kind = apiKind(model.provider);
+  if (kind === "anthropic" || kind === "responses") {
+    // The same messages and tools, in the provider's own wire format. Text
+    // tool calling (nativeTools: false) flattens them the way chat does.
+    const nativeTools = providerUsesNativeTools(model);
+    const wire = nativeTools ? repairToolPairing(hoistSystemMessages(messages)) : flattenToolMessages(hoistSystemMessages(messages));
+    const build = kind === "anthropic" ? buildAnthropicBody : buildResponsesBody;
+    const body = build({ model, messages: wire, tools, nativeTools });
+    const res = await postWithTokenCap(base + (kind === "anthropic" ? "/messages" : "/responses"), model, body, { signal, onTokenCap, timeoutMs });
+    return kind === "anthropic" ? await readAnthropicStream(res, onToken) : await readResponsesStream(res, onToken);
+  }
+  const url = base + "/chat/completions";
   const body = buildChatBody({ model, messages, tools });
   const res = await postWithTokenCap(url, model, body, { signal, onTokenCap, timeoutMs });
   return await consumeStream(res, onToken);
@@ -414,14 +444,15 @@ export async function probeModel(model, { signal, timeoutMs = 12000 } = {}) {
   const controller = signal ? null : new AbortController();
   const timeout = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   const probeSignal = signal || controller.signal;
-  const url = ensureValidBaseUrl(model.provider, `model ${model.key}`) + "/chat/completions";
-  const body = {
-    model: model.id,
-    messages: [{ role: "user", content: "Reply with OK only." }],
-    max_tokens: 8,
-    temperature: 0,
-    stream: false,
-  };
+  const base = ensureValidBaseUrl(model.provider, `model ${model.key}`);
+  const kind = apiKind(model.provider);
+  const ask = "Reply with OK only.";
+  const url = base + (kind === "anthropic" ? "/messages" : kind === "responses" ? "/responses" : "/chat/completions");
+  const body = kind === "anthropic"
+    ? { model: model.id, messages: [{ role: "user", content: ask }], max_tokens: 8 }
+    : kind === "responses"
+      ? { model: model.id, input: ask, max_output_tokens: 16, store: false }
+      : { model: model.id, messages: [{ role: "user", content: ask }], max_tokens: 8, temperature: 0, stream: false };
   try {
     const res = await fetch(url, {
       method: "POST",

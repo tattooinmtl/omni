@@ -197,13 +197,13 @@ export const DEFAULT_SETTINGS = {
       reasoningParam: "none",
     },
     claude: {
-      // Anthropic's native API is not OpenAI-compatible. Users wanting
-      // Claude should wire it through OpenRouter (recommended) or another
-      // proxy that exposes /chat/completions. The URL is the Anthropic
-      // endpoint for reference; calls will fail until routed through a proxy.
+      // Anthropic's own Messages API (/v1/messages, x-api-key), spoken
+      // natively: core/provider-anthropic.mjs. Any provider can use it with
+      // api: "anthropic"; api: "openai-responses" picks OpenAI's Responses API.
       baseUrl: "https://api.anthropic.com/v1",
       apiKey: "",
-      label: "Claude (Anthropic — needs proxy)",
+      label: "Claude (Anthropic)",
+      api: "anthropic",
       reasoningParam: "none",
     },
     cursor: {
@@ -657,6 +657,15 @@ function migrateSettings(settings) {
 
   migrateMiniMax(settings);
   repairOutputCaps(settings);
+
+  // The claude provider used to be a URL only ("needs proxy"): Omni now
+  // speaks Anthropic's Messages API, so an older settings.json gets the
+  // api and the plain label. A provider the user pointed elsewhere is left alone.
+  const claude = settings.providers?.claude;
+  if (claude && /^https?:\/\/api\.anthropic\.com(\/|$)/i.test(String(claude.baseUrl || ""))) {
+    if (!claude.api) claude.api = "anthropic";
+    if (claude.label === "Claude (Anthropic — needs proxy)") claude.label = "Claude (Anthropic)";
+  }
 
   return settings;
 }
