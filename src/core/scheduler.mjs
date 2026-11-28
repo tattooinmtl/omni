@@ -93,9 +93,13 @@ function newId(jobs) {
 
 // ── Task Scheduler (Windows) / crontab (elsewhere) ────────────────────────
 
+// A job added under a profile (--profile) runs under it: its schedule and
+// inbox live in that profile's home.
+const profileFlag = (job) => (job.profile ? ` --profile ${job.profile}` : "");
+
 function cronLine(job) {
   const w = job.when;
-  const cmd = `cd ${JSON.stringify(job.cwd)} && ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(INSTALL_ROOT, "bin", "omni.mjs"))} schedule run ${job.id}`;
+  const cmd = `cd ${JSON.stringify(job.cwd)} && ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(INSTALL_ROOT, "bin", "omni.mjs"))} schedule run ${job.id}${profileFlag(job)}`;
   if (w.kind === "every") return w.minutes % 60 === 0 ? `0 */${w.minutes / 60} * * * ${cmd}` : `*/${w.minutes} * * * * ${cmd}`;
   const [h, m] = w.time.split(":").map(Number);
   const dow = w.kind === "weekdays" ? "1-5" : w.kind === "weekly" ? DAYS.indexOf(w.day) : "*";
@@ -104,7 +108,7 @@ function cronLine(job) {
 
 export function taskSchedulerArgs(job) {
   const w = job.when;
-  const tr = `"${process.execPath}" "${path.join(INSTALL_ROOT, "bin", "omni.mjs")}" schedule run ${job.id}`;
+  const tr = `"${process.execPath}" "${path.join(INSTALL_ROOT, "bin", "omni.mjs")}" schedule run ${job.id}${profileFlag(job)}`;
   const args = ["/Create", "/F", "/TN", `Omni\\${job.id}`, "/TR", tr];
   if (w.kind === "every") {
     if (w.minutes % 60 === 0) args.push("/SC", "HOURLY", "/MO", String(w.minutes / 60));
@@ -153,6 +157,7 @@ export function addJobFrom({ when, prompt, mode = null, model = null, agent = nu
     id: newId(jobs), prompt: text, when: w, cwd: path.resolve(cwd),
     mode: mode || "default", model: model || null, agent: agent || null,
     created: new Date().toISOString(), createdBy, lastRun: null, lastStatus: null,
+    ...(process.env.OMNI_PROFILE ? { profile: process.env.OMNI_PROFILE } : {}),
   };
   jobs.push(job);
   saveJobs(jobs, home);

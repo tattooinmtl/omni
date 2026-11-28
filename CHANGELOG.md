@@ -8,6 +8,32 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.36 — 2026-11-28
+
+- **Shipped:** — · — · TattooAI/profiles · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Profiles: separate Omni homes on one PC** (new `src/core/profiles.mjs`).
+  Each has its own settings and keys, memory, sessions, schedule and inbox.
+  - `omni --profile <name>` (or `--profile=<name>`) runs with the profile in
+    `<home>/profiles/<name>`, making it on first use. `bin/omni.mjs` reads
+    the flag before any of Omni loads, since every module resolves the home
+    at import, and then loads `main` dynamically.
+  - Sub-agents, `/bg` and worktree runs inherit the profile.
+  - `omni profile list` stars the profile in use. `omni profile create
+    <name> [--copy-settings]` and `omni profile delete <name> --yes` (it
+    refuses the profile in use, and does nothing without `--yes`).
+  - Names are 1 to 32 letters, digits, `-` or `_`; `default` means no
+    profile.
+  - The REPL says which profile it runs under, and `/profile` lists them.
+  - A job scheduled under a profile records it, and its Task Scheduler and
+    crontab command carry `--profile`, so it runs in that profile's home.
+- `new-tools`'s `process_input` check no longer assumes the process starts
+  within 500 ms. After this PC's Windows update, PowerShell plus Node took
+  ~1 s, so the echo came after the tool's short wait. The test now reads
+  the reply from the process log, for up to 8 s.
+- New `tests/profiles.test.mjs` (5 checks, all under a temporary home, with
+  real `bin/omni.mjs` runs). Checked live: a REPL started with `--profile`
+  says so and reads that profile's settings.
+
 ## 3.6.35 — 2026-11-28
 
 - **Shipped:** [#97](https://github.com/tattooinmtl/omni/pull/97) · 0378548 · TattooAI/media-tools · session fdbf92f2-27de-4fdf-a1cb-42da54823403

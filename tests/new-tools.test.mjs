@@ -171,8 +171,16 @@ try {
   const pid = String(started).match(/started (P\d+)/)?.[1];
   await sleep(500);
 
+  // PowerShell + node can take a second or more to start on a busy PC, so
+  // the reply may come after process_input's short wait: then it is in the
+  // process's log instead. Look there for up to 8 s.
+  let echoed = String(await runTool("process_input", { id: pid, input: "hello" }));
+  for (let i = 0; i < 40 && !echoed.includes("got:hello"); i++) {
+    await sleep(200);
+    echoed = String(await runTool("process_status", { id: pid, logs: true }));
+  }
   await assert("input reaches the process and new output comes back",
-    await runTool("process_input", { id: pid, input: "hello" }),
+    echoed,
     r => r.includes("got:hello")
   );
 
