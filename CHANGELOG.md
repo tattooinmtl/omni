@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.36 — 2026-11-28
 
-- **Shipped:** — · — · TattooAI/profiles · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Shipped:** [#98](https://github.com/tattooinmtl/omni/pull/98) · 704e508 · TattooAI/profiles · session fdbf92f2-27de-4fdf-a1cb-42da54823403
 - **Profiles: separate Omni homes on one PC** (new `src/core/profiles.mjs`).
   Each has its own settings and keys, memory, sessions, schedule and inbox.
   - `omni --profile <name>` (or `--profile=<name>`) runs with the profile in
