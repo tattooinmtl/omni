@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.39 — 2026-11-28
 
-- **Shipped:** — · — · TattooAI/kanban · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Shipped:** [#101](https://github.com/tattooinmtl/omni/pull/101) · 3159c8a · TattooAI/kanban · session fdbf92f2-27de-4fdf-a1cb-42da54823403
 - **A Kanban task board per project** (new `src/core/board.mjs`).
   - Columns: todo, doing, review, done, blocked (with aliases like backlog,
     in progress, finished).
