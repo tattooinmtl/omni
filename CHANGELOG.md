@@ -8,6 +8,41 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.43 — 2026-11-28
+
+- **Shipped:** — · — · TattooAI/subagent-model-choice · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Sub-agents get a model picked for the task** (new
+  `src/core/model-choice.mjs`). `spawn_agent` with no `model` (or
+  `model: "auto"`), and board cards run without one, no longer just reuse the
+  session's model.
+  - **Reading the task:** code, vision (screenshots, image files, looking at
+    pictures), reasoning, research, writing, quick chores, or general, plus
+    whether it is a big read. `task_kind` lets the agent say so when the
+    prompt doesn't.
+  - **Only models that can run now:** configured, with a key (a keyless local
+    server counts only when it is the session's), a context window of at
+    least 32k, not cooling down after a rate limit, no failed health check,
+    and no failed sub-agent in the last six hours.
+  - **Scoring:** a strong coder for code, a strong model for reasoning, a
+    fast free one for chores, only image-capable models for vision, big
+    context windows for big reads. Another provider than the session's
+    scores higher, so the sub-agent runs on a separate rate limit. Tiers and
+    coder strength come from the model's name (tokenized, so MiniMax isn't
+    "mini"), or from `tier` and `strengths` on the model entry.
+  - **When the pick fails:** the task reruns from the start on the session's
+    model, and the failure is kept in `<HOME>/subagent-models.json` so that
+    model sits out the next picks. Successes give a model a small edge.
+  - **Settings:** `subagents.models` pins a model per kind,
+    `subagents.avoid` keeps models out, `subagents.auto: false` restores
+    the old behaviour. `model: "session"` keeps one sub-agent on the
+    session's model; a named model, or an agent definition's model, is used
+    as given.
+  - `spawn_agent`'s reply and `agent_status` say which model ran and why, and
+    when a task was rerun.
+- **A sub-agent whose provider fails now ends as `error`** with the
+  provider's message, instead of `done` with no text.
+- New `tests/model-choice.test.mjs`.
+
 ## 3.6.42 — 2026-11-28
 
 - **Shipped:** [#104](https://github.com/tattooinmtl/omni/pull/104) · a3edc63 · TattooAI/github-connection · session fdbf92f2-27de-4fdf-a1cb-42da54823403

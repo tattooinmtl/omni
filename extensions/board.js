@@ -69,7 +69,7 @@ export async function boardAction(args = {}, ctx = {}, who = "agent") {
     const running = board.cards.filter((c) => c.column === "doing" && c.run && !c.run.ended).length;
     if (running >= MAX_RUNNING) throw new Error(`${MAX_RUNNING} cards are already running; wait for one, or check them with board list`);
     const { startSubAgent } = await agentsApi();
-    const started = startSubAgent({
+    const started = await startSubAgent({
       prompt: cardPrompt(card),
       name: `${card.id}: ${card.title}`.slice(0, 80),
       agent: args.agent || undefined,

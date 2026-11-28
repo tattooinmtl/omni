@@ -101,8 +101,10 @@ try {
 
   await ok("a worktree sub-agent is handed the session's model, not left to pick its own", () => {
     const src = fs.readFileSync(path.join(root, "src", "tools", "index.mjs"), "utf8");
-    const call = src.slice(src.indexOf("await runHeadlessAgent({"), src.indexOf("await runHeadlessAgent({") + 400);
-    assert.match(call, /model: model \|\| agent\?\.model \|\| _sessionCtx\?\.model\?\.key/, "the child process would fall back to its own last-good/default");
+    // The key comes from subAgentModel (named, agent's, picked, or the session's).
+    const call = src.slice(src.indexOf("runHeadlessAgent({"), src.indexOf("runHeadlessAgent({") + 400);
+    assert.match(call, /model: key \|\| _sessionCtx\?\.model\?\.key/, "the child process would fall back to its own last-good/default");
+    assert.match(src, /let out = await runIn\(choice\.key\)/);
   });
 
   await ok("with no model named, the critic runs on the session's model, not defaultModel", async () => {
