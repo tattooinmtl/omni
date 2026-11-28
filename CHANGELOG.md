@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.43 — 2026-11-28
 
-- **Shipped:** — · — · TattooAI/subagent-model-choice · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Shipped:** [#105](https://github.com/tattooinmtl/omni/pull/105) · bc2f9ec · TattooAI/subagent-model-choice · session fdbf92f2-27de-4fdf-a1cb-42da54823403
 - **Sub-agents get a model picked for the task** (new
   `src/core/model-choice.mjs`). `spawn_agent` with no `model` (or
   `model: "auto"`), and board cards run without one, no longer just reuse the
