@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.40 — 2026-11-28
 
-- **Shipped:** — · — · TattooAI/unix-installer · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Shipped:** [#102](https://github.com/tattooinmtl/omni/pull/102) · d51ecf6 · TattooAI/unix-installer · session fdbf92f2-27de-4fdf-a1cb-42da54823403
 - **A Linux and macOS installer** (new `install/install.sh`, bash 3.2+),
   the counterpart of `install/install.ps1`, with the same rules:
   - **Updating:** clone, or fast-forward only. An uncommitted edit to a file
