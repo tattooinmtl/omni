@@ -37,7 +37,10 @@ mk("other/scene.blend1", true);
 let linked = false;
 try { fs.symlinkSync(path.join(root, "projects"), path.join(root, "loop"), "junction"); linked = true; } catch { /* no symlink rights */ }
 
-const outsideCwd = path.relative(process.cwd(), root).startsWith("..");
+// On another drive (GitHub's Windows runners: checkout on D:, temp on C:)
+// path.relative returns an absolute path, not one starting with "..".
+const relToCwd = path.relative(process.cwd(), root);
+const outsideCwd = relToCwd.startsWith("..") || path.isAbsolute(relToCwd);
 
 await test("finds a folder by case-insensitive substring outside the workspace", async () => {
   assert.ok(outsideCwd, "test tree should be outside the workspace");

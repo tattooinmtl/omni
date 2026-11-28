@@ -98,6 +98,8 @@ export function planModeAllows(name, args = {}) {
   if (name === "deps") return true; // detect / list / outdated / audit only read
   if (name === "browser_tabs") return !args?.action || args.action === "list";
   if (name === "schedule") return !args?.action || args.action === "list" || args.action === "inbox";
+  // GitHub: reading repositories, PRs, issues and runs, not changing them.
+  if (name === "github") return !args?.action || ["status", "repo_view", "repo_list", "pr_list", "pr_view", "issue_list", "issue_view", "run_list"].includes(args.action);
   // Planning on the board is what plan mode is for; starting work isn't.
   if (name === "board") return args?.action !== "run";
   if (name === "run_shell") return isReadOnlyCommand(args?.command) && !args?.allow_unsafe;

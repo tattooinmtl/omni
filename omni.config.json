@@ -14,6 +14,7 @@
     "extensions/board.js",
     "extensions/vision-tools.js",
     "extensions/git-ops.js",
+    "extensions/github.js",
     "extensions/http-request.js",
     "extensions/omnibots-launcher.js"
   ],

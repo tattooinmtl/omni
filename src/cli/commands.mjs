@@ -59,6 +59,7 @@ import { runBgCommand, BG_USAGE } from "./bg-cmd.mjs";
 import { runBackendCommand, BACKEND_USAGE } from "./backend-cmd.mjs";
 import { runBoardCommand, BOARD_USAGE } from "./board-cmd.mjs";
 import { runMediaCommand, MEDIA_USAGE } from "./media-cmd.mjs";
+import { runGithubCommand, GITHUB_USAGE } from "./github-cmd.mjs";
 import { runOmnibotsCommand } from "./omnibots-cmd.mjs";
 import { goalCommand, goalStatusLine } from "./goal.mjs";
 import { providerKeyEnvVar } from "../core/config.mjs";
@@ -1358,6 +1359,11 @@ export const COMMANDS = [
     name: "computer", aliases: [], usage: "/computer [on|off|status|deny <app…>|undeny <app…>|doctor]", category: "Tools",
     summary: "let the agent see and use your Windows PC (screenshots, UI tree, clicks, typing); off until /computer on, asks per app, deny list, Ctrl+Alt+Esc stops it",
     handler: (ctx, arg) => runComputerCommand(ctx, arg),
+  },
+  {
+    name: "github", aliases: ["gh"], usage: GITHUB_USAGE, category: "Tools",
+    summary: "the GitHub connection (through gh): who is logged in, this folder's repository, PRs, issues, runs",
+    handler: (ctx, arg) => runGithubCommand(ctx, arg),
   },
   {
     name: "media", aliases: [], usage: MEDIA_USAGE, category: "Tools",
