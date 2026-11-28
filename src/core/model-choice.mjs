@@ -98,6 +98,10 @@ export function modelProfile(key, m = {}) {
 
 const RECENT_FAIL_MS = 6 * 3600_000;
 const MIN_CONTEXT = 32_000;
+// The provider says the model is gone for good (end of life, removed, never
+// existed): it sits out every pick until it works again.
+const GONE = /\b410\b|\bgone\b|end of life|end-of-life|no longer available|deprecated and (?:was )?removed|model[^.\n]{0,80}(?:does not exist|not found|is not available)|\b404\b[^.\n]{0,80}model|unknown model|invalid model/i;
+export const isGoneError = (error) => GONE.test(String(error || ""));
 export function outcomesPath(home = HOME) { return path.join(home, "subagent-models.json"); }
 export function readOutcomes(home = HOME) {
   try { return JSON.parse(fs.readFileSync(outcomesPath(home), "utf8")) || {}; } catch { return {}; }
@@ -107,7 +111,11 @@ export function recordOutcome(modelKey, ok, { error = "", home = HOME, now = Dat
   const all = readOutcomes(home);
   const o = all[modelKey] || { ok: 0, fail: 0 };
   if (ok) { o.ok++; o.lastOk = new Date(now).toISOString(); }
-  else { o.fail++; o.lastFail = new Date(now).toISOString(); o.lastError = String(error).slice(0, 200); }
+  else {
+    o.fail++; o.lastFail = new Date(now).toISOString(); o.lastError = String(error).slice(0, 200);
+    if (isGoneError(error)) o.gone = true;
+  }
+  if (ok) delete o.gone;
   all[modelKey] = o;
   try { fs.mkdirSync(home, { recursive: true }); atomicWriteFileSync(outcomesPath(home), JSON.stringify(all, null, 2) + "\n"); } catch { /* best effort */ }
 }
@@ -120,6 +128,7 @@ export function subagentConfig(settings) {
     auto: s.auto !== false,
     models: s.models && typeof s.models === "object" ? s.models : {},
     avoid: new Set(Array.isArray(s.avoid) ? s.avoid.map(String) : []),
+    allowLocal: s.allowLocal === true,
   };
 }
 
@@ -137,11 +146,14 @@ export function readiness(key, settings, { sessionModel = null, outcomes = {}, n
   // The session's own model is running this conversation, so it works
   // (its key may come from somewhere this check can't see).
   const isSession = sessionModel && key === sessionModel.key;
-  // A keyless local server (llama.cpp, Ollama) may not be running, and is
-  // slow on a laptop GPU: only the session's own provider counts as up.
-  if (!isSession && !isSessionProvider && !keyOf(provider)) {
-    return { ready: false, why: LOCAL.test(String(provider.baseUrl || "")) ? "local server, not known to be running" : "no key" };
+  // A local server (llama.cpp, Ollama) may not be running, and is slow on a
+  // laptop GPU: only the session's own provider counts as up, unless
+  // subagents.allowLocal says to use local models too.
+  const local = LOCAL.test(String(provider.baseUrl || ""));
+  if (!isSession && !isSessionProvider && local && !subagentConfig(settings).allowLocal) {
+    return { ready: false, why: "local server, not known to be running (subagents.allowLocal lets it be picked)" };
   }
+  if (!isSession && !isSessionProvider && !local && !keyOf(provider)) return { ready: false, why: "no key" };
   // A sub-agent's system prompt and tools alone fill a small window.
   if (m.contextWindow && Number(m.contextWindow) < MIN_CONTEXT) return { ready: false, why: `context window ${m.contextWindow} is too small for an agent` };
   if (m.health && m.health.ok === false) return { ready: false, why: `last health check failed (${m.health.message || m.health.status})` };
@@ -149,6 +161,7 @@ export function readiness(key, settings, { sessionModel = null, outcomes = {}, n
   const cd = cooldownOf(m.provider, account, now);
   if (cd) return { ready: false, why: `cooling down (${cd.kind})` };
   const o = outcomes[key];
+  if (o?.gone) return { ready: false, why: `the provider says it is gone (${String(o.lastError || "").split(/\r?\n/)[0].slice(0, 100)})` };
   if (o?.lastFail && now - Date.parse(o.lastFail) < RECENT_FAIL_MS && !(o.lastOk && Date.parse(o.lastOk) > Date.parse(o.lastFail))) {
     return { ready: false, why: `failed a sub-agent ${Math.round((now - Date.parse(o.lastFail)) / 60000)} min ago` };
   }

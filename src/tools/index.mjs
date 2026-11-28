@@ -272,10 +272,38 @@ const BLOCKED_PATTERNS = [
   { re: /\bbcdedit\b/, reason: "modifies Windows boot configuration" },
 ];
 
+// A shell command that writes into Omni's own install (its extensions,
+// omni.config.json, its source) or its home (settings, keys, folder trust).
+// create_tool and write_file already refuse that without the user; this
+// stops the shell from being the way around them. Reading is fine, and so is
+// working on Omni itself (the workspace is inside the install).
+const SHELL_WRITES = /\b(copy-item|move-item|set-content|add-content|out-file|new-item|remove-item|rename-item|cpi|mi|sc|ac|ni|ri|cp|mv|rm|del|erase|copy|move|ren|xcopy|robocopy|tee|tee-object|install|ln|mklink|writealltext|writeallbytes|appendalltext|writefilesync|writefile|appendfilesync|copyfilesync|renamesync|unlinksync|rmsync)\b|\bsed\s+-i|>/;
+function mentionsDir(c, dir) {
+  const d = path.resolve(dir).toLowerCase().replace(/[\\/]+$/, "");
+  const forms = new Set([d, d.replace(/\\/g, "/"), d.replace(/\\/g, "\\\\"), d.replace(/\//g, "\\")]);
+  for (const f of forms) {
+    const i = c.indexOf(f);
+    // The folder itself or something under it, not a longer sibling name.
+    if (i >= 0 && !/[a-z0-9_.-]/.test(c[i + f.length] || "")) return true;
+  }
+  return false;
+}
+export function touchesOmniInstall(command, { cwd = process.cwd(), installRoot = INSTALL_ROOT, home = HOME } = {}) {
+  const here = path.resolve(cwd).toLowerCase();
+  const inside = (dir) => { const d = path.resolve(dir).toLowerCase(); return here === d || here.startsWith(d + path.sep); };
+  if (inside(installRoot)) return false;
+  const c = String(command || "").toLowerCase();
+  // Stream redirects (2>&1, 2>$null, >nul) aren't writes to a file.
+  const writes = SHELL_WRITES.test(c.replace(/\d?>&\d|\d?>\s*\$null|\d?>\s*nul\b|\d?>\s*\/dev\/null/g, ""));
+  if (!writes) return false;
+  return mentionsDir(c, installRoot) || mentionsDir(c, home);
+}
+
 export function commandRisk(command) {
   const c = String(command || "").toLowerCase();
   const hit = BLOCKED_PATTERNS.find(({ re }) => re.test(c));
   if (hit) return { level: "blocked", reason: hit.reason };
+  if (touchesOmniInstall(command)) return { level: "blocked", reason: "writes into Omni's own install or settings (extensions, omni.config.json, keys) from the shell" };
   const elevated = [
     /\bnpm\s+(install|i)\b/,
     /\bpnpm\s+(install|add)\b/,
@@ -3481,18 +3509,26 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
       // every "ask" check. confirmTool falls back to null too, so a non-
       // interactive parent correctly produces a non-interactive sub-agent.
       // A named agent narrows both the tools it is offered and the gate.
-      const run = (onModel) => runTurn({
-        model: onModel,
-        settings,
-        messages,
-        session,
-        maxIterations: 20,
-        diffPreview: false,
-        signal: rec.controller.signal,
-        permissions: agent ? agentPermissions(agent, permissions) : permissions,
-        confirmTool,
-        allowedTools: agentAllowedTools(agent),
-      });
+      // Steps a sub-agent may take: subagents.maxSteps, 40 by default (a
+      // review that checks a page at a few widths needs more than 20).
+      const maxSteps = Math.max(5, Math.min(200, Number(settings.subagents?.maxSteps) || 40));
+      let lastStop = null;
+      const run = async (onModel) => {
+        const r = await runTurn({
+          model: onModel,
+          settings,
+          messages,
+          session,
+          maxIterations: maxSteps,
+          diffPreview: false,
+          signal: rec.controller.signal,
+          permissions: agent ? agentPermissions(agent, permissions) : permissions,
+          confirmTool,
+          allowedTools: agentAllowedTools(agent),
+        });
+        lastStop = r?.stop || null;
+        return r;
+      };
       // runTurn reports a provider error by returning { stop: "error" }.
       const errorOf = (r) => (r?.stop === "error" && !lastAssistantText(messages) ? r.error || "the provider failed" : null);
       let failed = null;
@@ -3515,6 +3551,8 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
         } else if (failed) throw new Error(failed);
       } else if (failed) throw new Error(failed);
       rec.result = lastAssistantText(messages) || "(sub-agent finished with no final text)";
+      // Out of steps: what it last said may be a progress note, not its answer.
+      if (lastStop === "max_turns") rec.result = `(stopped after ${maxSteps} steps before it finished; this is its last message, which may be partial. Raise subagents.maxSteps or give it a smaller task.)\n\n${rec.result}`;
       await finishRun();
     } catch (e) {
       rec.status = rec.status === "stopping" ? "stopped" : "error";
