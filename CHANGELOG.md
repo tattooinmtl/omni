@@ -8,6 +8,52 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.41 — 2026-11-28
+
+- **Shipped:** — · — · TattooAI/media-generation · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Image and video generation on cloud providers** (new
+  `src/integrations/media-providers.mjs` and `extensions/media-generate.js`,
+  on by default).
+  - **Catalog:** models with their listed prices and scores for quality,
+    speed, price and lettering. MiniMax: `MiniMax-H3-Image`,
+    `MiniMax-H3-Image-Highspeed`, `image-01`, and the videos `MiniMax-H3`,
+    `MiniMax-H3-Max`, `MiniMax-Hailuo-2.3`. OpenAI `gpt-image-1`; xAI
+    `grok-2-image`.
+  - **Which models can be used:** those of the user's providers whose URL is
+    the vendor's and that have a key. `"media": "minimax"` names the family
+    for a proxy.
+  - **Picking:** `chooseModel` picks the best for the job unless the agent
+    names one. A job with reference images skips models that can't take
+    them.
+- **Tools:**
+  - **`media_models`** lists what the keys can make, its prices, and the
+    best pick per preference. It is read-only, so allowed in plan mode.
+  - **`image_generate`** uses MiniMax `/v1/images/generations`, or
+    `/v1/images/edits` with references sent as data URIs, and the legacy
+    `/v1/image_generation` for `image-01`. OpenAI and xAI use
+    `/v1/images/generations`. Results are downloaded to `~/.omni/media/`
+    or a workspace path.
+  - **`video_generate`** uses MiniMax v2 (`/v2/video_generation` with a
+    `content` array, and `/v2/query/video_generation/{id}`) for H3 and H3
+    Max. Hailuo 2.3 uses the v1 task, query and `files/retrieve` flow.
+    Duration and resolution are checked against the model.
+    - The task is recorded in `~/.omni/media/tasks.json` as soon as it is
+      accepted, then polled every 10 s up to `wait_minutes` (default 10).
+      The MP4 is written beside the target and renamed into place.
+  - **`video_status`** checks or finishes a recorded task by id, or lists
+    recent ones. It never submits.
+- **Asking first:** images are confirmed once per session (`a` covers the
+  rest), every video every time with its estimated cost. With no one to ask,
+  generation is refused. A 402 or low-balance answer, and a key the provider
+  won't accept for media, are explained in plain words.
+- **`/media`** lists the models, prices and picks; `/media tasks` and
+  `/media check <task>` show and finish video tasks.
+- New `tests/media-generate.test.mjs` (10 checks against a mock that speaks
+  MiniMax's API). Checked live with the user's own minimax.io key:
+  - one `image-01` image and one `MiniMax-H3-Image` image (picked
+    automatically for a logo), the latter in 9 s;
+  - `/media` reading the real settings.
+
 ## 3.6.40 — 2026-11-28
 
 - **Shipped:** [#102](https://github.com/tattooinmtl/omni/pull/102) · d51ecf6 · TattooAI/unix-installer · session fdbf92f2-27de-4fdf-a1cb-42da54823403

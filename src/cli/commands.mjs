@@ -58,6 +58,7 @@ import { runLoopCommand, LOOP_USAGE } from "./loop-cmd.mjs";
 import { runBgCommand, BG_USAGE } from "./bg-cmd.mjs";
 import { runBackendCommand, BACKEND_USAGE } from "./backend-cmd.mjs";
 import { runBoardCommand, BOARD_USAGE } from "./board-cmd.mjs";
+import { runMediaCommand, MEDIA_USAGE } from "./media-cmd.mjs";
 import { runOmnibotsCommand } from "./omnibots-cmd.mjs";
 import { goalCommand, goalStatusLine } from "./goal.mjs";
 import { providerKeyEnvVar } from "../core/config.mjs";
@@ -1357,6 +1358,11 @@ export const COMMANDS = [
     name: "computer", aliases: [], usage: "/computer [on|off|status|deny <app…>|undeny <app…>|doctor]", category: "Tools",
     summary: "let the agent see and use your Windows PC (screenshots, UI tree, clicks, typing); off until /computer on, asks per app, deny list, Ctrl+Alt+Esc stops it",
     handler: (ctx, arg) => runComputerCommand(ctx, arg),
+  },
+  {
+    name: "media", aliases: [], usage: MEDIA_USAGE, category: "Tools",
+    summary: "image and video generation with your keys: models, prices, the best pick per job, video tasks",
+    handler: (ctx, arg) => runMediaCommand(ctx, arg),
   },
   {
     name: "backend", aliases: ["sandbox"], usage: BACKEND_USAGE, category: "Tools",
