@@ -8,6 +8,34 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.38 — 2026-11-28
+
+- **Shipped:** — · — · TattooAI/execute-code · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **`execute_code`: programs that call Omni's tools** (new
+  `extensions/execute-code.js`, on by default).
+  - A JavaScript (Node, ES module) program runs in its own process in the
+    workspace, with `omni.call(tool, args)` resolving to the tool's text.
+    `omni.tools` lists what it may call. What it prints, or returns, is the
+    result, with a count of the calls it made.
+  - Limits: 200 calls, a timeout (default 2 min, at most 15), 60k
+    characters of output. Esc stops it.
+  - **Gates:** every call goes through `gateToolCall`, newly factored out of
+    the agent loop in `src/core/agent.mjs`, which now uses it too. That is
+    plan mode, permission settings with "ask" prompts, the high-risk command
+    gate, the `create_tool` gate and `PreToolUse` hooks. A refused call
+    returns the same DENIED text the model would get.
+  - It can't call `ask_user`, `spawn_agent` and the agent tools,
+    `exit_plan_mode`, `goal_complete`, `create_tool`, the settings tools,
+    `self_review`, `schedule`, `computer_*`, or itself.
+  - It counts as running code: in `COMMAND_TOOLS`, so it follows
+    `run_shell`'s permission unless it has its own. Plan mode refuses it, and
+    it refuses to run while `/backend` sends commands to Docker or SSH,
+    since the program would run on this PC instead.
+- New `tests/execute-code.test.mjs` (9 checks running real programs:
+  loops, deny, ask yes/no, plan mode, the risk gate, a hook, refused tools,
+  errors, the timeout, the backend). The permission-mode, risk-gate and hook
+  tests pass unchanged after the refactor.
+
 ## 3.6.37 — 2026-11-28
 
 - **Shipped:** [#99](https://github.com/tattooinmtl/omni/pull/99) · 643de82 · TattooAI/provider-apis · session fdbf92f2-27de-4fdf-a1cb-42da54823403

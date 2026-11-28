@@ -1077,6 +1077,16 @@ brain's own config.
 - **OmniBots:** `/omnibots` starts the tray app (or brings its window forward).
   `/omnibots status` and `/omnibots stop` check or close it.
 - **Vision:** `read_media_file`, `read_video_file` (see below)
+- **Programs that call tools:** `execute_code` runs a short JavaScript
+  program in which `await omni.call(tool, args)` calls Omni's tools. The
+  agent uses it for work that would otherwise take many steps: a loop over
+  files, filtering big outputs, a run of edits.
+  - Every call goes through the same checks as the agent's own: plan mode,
+    your permissions and "ask" prompts, the high-risk command gate, hooks.
+  - It can't talk to you, start other agents, change Omni's settings or
+    drive the screen.
+  - It counts as running code, so it follows your `run_shell` permission,
+    and it won't run while `/backend` sends commands to Docker or SSH.
 - **Speech, on this PC only:**
   - `text_to_speech` writes a WAV with Windows' own voices (`list_voices`
     shows them; `voice`, `rate`, `play` to hear it).

@@ -863,7 +863,7 @@ const alwaysAllowed = new Set();
 // set one of them yourself, each follows your run_shell setting: otherwise
 // `/perm run_shell ask` left test_coverage, run_test and start_process
 // running any command silently.
-export const COMMAND_TOOLS = new Set(["run_test", "start_process", "test_coverage"]);
+export const COMMAND_TOOLS = new Set(["run_test", "start_process", "test_coverage", "execute_code"]);
 
 export function permissionState(name, permissions) {
   if (!permissions) return "allow";
@@ -932,6 +932,38 @@ export async function checkCommandRisk(name, args, confirmTool) {
 // removed. Forced independent of the tool's configured permission, same
 // shape as checkCommandRisk above, but unconditional: every call qualifies,
 // there's no "safe" create_tool call the way there's a safe run_shell call.
+// One tool call through every gate the user set, in order: plan mode and
+// permission settings (with the "ask" prompt), the high-risk command gate,
+// the create_tool gate, then PreToolUse hooks, which see only what the
+// user's own gates let through (so a hook can tighten, never loosen).
+// The agent loop uses it, and so does execute_code for the calls a program
+// makes. → { permission: { allowed, message? }, args, hookNote?, hookBlocked? }
+export async function gateToolCall(name, args = {}, { permissions = null, confirmTool = null } = {}) {
+  let permission = await checkPermission(name, argSummary(name, args), permissions, confirmTool, args);
+  if (permission.allowed) {
+    const riskGate = await checkCommandRisk(name, args, confirmTool);
+    if (riskGate) {
+      permission = riskGate;
+      if (riskGate.approvedUnsafe) args.allow_unsafe = true;
+    } else {
+      const createGate = await checkCreateToolRisk(name, confirmTool);
+      if (createGate) permission = createGate;
+    }
+  }
+  let hookNote;
+  if (permission.allowed && hasHooks("PreToolUse")) {
+    const hook = await runHooks("PreToolUse", { tool: name, args });
+    for (const err of hook.errors) warnLine(`hook ${err}`);
+    if (hook.denied) {
+      warnLine(`${name}: blocked by hook ${hook.by}`);
+      return { permission: { allowed: false, message: `DENIED by hook "${hook.by}": ${hook.reason}` }, args, hookBlocked: true };
+    }
+    if (hook.args) args = hook.args;
+    if (hook.context) hookNote = hook.context;
+  }
+  return { permission, args, hookNote };
+}
+
 async function checkCreateToolRisk(name, confirmTool) {
   if (name !== "create_tool") return null;
   if (!confirmTool) {
@@ -1419,30 +1451,11 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
     // Resolve permissions sequentially BEFORE parallel execution so "ask"
     // confirmations don't interleave on the terminal.
     for (const p of parsed) {
-      p.permission = await checkPermission(p.name, argSummary(p.name, p.args), permissions, confirmTool, p.args);
-      if (p.permission.allowed) {
-        const riskGate = await checkCommandRisk(p.name, p.args, confirmTool);
-        if (riskGate) {
-          p.permission = riskGate;
-          if (riskGate.approvedUnsafe) p.args.allow_unsafe = true;
-        } else {
-          const createGate = await checkCreateToolRisk(p.name, confirmTool);
-          if (createGate) p.permission = createGate;
-        }
-      }
-      // PreToolUse hooks see only calls the user's own gates let through, so
-      // a hook can tighten a decision but never loosen one.
-      if (p.permission.allowed && hasHooks("PreToolUse")) {
-        const hook = await runHooks("PreToolUse", { tool: p.name, args: p.args });
-        for (const err of hook.errors) warnLine(`hook ${err}`);
-        if (hook.denied) {
-          p.permission = { allowed: false, message: `DENIED by hook "${hook.by}": ${hook.reason}` };
-          warnLine(`${p.name}: blocked by hook ${hook.by}`);
-          continue;
-        }
-        if (hook.args) p.args = hook.args;
-        if (hook.context) p.hookNote = hook.context;
-      }
+      const g = await gateToolCall(p.name, p.args, { permissions, confirmTool });
+      p.permission = g.permission;
+      p.args = g.args;
+      if (g.hookNote) p.hookNote = g.hookNote;
+      if (g.hookBlocked) continue;
       if (!p.permission.allowed) warnLine(`${p.name}: ${p.permission.message.split(":")[0].toLowerCase()} by permissions`);
     }
 
