@@ -585,7 +585,7 @@ Enter puts it in and sends. `/help` lists everything with usage strings. Unknown
 | Session | `/help` `/image` `/status` `/clear` `/compact [now] [focus]` `/resume` `/history` `/fork` `/tree` `/export` `/rewind` `/cost` `/usage` `/cwd` `/config` `/version` `/exit` `/personality` `/compare-personality` `/expand-skill` `/expand` |
 | Agent | `/goal` `/effort` `/thinking` `/route` `/btw` `/diff` `/mode` `/plan` `/instructions` `/init` `/templates` `/agents` `/learned` `/schedule` `/loop` `/bg` `/board` `/inbox` `/hooks` `/memory` `/brain` `/rag` `/tools` `/perm` `/workspace` |
 | Models & Providers | `/model` `/models` `/getmodel` `/context` `/probe-contexts` `/default` `/doctor` `/addmodel` `/providers` `/provider` `/switch-provider` `/fallback` `/apikey` `/login` `/logout` `/addprovider` `/llama` `/llama-start` `/llama-stop` `/llama-restart` `/hardware` |
-| Tools | `/browser` `/computer` `/web` `/media` `/backend` `/runtime` `/update-omni` `/omnibots` |
+| Tools | `/browser` `/computer` `/web` `/github` `/media` `/backend` `/runtime` `/update-omni` `/omnibots` |
 | Packages & Integrations | `/packages` `/install` `/uninstall` `/mcp` `/connections` `/connect` `/disconnect` `/bridge` |
 
 Every installed skill is also a `/slash-command`.
@@ -1137,6 +1137,18 @@ brain's own config.
     rough for names and jargon.
   - Formats other than WAV are converted with ffmpeg first. No cloud voice
     or transcription service.
+- **GitHub:** the `github` tool works through the GitHub CLI (`gh`), as the
+  account it is logged in with. Omni never sees or stores a token; `gh`
+  keeps it.
+  - **Reading** is free, also in plan mode: who's logged in, repositories,
+    pull requests (with their checks), issues and Actions runs.
+  - **Changing GitHub asks you every time**, with exactly what will happen:
+    creating a repository for this folder and pushing it (private unless you
+    ask for public), opening a pull request or issue, commenting, merging.
+    A sub-agent or a run with no one to ask can't do these.
+  - `/github` shows the login and this folder's repository; `/github prs`,
+    `issues`, `runs` and `repos` list the rest.
+  - Without `gh`: `winget install GitHub.cli`, then `gh auth login`.
 - **Images and video, on your cloud providers:**
   - **Choosing a model:** ask for a logo, a poster or a short clip, and the
     agent picks the best model your keys can use. It optimizes for quality,

@@ -8,6 +8,39 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.42 — 2026-11-28
+
+- **Shipped:** — · — · TattooAI/github-connection · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **A GitHub connection: the `github` tool** (new `extensions/github.js`, on
+  by default), through the GitHub CLI as the account it is logged in with.
+  - **No token in Omni:** `gh` keeps it. Every call is `gh` with an argument
+    list (no shell), `GH_PROMPT_DISABLED`, and PR, issue and comment bodies
+    passed on stdin (`--body-file -`).
+  - **Reading** (allowed in plan mode): `status`, which never shows the
+    token, plus `repo_view`, `repo_list`, `pr_list`, `pr_view` (with
+    mergeability, review and checks), `issue_list`, `issue_view` and
+    `run_list`.
+  - **Changing** asks the user every time with a plain summary:
+    - `repo_create` makes a private repository unless `public`, pushing this
+      folder as `origin`; it refuses a folder that already has a GitHub
+      remote;
+    - `pr_create`, `pr_comment`, `pr_merge` (merge, squash or rebase,
+      optionally deleting the branch), `issue_create`, `issue_comment`.
+  - Only the main conversation can change GitHub. Repository and branch
+    names are checked before `gh` runs. A missing or logged-out `gh` says
+    how to fix it.
+- **`/github`** (alias `/gh`) shows the login and this folder's repository;
+  `/github prs|issues|runs|repos` lists the rest.
+- **CI was red since 3.6.14 for one test, now fixed.** `search-pc` decided
+  whether its temp folder was outside the workspace with
+  `path.relative(...).startsWith("..")`. On GitHub's Windows runners the
+  checkout is on D: and the temp folder on C:, where `path.relative` returns
+  an absolute path, so the check failed there and nowhere else. It now
+  counts an absolute result as outside too.
+- New `tests/github.test.mjs` (6 checks with a stand-in `gh`). Checked live
+  and read-only with the user's `gh` login: status, this repository, merged
+  PRs, Actions runs. That check is how the red CI was noticed.
+
 ## 3.6.41 — 2026-11-28
 
 - **Shipped:** [#103](https://github.com/tattooinmtl/omni/pull/103) · f162fd1 · TattooAI/media-generation · session fdbf92f2-27de-4fdf-a1cb-42da54823403
