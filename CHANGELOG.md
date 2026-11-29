@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.49 — 2026-11-29
 
-- **Shipped:** this PR · TattooAI/sleepy-nobel-d5959c · session 41d38f25-2d49-4c48-9ab1-48432ecf6f30
+- **Shipped:** [#111](https://github.com/tattooinmtl/omni/pull/111) · abafd4f · TattooAI/sleepy-nobel-d5959c · session 41d38f25-2d49-4c48-9ab1-48432ecf6f30
 - **Change the brain an app uses, from `/dashboard`.** The Brains table
   has a **Uses** picker for each app: omni.brains, the Global Brain, the
   Obsidian vault, or no brain. **Switch** links the new brain first, then
