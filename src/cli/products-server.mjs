@@ -4,7 +4,9 @@
 //
 //   GET  /<token>/              the page (products-page.mjs, everything inline)
 //   GET  /<token>/api/status    { products, links, jobs }
-//   POST /<token>/api/action    { action: install|start|link|unlink, id, to? } → { job }
+//   POST /<token>/api/action    { action, id, to?, path? } → { job }
+//        install|start <id>, link|unlink <app> → <brain>,
+//        use <app> → <brain|none> (switch the app's brain), vault <path>
 //
 // It listens on 127.0.0.1 only (port 3140, or any free one when that's
 // taken). Every path starts with a token made at start, so only the URL Omi
@@ -17,7 +19,7 @@
 
 import http from "node:http";
 import crypto from "node:crypto";
-import { productsStatus, installProduct, startProduct, linkProducts, unlinkProducts, defaultEnv } from "../integrations/products.mjs";
+import { productsStatus, installProduct, startProduct, linkProducts, unlinkProducts, useBrain, setObsidianVault, defaultEnv } from "../integrations/products.mjs";
 import { productsPage } from "./products-page.mjs";
 
 export const DEFAULT_PORT = 3140;
@@ -98,6 +100,8 @@ export async function startProductsServer({ port = DEFAULT_PORT, env = defaultEn
       case "start": return runJob(kind, name, null, () => startProduct(name, env));
       case "link": return runJob(kind, name, String(to || ""), (log) => linkProducts(name, String(to || ""), env, { log }));
       case "unlink": return runJob(kind, name, String(to || ""), () => unlinkProducts(name, String(to || ""), env));
+      case "use": return runJob(kind, name, String(to || ""), (log) => useBrain(name, String(to || ""), env, { log }));
+      case "vault": return runJob(kind, "obsidian", null, () => setObsidianVault(String(body.path || ""), env));
       default: throw Object.assign(new Error(`unknown action "${kind}"`), { status: 400 });
     }
   }

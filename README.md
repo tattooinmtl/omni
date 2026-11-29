@@ -26,6 +26,13 @@ built-in `fetch`.
 The full record of every release is in [CHANGELOG.md](CHANGELOG.md).
 `omni --version` tells you which one you have.
 
+**3.6.49**
+- **Pick each app's brain:** the `/dashboard` Brains table has a picker per
+  app: omni.brains, the Global Brain, an Obsidian vault, or none. Switch
+  links the new brain first and removes the old one only once that worked.
+  The Obsidian vault brain is any folder of Markdown notes (pick it on the
+  dashboard); Omi serves it itself, with no Obsidian app or download needed.
+
 **3.6.48**
 - **One dashboard for the Omni line:** `/dashboard` (or `omni dashboard`)
   opens a local page that shows which Omni products are installed and

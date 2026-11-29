@@ -4,15 +4,17 @@
 //   /dashboard status       the same picture as text, here
 //   /dashboard install|start <product>
 //   /dashboard link|unlink <app> <brain>
+//   /dashboard use <app> <brain|none>   switch the app's brain (omnibrains, globalbrain, obsidian)
+//   /dashboard vault <folder>           the folder the Obsidian vault brain serves
 //   /dashboard stop         close the dashboard
 //
 //   omni dashboard [--port N] [--no-open]   the dashboard on its own, until Ctrl+C
 //   omni dashboard status                   print the picture and exit
 
 import { infoLine, errorLine, c } from "../ui.mjs";
-import { productsStatus, installProduct, startProduct, linkProducts, unlinkProducts, defaultEnv, PRODUCTS } from "../integrations/products.mjs";
+import { productsStatus, installProduct, startProduct, linkProducts, unlinkProducts, useBrain, setObsidianVault, defaultEnv, PRODUCTS } from "../integrations/products.mjs";
 
-export const PRODUCTS_USAGE = "/dashboard [status | install <product> | start <product> | link <app> <brain> | unlink <app> <brain> | stop]";
+export const PRODUCTS_USAGE = "/dashboard [status | install <product> | start <product> | use <app> <brain|none> | vault <folder> | link <app> <brain> | unlink <app> <brain> | stop]";
 
 const IDS = PRODUCTS.map((p) => p.id).join(", ");
 
@@ -27,6 +29,12 @@ export function formatStatus(status, color = c) {
     if (p.problem) lines.push(`${" ".repeat(width)}  ${color.red(p.problem)}`);
   }
   const label = Object.fromEntries(status.products.map((p) => [p.id, p.label]));
+  lines.push("");
+  for (const app of status.apps || []) {
+    const now = app.brains.length ? app.brains.map((b) => label[b] || b).join(" + ") : "no brain";
+    const can = app.options.length ? color.dim(`  (can use: ${app.options.map((b) => label[b] || b).join(", ")})`) : color.dim("  (no brain setting)");
+    lines.push(`${app.label} uses ${app.brains.length ? color.green(now) : color.dim(now)}${can}`);
+  }
   lines.push("");
   for (const l of status.links) {
     const mark = l.linked ? color.green("linked") : l.canLink ? (l.problem ? color.yellow("needs fixing") : color.dim("not linked")) : color.dim("n/a");
@@ -70,6 +78,14 @@ export async function runProductsCommand(_ctx, arg) {
       case "unlink":
         if (!a || !b) return errorLine("usage: /dashboard unlink <app> <brain>");
         return infoLine(await unlinkProducts(a, b, env));
+      case "use": case "switch":
+        if (!a || !b) return errorLine("usage: /dashboard use <app> <brain|none>   e.g. /dashboard use omni omnibrains");
+        return infoLine(await useBrain(a, b, env, { log: (m) => infoLine(m) }));
+      case "vault": {
+        const folder = String(arg || "").trim().slice(sub.length).trim();
+        if (!folder) return errorLine("usage: /dashboard vault <folder>");
+        return infoLine(await setObsidianVault(folder, env));
+      }
       case "stop": case "close": {
         const { runningProductsServer } = await import("./products-server.mjs");
         const srv = runningProductsServer();

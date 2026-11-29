@@ -39,6 +39,7 @@ function makePc() {
   const home = path.join(scratch, `pc${++pcCount}`);
   fs.mkdirSync(home, { recursive: true });
   fs.rmSync(SERVICES_DIR, { recursive: true, force: true });
+  fs.rmSync(path.join(agentHome, "brains.json"), { force: true });
   return home;
 }
 function put(file, content = "") {
@@ -56,6 +57,7 @@ function installAll(home) {
   put(path.join(home, ".omni-verse", "server", "server.mjs"), "");
   put(path.join(home, ".omni-verse", "package.json"), JSON.stringify({ version: "0.1.0" }));
   put(path.join(home, ".omnicode", "bin", "omnicode.exe"), "x");
+  put(path.join(home, ".brain-skills", "memory", "20-Concepts", "Brains.md"), "# Brains\nomni.brains is the shared memory.\n");
 }
 
 // url → { status, body }; anything else is "connection refused".
@@ -87,6 +89,9 @@ function envFor(home, { routes = {}, procs = [], which = () => "C:\\npm\\omni.cm
     listProcesses: async () => procs,
     spawnImpl: spawn.impl,
     which: (n) => (n === "omni" ? which() : null),
+    appData: "",
+    vaultEnv: "",
+    nodePath: "C:\\node\\node.exe",
   });
 }
 
@@ -109,7 +114,7 @@ await test("an empty PC: nothing installed or running, every link offered or exp
     assert.equal(p.installed, false, p.id);
     assert.equal(p.running, false, p.id);
   }
-  assert.deepEqual(s.products.map((p) => p.id), ["omni", "omnibrains", "globalbrain", "omnione", "omnibots", "omniverse", "omnicode"]);
+  assert.deepEqual(s.products.map((p) => p.id), ["omni", "omnibrains", "globalbrain", "obsidian", "omnione", "omnibots", "omniverse", "omnicode"]);
   assert.equal(link(s, "omni", "omnibrains").canLink, true);
   assert.equal(link(s, "omnione", "omnibrains").canLink, false);
   assert.match(link(s, "omnione", "omnibrains").note, /OAuth/);
@@ -129,7 +134,9 @@ await test("a full PC: versions, running state from probes and processes", async
   const routes = { ...HEALTHY, "http://127.0.0.1:4777/": { status: 200, body: "<html>" } };
   const s = await products.productsStatus(envFor(home, { routes, procs }));
   for (const p of s.products) assert.equal(p.installed, true, `${p.id} installed`);
-  for (const p of s.products) assert.equal(p.running, true, `${p.id} running`);
+  for (const p of s.products) if (!p.onDemand) assert.equal(p.running, true, `${p.id} running`);
+  assert.equal(byId(s, "obsidian").onDemand, true);
+  assert.match(byId(s, "obsidian").detail, /1 notes · the Global Brain's memory vault/);
   assert.equal(byId(s, "omnibrains").version, "0.60.671.0");
   assert.equal(byId(s, "globalbrain").version, "1.0.3");
   assert.equal(byId(s, "omnione").version, "0.15.1");
@@ -298,6 +305,132 @@ await test("start omni.brains: an answering shared server isn't started twice", 
   assert.equal(spawn.calls.length, 0);
 });
 
+// ---- choosing the brain ---------------------------------------------------------------
+
+await test("the Obsidian vault brain: its folder comes from the dashboard, the env, Obsidian itself, or the Global Brain vault", async () => {
+  const home = makePc();
+  installAll(home);
+  assert.equal(products.obsidianVault(envFor(home)).path, path.join(home, ".brain-skills", "memory"));
+  const docs = path.join(home, "Documents", "Obsidian Vault");
+  fs.mkdirSync(docs, { recursive: true });
+  assert.equal(products.obsidianVault(envFor(home)).path, docs);
+  const appData = path.join(home, "AppData");
+  put(path.join(appData, "obsidian", "obsidian.json"), JSON.stringify({ vaults: { a: { path: "C:\\old", ts: 1 }, b: { path: "C:\\mine", ts: 2, open: true } } }));
+  assert.equal(products.obsidianVault({ ...envFor(home), appData }).path, "C:\\mine");
+  assert.equal(products.obsidianVault({ ...envFor(home), appData, vaultEnv: "D:\\env" }).path, "D:\\env");
+  const picked = path.join(home, "notes");
+  fs.mkdirSync(picked);
+  await products.setObsidianVault(picked, envFor(home));
+  assert.equal(products.obsidianVault({ ...envFor(home), appData, vaultEnv: "D:\\env" }).source, "chosen on the dashboard");
+  await assert.rejects(products.setObsidianVault(path.join(home, "missing"), envFor(home)), /no folder/);
+});
+
+await test("switching Omi's brain: the new one is linked, the others removed (the old stdio omni.brains entry too)", async () => {
+  const home = makePc();
+  installAll(home);
+  const env = envFor(home);
+  fs.mkdirSync(SERVICES_DIR, { recursive: true });
+  fs.writeFileSync(path.join(SERVICES_DIR, "omnibrains.json"), JSON.stringify({ command: "C:\\x\\omni-brains.exe", args: ["serve"] }));
+  await products.linkProducts("omni", "globalbrain", env);
+
+  assert.match(await products.useBrain("omni", "obsidian", env), /Omi now uses Obsidian vault \(removed omni\.brains, Global Brain\)/);
+  assert.deepEqual(fs.readdirSync(SERVICES_DIR).sort(), ["obsidian-vault.json"]);
+  const def = JSON.parse(fs.readFileSync(path.join(SERVICES_DIR, "obsidian-vault.json"), "utf8"));
+  assert.equal(def.command, "C:\\node\\node.exe");
+  assert.match(def.args[0], /vault-mcp\.mjs$/);
+  assert.deepEqual(def.args.slice(1), ["--vault", path.join(home, ".brain-skills", "memory")]);
+  let s = await products.productsStatus(env);
+  assert.equal(s.apps.find((a) => a.id === "omni").current, "obsidian");
+
+  // Moving the vault re-links the apps that use it.
+  const other = path.join(home, "vault2");
+  fs.mkdirSync(other);
+  assert.match(await products.setObsidianVault(other, env), /re-linked Omi/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(SERVICES_DIR, "obsidian-vault.json"), "utf8")).args[2], other);
+
+  await products.useBrain("omni", "none", env);
+  assert.deepEqual(fs.readdirSync(SERVICES_DIR), []);
+  s = await products.productsStatus(env);
+  assert.equal(s.apps.find((a) => a.id === "omni").current, "none");
+});
+
+await test("switching to omni.brains: when its sign-in fails, Omi keeps the brain it had", async () => {
+  const home = makePc();
+  installAll(home);
+  let env = envFor(home);
+  await products.useBrain("omni", "globalbrain", env);
+  env = { ...env, connectBrain: async () => { throw new Error("sign-in cancelled"); } };
+  await assert.rejects(products.useBrain("omni", "omnibrains", env), /sign-in cancelled/);
+  assert.ok(fs.existsSync(path.join(SERVICES_DIR, "global-brain.json")), "the Global Brain stays linked");
+
+  env = { ...env, connectBrain: async () => { fs.writeFileSync(path.join(SERVICES_DIR, "omnibrains.json"), JSON.stringify({ url: "http://localhost:3131/mcp" })); return "linked"; } };
+  assert.match(await products.useBrain("omni", "omnibrains", env), /now uses omni\.brains \(removed Global Brain\)/);
+  assert.deepEqual(fs.readdirSync(SERVICES_DIR), ["omnibrains.json"]);
+});
+
+await test("switching OmniOne's brain keeps its other servers; brains it can't use are refused", async () => {
+  const home = makePc();
+  installAll(home);
+  const env = envFor(home);
+  const file = path.join(home, ".omnione", "app", ".gwn-mcp.json");
+  await products.useBrain("omnione", "globalbrain", env);
+  await products.useBrain("omnione", "obsidian", env);
+  const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.deepEqual(Object.keys(cfg.mcpServers).sort(), ["blender", "obsidian-vault"]);
+  await assert.rejects(products.useBrain("omnione", "omnibrains", env), /can't use omni\.brains: .*OAuth/);
+  await assert.rejects(products.useBrain("omnibots", "globalbrain", env), /can't use Global Brain/);
+  await assert.rejects(products.useBrain("omni", "nope", env), /no brain "nope"/);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file, "utf8")).mcpServers).sort(), ["blender", "obsidian-vault"], "a refused switch changes nothing");
+});
+
+await test("the vault MCP server: search, read, list, recent and write, never outside the vault", async () => {
+  const vm = await import("../src/integrations/vault-mcp.mjs");
+  const vault = path.join(scratch, "vault");
+  put(path.join(vault, "20-Concepts", "Brains.md"), "# Brains\nomni.brains is the shared memory.\nThe Global Brain indexes sessions.\n");
+  put(path.join(vault, "30-Logs", "2026-11-29.md"), "Switched Omi to the vault.\n");
+  put(path.join(vault, ".obsidian", "workspace.md"), "brains secret");
+  const call = (name, args) => vm.handleMessage(vault, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }).result;
+
+  const init = vm.handleMessage(vault, { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-03-26" } });
+  assert.equal(init.result.serverInfo.name, "obsidian-vault");
+  assert.equal(vm.handleMessage(vault, { jsonrpc: "2.0", method: "notifications/initialized" }), null);
+  assert.deepEqual(vm.handleMessage(vault, { jsonrpc: "2.0", id: 2, method: "tools/list" }).result.tools.map((t) => t.name), ["vault_search", "vault_read", "vault_list", "vault_recent", "vault_write"]);
+
+  const hits = JSON.parse(call("vault_search", { query: "brains" }).content[0].text);
+  assert.deepEqual(hits.map((h) => h.path), ["20-Concepts/Brains.md"], "dot-folders are skipped");
+  assert.match(call("vault_read", { path: "20-Concepts/Brains.md" }).content[0].text, /shared memory/);
+  assert.deepEqual(call("vault_list", {}).content[0].text.split("\n"), ["20-Concepts/", "30-Logs/"]);
+  assert.match(call("vault_recent", { limit: 1 }).content[0].text, /"path"/);
+
+  assert.match(call("vault_write", { path: "00-Inbox/new.md", content: "hello" }).content[0].text, /created 00-Inbox\/new\.md/);
+  assert.equal(call("vault_write", { path: "00-Inbox/new.md", content: "again" }).isError, true, "create won't overwrite");
+  call("vault_write", { path: "00-Inbox/new.md", content: "more", mode: "append" });
+  assert.equal(fs.readFileSync(path.join(vault, "00-Inbox", "new.md"), "utf8"), "hello\nmore");
+
+  for (const bad of ["../outside.md", "..\\outside.md", ".obsidian/workspace.md"]) {
+    assert.equal(call("vault_read", { path: bad }).isError, true, bad);
+    assert.equal(call("vault_write", { path: bad, content: "x" }).isError, true, bad);
+  }
+  assert.equal(call("vault_write", { path: "script.js", content: "x" }).isError, true, "Markdown only");
+  assert.equal(fs.existsSync(path.join(scratch, "outside.md")), false);
+});
+
+await test("the vault MCP server runs over stdio as an app would start it", async () => {
+  const { spawn } = await import("node:child_process");
+  const vault = path.join(scratch, "vault-stdio");
+  put(path.join(vault, "a.md"), "alpha note\n");
+  const child = spawn(process.execPath, [path.join(process.cwd(), "src", "integrations", "vault-mcp.mjs"), "--vault", vault], { stdio: ["pipe", "pipe", "inherit"] });
+  const lines = [];
+  let buf = "";
+  child.stdout.on("data", (c) => { buf += c; let i; while ((i = buf.indexOf("\n")) !== -1) { lines.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } });
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n");
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "vault_search", arguments: { query: "alpha" } } }) + "\n");
+  for (let i = 0; i < 100 && lines.length < 2; i++) await new Promise((r) => setTimeout(r, 30));
+  child.kill();
+  assert.equal(lines[0].result.serverInfo.name, "obsidian-vault");
+  assert.match(lines[1].result.content[0].text, /a\.md/);
+});
+
 // ---- the page and the command -----------------------------------------------------------
 
 await test("the page is self-contained: nothing loaded from anywhere", () => {
@@ -306,6 +439,8 @@ await test("the page is self-contained: nothing loaded from anywhere", () => {
   assert.doesNotMatch(html, /@import|url\(\s*["']?https?:/i);
   assert.doesNotMatch(html, /fonts\.googleapis|cdn|unpkg|jsdelivr/i);
   assert.match(html, /<title>Omni Products<\/title>/);
+  assert.match(html, /function brainPicker/);
+  assert.match(html, /act\("use", appId, to\)/);
 });
 
 await test("/dashboard (alias /products) is the command; the text view lists every product and link", async () => {
@@ -318,6 +453,8 @@ await test("/dashboard (alias /products) is the command; the text view lists eve
   assert.match(text, /omni\.brains\s+installed\s+running v0\.60\.671\.0/);
   assert.match(text, /OmniOne → omni\.brains: n\/a/);
   assert.match(text, /Omi → Global Brain: not linked/);
+  assert.match(text, /Omi uses no brain\s+\(can use: omni\.brains, Global Brain, Obsidian vault\)/);
+  assert.match(text, /OmniBots uses no brain\s+\(no brain setting\)/);
 });
 
 // ---- the server ---------------------------------------------------------------------------
@@ -358,7 +495,8 @@ await test("server: token path, host check, origin check, JSON only; actions run
     assert.equal((await request(srv.port, { path: "/tok-123/api/status", headers: { Host: "evil.example:80" } })).status, 403, "DNS rebinding");
     const st = await request(srv.port, { path: "/tok-123/api/status" });
     assert.equal(st.status, 200);
-    assert.equal(st.json.products.length, 7);
+    assert.equal(st.json.products.length, 8);
+    assert.deepEqual(st.json.apps.map((a) => a.id), ["omni", "omnione", "omnibots"]);
 
     const action = { action: "link", id: "omni", to: "globalbrain" };
     assert.equal((await request(srv.port, { method: "POST", path: "/tok-123/api/action", headers: { "Content-Type": "application/json", Origin: "http://evil.example" }, body: action })).status, 403);
@@ -376,6 +514,16 @@ await test("server: token path, host check, origin check, JSON only; actions run
     }
     assert.equal(job.state, "done", job.message);
     assert.ok(fs.existsSync(path.join(SERVICES_DIR, "global-brain.json")));
+
+    const used = await request(srv.port, { method: "POST", path: "/tok-123/api/action", headers: { "Content-Type": "application/json" }, body: { action: "use", id: "omni", to: "obsidian" } });
+    assert.equal(used.status, 202);
+    for (let i = 0; i < 50; i++) {
+      job = (await request(srv.port, { path: "/tok-123/api/status" })).json.jobs.find((j) => j.job === used.json.job);
+      if (job.state !== "running") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(job.state, "done", job.message);
+    assert.deepEqual(fs.readdirSync(SERVICES_DIR), ["obsidian-vault.json"], "switched: the Global Brain entry is gone");
 
     const failed = await request(srv.port, { method: "POST", path: "/tok-123/api/action", headers: { "Content-Type": "application/json" }, body: { action: "link", id: "omnione", to: "omnibrains" } });
     await new Promise((r) => setTimeout(r, 30));

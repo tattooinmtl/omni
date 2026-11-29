@@ -9,8 +9,11 @@
 //   OmniBots     ~/.omnibots, `pythonw -m omnibots` from its own .venv
 //   Omniverse    ~/.omni-verse, node server on 127.0.0.1:4777
 //   OmniCode     ~/.omnicode/bin/omnicode.exe
+//   Obsidian vault  any folder of Markdown notes, served by vault-mcp.mjs
 //
-// "Linked" means an app has a brain among its MCP servers:
+// "Linked" means an app has a brain among its MCP servers (omni.brains, the
+// Global Brain, or an Obsidian vault served by vault-mcp.mjs), and
+// /dashboard lets each app use one of them, or switch. Where they live:
 //   Omi     <HOME>/mcp/<name>.json (the files /connect writes)
 //   OmniOne ~/.omnione/app/.gwn-mcp.json ({ mcpServers })
 // OmniOne's HTTP MCP client sends fixed headers only, so it can't do the
@@ -146,6 +149,8 @@ export function defaultEnv(overrides = {}) {
     listProcesses,
     spawnImpl: spawn,
     which,
+    appData: process.env.APPDATA || "",
+    vaultEnv: process.env.OBSIDIAN_VAULT_PATH || "",
     ...overrides,
   };
 }
@@ -338,6 +343,24 @@ export const PRODUCTS = [
     },
   },
   {
+    id: "obsidian",
+    label: "Obsidian vault",
+    kind: "brain",
+    blurb: "A folder of Markdown notes (an Obsidian vault) as a brain: search, read and write notes. Nothing to install.",
+    // A stdio server each app starts for itself: never "running" on its own.
+    onDemand: true,
+    async status(env) {
+      const v = obsidianVault(env);
+      const installed = exists(v.path);
+      return {
+        installed,
+        running: false,
+        detail: installed ? `${displayPath(v.path)} · ${countNotes(v.path)} notes · ${v.source}` : `no folder at ${displayPath(v.path)}`,
+        extra: { vault: v.path, vaultSource: v.source },
+      };
+    },
+  },
+  {
     id: "omnione",
     label: "OmniOne",
     kind: "app",
@@ -443,7 +466,75 @@ export function findProduct(id) {
   return PRODUCTS.find((p) => p.id === id) || null;
 }
 
-// ---- links ------------------------------------------------------------------------
+// ---- the brains and the vault --------------------------------------------------------
+//
+// Three brains an app can use: omni.brains (shared HTTP server), the Global
+// Brain (brain-system.exe --mcp) and an Obsidian vault (vault-mcp.mjs over a
+// folder of Markdown notes). /dashboard gives each app one of them, or none;
+// switching links the new one first and removes the others only once it's
+// in, so a cancelled sign-in leaves the app on the brain it had.
+
+export const BRAINS = [
+  { id: "omnibrains", label: "omni.brains" },
+  { id: "globalbrain", label: "Global Brain" },
+  { id: "obsidian", label: "Obsidian vault" },
+];
+
+const VAULT_SERVICE = "obsidian-vault";
+const brainsSettingsFile = (env) => path.join(env.omniHome || HOME, "brains.json");
+const vaultServer = (env) => path.join(env.installRoot, "src", "integrations", "vault-mcp.mjs");
+
+export function readBrainsSettings(env) {
+  return readJson(brainsSettingsFile(env)) || {};
+}
+
+// The Obsidian vault the "Obsidian vault" brain serves, and where that choice
+// came from: the folder picked on /dashboard, OBSIDIAN_VAULT_PATH, the vault
+// Obsidian itself has open, ~/Documents/Obsidian Vault, or else the Global
+// Brain's own memory vault (Obsidian-style notes).
+export function obsidianVault(env) {
+  const picked = readBrainsSettings(env).obsidianVault;
+  if (picked) return { path: picked, source: "chosen on the dashboard" };
+  if (env.vaultEnv) return { path: env.vaultEnv, source: "OBSIDIAN_VAULT_PATH" };
+  const obs = env.appData ? readJson(path.join(env.appData, "obsidian", "obsidian.json")) : null;
+  const vaults = Object.values(obs?.vaults || {}).filter((v) => v && typeof v.path === "string");
+  if (vaults.length) {
+    const v = vaults.find((x) => x.open) || vaults.sort((a, b) => (b.ts || 0) - (a.ts || 0))[0];
+    return { path: v.path, source: "the vault Obsidian has open" };
+  }
+  const docs = at(env, "Documents", "Obsidian Vault");
+  if (exists(docs)) return { path: docs, source: "~/Documents/Obsidian Vault" };
+  return { path: at(env, ".brain-skills", "memory"), source: "the Global Brain's memory vault" };
+}
+
+function countNotes(dir, cap = 5000) {
+  let n = 0;
+  const walk = (d) => {
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (n >= cap || e.name.startsWith(".")) continue;
+      if (e.isDirectory()) walk(path.join(d, e.name));
+      else if (/\.md$/i.test(e.name)) n++;
+    }
+  };
+  walk(dir);
+  return n;
+}
+
+function vaultDef(env) {
+  return {
+    command: env.nodePath || process.execPath,
+    args: [vaultServer(env), "--vault", obsidianVault(env).path],
+    description: "Obsidian vault — Markdown notes (search, read, write)",
+  };
+}
+
+function isVaultMcp(def) {
+  if (!def || typeof def !== "object" || typeof def.command !== "string") return false;
+  const args = Array.isArray(def.args) ? def.args.map(String) : [];
+  return args.some((a) => /vault-mcp\.mjs$/i.test(a));
+}
 
 function globalBrainDef(env) {
   return {
@@ -473,6 +564,81 @@ async function reloadOmniServer(name, def) {
   } catch { /* no MCP client loaded */ }
 }
 
+// An Omi link that is one stdio service file (Global Brain, Obsidian vault).
+function omniStdioLink(to, service, { label, match, def, need }) {
+  return {
+    from: "omni",
+    to,
+    how: `~/.omni/agent/mcp/${service}.json`,
+    async status() {
+      const names = Object.entries(listServiceDefs()).filter(([, d]) => match(d)).map(([n]) => n);
+      return names.length ? { linked: true, present: true, canLink: true, note: `service "${names[0]}"` } : { linked: false, canLink: true, note: "" };
+    },
+    async link(env) {
+      need(env);
+      const d = def(env);
+      writeServiceDef(service, d);
+      await reloadOmniServer(service, d);
+      return `Omi is linked to ${label}`;
+    },
+    async unlink() {
+      for (const [name, d] of Object.entries(listServiceDefs())) {
+        if (!match(d)) continue;
+        deleteServiceDef(name);
+        await reloadOmniServer(name, null);
+      }
+      return `Omi is no longer linked to ${label}`;
+    },
+  };
+}
+
+// An OmniOne link: one entry in its .gwn-mcp.json, the user's own servers kept.
+function omnioneStdioLink(to, service, { label, match, def, need }) {
+  return {
+    from: "omnione",
+    to,
+    how: `~/.omnione/app/.gwn-mcp.json ("${service}")`,
+    async status(env) {
+      if (!exists(omnioneExe(env))) return { linked: false, canLink: false, note: "install OmniOne first" };
+      const names = Object.entries(readOmniOneMcp(env).mcpServers).filter(([, d]) => match(d) && !d.disabled).map(([n]) => n);
+      return names.length
+        ? { linked: true, present: true, canLink: true, note: `server "${names[0]}" (OmniOne loads it when it starts)` }
+        : { linked: false, canLink: true, note: "" };
+    },
+    async link(env) {
+      if (!exists(omnioneExe(env))) throw new Error("install OmniOne first");
+      need(env);
+      const cfg = readOmniOneMcp(env);
+      cfg.mcpServers[service] = def(env);
+      writeOmniOneMcp(env, cfg);
+      return `OmniOne is linked to ${label} — restart OmniOne to load it`;
+    },
+    async unlink(env) {
+      const cfg = readOmniOneMcp(env);
+      for (const [name, d] of Object.entries(cfg.mcpServers)) if (match(d)) delete cfg.mcpServers[name];
+      writeOmniOneMcp(env, cfg);
+      return `OmniOne is no longer linked to ${label}`;
+    },
+  };
+}
+
+const GLOBAL = {
+  label: "the Global Brain",
+  match: isBrainSystemMcp,
+  def: globalBrainDef,
+  need: (env) => { if (!exists(globalBrainExe(env))) throw new Error("install the Global Brain first"); },
+};
+const VAULT = {
+  label: "the Obsidian vault",
+  match: isVaultMcp,
+  def: vaultDef,
+  need: (env) => {
+    const v = obsidianVault(env).path;
+    if (!exists(v)) throw new Error(`the vault folder ${v} doesn't exist: pick one on the dashboard`);
+  },
+};
+const OMNIBOTS_NOTE = "OmniBots uses the MCP servers in Omni's omni.config.json; it has no brain setting of its own";
+
 export const LINKS = [
   {
     from: "omni",
@@ -482,14 +648,16 @@ export const LINKS = [
       const def = readServiceDef(BRAIN_SERVICE);
       if (!def) return { linked: false, canLink: true, note: "" };
       if (typeof def.url !== "string") {
-        return { linked: false, canLink: true, problem: true, note: "an old stdio entry: each Omi starts its own brain, which locks the shared one out. Link rewrites it to the shared server." };
+        return { linked: false, present: true, canLink: true, problem: true, note: "an old stdio entry: each Omi starts its own brain, which locks the shared one out. Link rewrites it to the shared server." };
       }
       const { signInState } = await import("./mcp-auth.mjs");
       const s = signInState(BRAIN_SERVICE, def.url).state;
-      if (s === "ok" || s === "refreshable") return { linked: true, canLink: true, note: `signed in to ${new URL(def.url).origin}` };
-      return { linked: false, canLink: true, note: "saved, but not signed in yet: Link opens the brain's sign-in" };
+      if (s === "ok" || s === "refreshable") return { linked: true, present: true, canLink: true, note: `signed in to ${new URL(def.url).origin}` };
+      return { linked: false, present: true, canLink: true, note: "saved, but not signed in yet: Link opens the brain's sign-in" };
     },
     async link(env, { log = () => {} } = {}) {
+      // Tests stand in for the sign-in, which needs a browser.
+      if (env.connectBrain) return env.connectBrain({ log });
       const { connectBrain } = await import("./omnibrains.mjs");
       const exe = brainExe(env);
       const r = await connectBrain({ url: BRAIN_BASE, bin: exists(exe) ? exe : undefined, log, ...(env.fetchImpl ? { fetchImpl: env.fetchImpl } : {}), spawnImpl: env.spawnImpl });
@@ -502,32 +670,8 @@ export const LINKS = [
       return "Omi is no longer linked to omni.brains";
     },
   },
-  {
-    from: "omni",
-    to: "globalbrain",
-    how: `~/.omni/agent/mcp/${GLOBAL_BRAIN_SERVICE}.json (stdio, brain-system.exe --mcp)`,
-    async status() {
-      const names = Object.entries(listServiceDefs()).filter(([, d]) => isBrainSystemMcp(d)).map(([n]) => n);
-      return names.length
-        ? { linked: true, canLink: true, note: `service "${names[0]}"` }
-        : { linked: false, canLink: true, note: "" };
-    },
-    async link(env) {
-      if (!exists(globalBrainExe(env))) throw new Error("install the Global Brain first");
-      const def = globalBrainDef(env);
-      writeServiceDef(GLOBAL_BRAIN_SERVICE, def);
-      await reloadOmniServer(GLOBAL_BRAIN_SERVICE, def);
-      return "Omi is linked to the Global Brain";
-    },
-    async unlink() {
-      for (const [name, def] of Object.entries(listServiceDefs())) {
-        if (!isBrainSystemMcp(def)) continue;
-        deleteServiceDef(name);
-        await reloadOmniServer(name, null);
-      }
-      return "Omi is no longer linked to the Global Brain";
-    },
-  },
+  omniStdioLink("globalbrain", GLOBAL_BRAIN_SERVICE, GLOBAL),
+  omniStdioLink("obsidian", VAULT_SERVICE, VAULT),
   {
     from: "omnione",
     to: "omnibrains",
@@ -536,50 +680,67 @@ export const LINKS = [
       return { linked: false, canLink: false, note: "OmniOne can't sign in to omni.brains yet: its MCP client has no OAuth" };
     },
   },
-  {
-    from: "omnione",
-    to: "globalbrain",
-    how: "~/.omnione/app/.gwn-mcp.json (stdio, brain-system.exe --mcp)",
-    async status(env) {
-      if (!exists(omnioneExe(env))) return { linked: false, canLink: false, note: "install OmniOne first" };
-      const names = Object.entries(readOmniOneMcp(env).mcpServers).filter(([, d]) => isBrainSystemMcp(d) && !d.disabled).map(([n]) => n);
-      return names.length
-        ? { linked: true, canLink: true, note: `server "${names[0]}" (OmniOne loads it when it starts)` }
-        : { linked: false, canLink: true, note: "" };
-    },
-    async link(env) {
-      if (!exists(omnioneExe(env))) throw new Error("install OmniOne first");
-      if (!exists(globalBrainExe(env))) throw new Error("install the Global Brain first");
-      const cfg = readOmniOneMcp(env);
-      cfg.mcpServers[GLOBAL_BRAIN_SERVICE] = globalBrainDef(env);
-      writeOmniOneMcp(env, cfg);
-      return "OmniOne is linked to the Global Brain — restart OmniOne to load it";
-    },
-    async unlink(env) {
-      const cfg = readOmniOneMcp(env);
-      for (const [name, def] of Object.entries(cfg.mcpServers)) if (isBrainSystemMcp(def)) delete cfg.mcpServers[name];
-      writeOmniOneMcp(env, cfg);
-      return "OmniOne is no longer linked to the Global Brain";
-    },
-  },
-  {
-    from: "omnibots",
-    to: "omnibrains",
-    async status() {
-      return { linked: false, canLink: false, note: "OmniBots uses the MCP servers in Omni's omni.config.json; it has no brain setting of its own" };
-    },
-  },
-  {
-    from: "omnibots",
-    to: "globalbrain",
-    async status() {
-      return { linked: false, canLink: false, note: "OmniBots uses the MCP servers in Omni's omni.config.json; it has no brain setting of its own" };
-    },
-  },
+  omnioneStdioLink("globalbrain", GLOBAL_BRAIN_SERVICE, GLOBAL),
+  omnioneStdioLink("obsidian", VAULT_SERVICE, VAULT),
+  ...BRAINS.map((b) => ({ from: "omnibots", to: b.id, async status() { return { linked: false, canLink: false, note: OMNIBOTS_NOTE }; } })),
 ];
 
 export function findLink(from, to) {
   return LINKS.find((l) => l.from === from && l.to === to) || null;
+}
+
+async function linkStatus(l, env) {
+  try {
+    return await l.status(env);
+  } catch (e) {
+    return { linked: false, canLink: false, note: e.message || String(e), problem: true };
+  }
+}
+
+// The apps that can have a brain, in order.
+export function brainApps() {
+  return [...new Set(LINKS.map((l) => l.from))];
+}
+
+const brainLabel = (id) => BRAINS.find((b) => b.id === id)?.label || id;
+
+// Give an app one brain (or "none"): link the new one first, then remove
+// every other brain entry it has (an old stdio omni.brains entry included).
+// If the new link fails, nothing else is touched.
+export async function useBrain(app, brain, env = defaultEnv(), io = {}) {
+  const mine = LINKS.filter((l) => l.from === app);
+  if (!mine.length) throw new Error(`no app "${app}"`);
+  const label = findProduct(app)?.label || app;
+  if (brain !== "none") {
+    const target = mine.find((l) => l.to === brain);
+    if (!target) throw new Error(`no brain "${brain}" — pick ${BRAINS.map((b) => b.id).join(", ")} or none`);
+    if (typeof target.link !== "function") throw new Error(`${label} can't use ${brainLabel(brain)}: ${(await linkStatus(target, env)).note}`);
+    await target.link(env, io);
+  }
+  const removed = [];
+  for (const l of mine) {
+    if (l.to === brain || typeof l.unlink !== "function") continue;
+    const s = await linkStatus(l, env);
+    if (s.linked || s.present) { await l.unlink(env); removed.push(brainLabel(l.to)); }
+  }
+  return `${label} now uses ${brain === "none" ? "no brain" : brainLabel(brain)}${removed.length ? ` (removed ${removed.join(", ")})` : ""}`;
+}
+
+// Point the Obsidian vault brain at another folder. Apps already linked to
+// the vault are re-linked to the new folder.
+export async function setObsidianVault(dir, env = defaultEnv()) {
+  const raw = String(dir || "").trim().replace(/^["']|["']$/g, "");
+  if (!raw) throw new Error("give a folder");
+  const folder = path.resolve(raw.replace(/^~(?=$|[\\/])/, env.home));
+  if (!fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`no folder at ${folder}`);
+  const file = brainsSettingsFile(env);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  atomicWriteFileSync(file, JSON.stringify({ ...readBrainsSettings(env), obsidianVault: folder }, null, 2) + "\n");
+  const relinked = [];
+  for (const l of LINKS.filter((x) => x.to === "obsidian" && typeof x.link === "function")) {
+    if ((await linkStatus(l, env)).linked) { await l.link(env); relinked.push(findProduct(l.from)?.label || l.from); }
+  }
+  return `the Obsidian vault brain now serves ${displayPath(folder)}${relinked.length ? ` (re-linked ${relinked.join(", ")})` : ""}`;
 }
 
 // ---- the whole picture ---------------------------------------------------------------
@@ -595,25 +756,33 @@ export async function productsStatus(env = defaultEnv()) {
     }
     return {
       id: p.id, label: p.label, kind: p.kind, blurb: p.blurb, repo: p.repo, url: p.url || null,
-      installed: !!s.installed, version: s.version || null, running: !!s.running,
-      detail: s.detail || "", problem: s.problem || null,
+      installed: !!s.installed, version: s.version || null, running: !!s.running, onDemand: !!p.onDemand,
+      canInstall: typeof p.installScript === "function", canStart: typeof p.start === "function",
+      detail: s.detail || "", problem: s.problem || null, ...(s.extra || {}),
     };
   }));
   const links = await Promise.all(LINKS.map(async (l) => {
-    let s;
-    try {
-      s = await l.status(env);
-    } catch (e) {
-      s = { linked: false, canLink: false, note: e.message || String(e), problem: true };
-    }
-    return { from: l.from, to: l.to, how: l.how || "", linked: !!s.linked, canLink: !!s.canLink && typeof l.link === "function", problem: !!s.problem, note: s.note || "" };
+    const s = await linkStatus(l, env);
+    return { from: l.from, to: l.to, how: l.how || "", linked: !!s.linked, present: !!s.present, canLink: !!s.canLink && typeof l.link === "function", problem: !!s.problem, note: s.note || "" };
   }));
-  return { products, links, checkedAt: new Date().toISOString() };
+  const apps = brainApps().map((id) => {
+    const mine = links.filter((l) => l.from === id);
+    const linked = mine.filter((l) => l.linked).map((l) => l.to);
+    return {
+      id,
+      label: findProduct(id)?.label || id,
+      brains: linked,
+      current: linked.length === 0 ? "none" : linked.length === 1 ? linked[0] : "several",
+      options: mine.filter((l) => l.canLink).map((l) => l.to),
+    };
+  });
+  return { products, links, apps, brains: BRAINS, checkedAt: new Date().toISOString() };
 }
 
 export async function installProduct(id, env = defaultEnv()) {
   const p = findProduct(id);
   if (!p) throw new Error(`no product "${id}"`);
+  if (typeof p.installScript !== "function") throw new Error(`${p.label} has nothing to install`);
   openPowerShellWindow(env, p.installScript(env), `Install ${p.label}`);
   return `the ${p.label} installer is running in a new PowerShell window`;
 }
@@ -621,6 +790,7 @@ export async function installProduct(id, env = defaultEnv()) {
 export async function startProduct(id, env = defaultEnv()) {
   const p = findProduct(id);
   if (!p) throw new Error(`no product "${id}"`);
+  if (typeof p.start !== "function") throw new Error(`${p.label} starts by itself with each app that uses it`);
   const s = await p.status(env, await env.listProcesses().catch(() => []));
   if (!s.installed && p.id !== "omni") throw new Error(`${p.label} isn't installed — install it first`);
   return p.start(env);
