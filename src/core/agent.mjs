@@ -1013,7 +1013,28 @@ export function steeringText(note) {
   return String(note && typeof note === "object" ? note.text || "" : note || "").trim();
 }
 
-export async function runTurn({ model, settings = null, messages, session, maxIterations = 30, diffPreview = true, persona = null, signal = null, permissions = null, confirmTool = null, showThinking = false, contextMode = "classic", takeSteering = null, beforeMutation = null, turnLimit = null, allowedTools = null, rateLimitFailFast = false }) {
+// settings.toolLimitPause = { enabled, waitMs, maxPauses }: what a top-level
+// turn does when it reaches its tool-iteration cap (30 on agnes, reflection
+// and most providers; 40 on nvidia). Default: wait 60s and carry on, at most
+// 10 times per turn (a runaway guard). enabled: false restores the old stop.
+export const TOOL_LIMIT_PAUSE_MS = 60_000;
+export const TOOL_LIMIT_MAX_PAUSES = 10;
+export function toolLimitPauseConfig(settings) {
+  const p = settings?.toolLimitPause || {};
+  if (p.enabled === false) return null;
+  const w = Number(p.waitMs);
+  const n = Number(p.maxPauses);
+  return {
+    waitMs: Number.isFinite(w) && w >= 0 ? w : TOOL_LIMIT_PAUSE_MS,
+    maxPauses: Number.isInteger(n) && n >= 0 ? n : TOOL_LIMIT_MAX_PAUSES,
+  };
+}
+
+export async function runTurn({ model, settings = null, messages, session, maxIterations = 30, diffPreview = true, persona = null, signal = null, permissions = null, confirmTool = null, showThinking = false, contextMode = "classic", takeSteering = null, beforeMutation = null, turnLimit = null, allowedTools = null, rateLimitFailFast = false, pauseOnToolLimit = false }) {
+  // pauseOnToolLimit: a top-level turn (REPL, headless, ACP, RPC, serve) that
+  // hits its tool-iteration cap waits (settings.toolLimitPause, 60s by
+  // default) and carries on instead of stopping — see toolLimitPauseConfig.
+  // Sub-agents and a hard --max-turns limit never pause.
   // allowedTools: a Set of tool names a named sub-agent may use. Only those
   // are offered to the model; the permission gate refuses the rest anyway.
   const turnTools = allowedTools ? tools.filter((t) => allowedTools.has(t.function?.name)) : tools;
@@ -1099,7 +1120,36 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
   // the user's model (images omitted) instead of stopping.
   let visionFallbackFailed = false;
 
-  for (let i = 0; i < maxIterations; i++) {
+  // Hitting the cap: wait, then give the model a fresh budget and let it pick
+  // up where it stopped. A provider that still refuses after the wait is left
+  // by chatStreamWithRetry's failover (next account, then the next provider
+  // in the fallback chain), so the resumed step lands somewhere that works.
+  const limitPause = pauseOnToolLimit && !turnLimit ? toolLimitPauseConfig(settings) : null;
+  let pausesUsed = 0;
+  const pausesLeft = () => Boolean(limitPause) && pausesUsed < limitPause.maxPauses;
+  const resumeAfterLimit = async () => {
+    if (!pausesLeft()) return false;
+    pausesUsed++;
+    warnLine(`hit the ${maxIterations}-tool limit on ${model.providerName} — waiting ${fmtWait(limitPause.waitMs)}, then retrying (${pausesUsed}/${limitPause.maxPauses}); if ${model.providerName} still refuses, Omni switches provider`);
+    if (limitPause.waitMs > 0) await abortableSleep(limitPause.waitMs, signal);
+    wrapUpNudged = false;
+    messages.push(syntheticUser(
+      `[system note] The ${maxIterations}-tool limit for this turn was reached, so Omni paused ${fmtWait(limitPause.waitMs)} and gave you a fresh budget. Continue the task from where you stopped; if your last action did not complete, retry it.`,
+    ));
+    return true;
+  };
+
+  for (let i = 0; ; i++) {
+    if (i >= maxIterations) {
+      let resumed;
+      try { resumed = await resumeAfterLimit(); }
+      catch (e) {
+        if (e.name === "AbortError" || signal?.aborted) { warnLine("interrupted"); return { stop: "aborted" }; }
+        throw e;
+      }
+      if (!resumed) break;
+      i = 0;
+    }
     // Keep the conversation inside the model's context window. Classic mode
     // uses the 85%-of-window threshold; lean mode ALSO runs a rolling
     // compaction every 6 completed turns (keep last 4 raw), because the
@@ -1140,7 +1190,7 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
 
     // Near the iteration budget, tell the model to land the work instead of
     // getting cut off mid-task.
-    if (!wrapUpNudged && maxIterations - i === 3) {
+    if (!wrapUpNudged && maxIterations - i === 3 && !pausesLeft()) {
       wrapUpNudged = true;
       messages.push(syntheticUser(
         "[system note] Only 3 tool iterations remain this turn. Finish the smallest complete unit of work, verify if possible, then summarize what is done and what remains.",

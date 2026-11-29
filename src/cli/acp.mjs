@@ -152,6 +152,7 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
       outcome = await runTurn({
         model: ctx.model, settings: ctx.settings, messages: s.messages, session: s.session,
         maxIterations: turnMaxIterations(ctx.model, ctx.settings),
+        pauseOnToolLimit: true,
         permissions: ctx.settings.permissions, confirmTool: ctx.confirmToolUse,
         signal: s.abort.signal, contextMode: ctx.contextMode, diffPreview: false,
       });
