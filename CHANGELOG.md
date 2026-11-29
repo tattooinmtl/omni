@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.47 — 2026-11-29
 
-- **Shipped:** this PR · TattooAI/installer-handoff-clixml · session 75006066-b573-405f-b3ea-768ad0375627
+- **Shipped:** [#109](https://github.com/tattooinmtl/omni/pull/109) · 54ad681 · TattooAI/installer-handoff-clixml · session 75006066-b573-405f-b3ea-768ad0375627
 - **An update that changes the installer no longer prints raw XML.** When
   an update brings a new install/install.ps1, the running installer hands
   the rest of the job to the new one in a child PowerShell. It started
