@@ -8,6 +8,38 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.51 — 2026-11-29
+
+- **Shipped:** this PR · TattooAI/opencode-auth-omni-915709 · session 16c53917-f45f-4383-b390-0c6afca4bd00
+- **Omni uses the keys saved by `opencode auth login`.** It reads OpenCode's
+  `auth.json` (`$XDG_DATA_HOME/opencode/`, default
+  `~/.local/share/opencode/`, on Windows too) and fills every provider that
+  has no key of its own. OpenCode ids map onto Omni names (`minimax` →
+  `minimax.io`, `anthropic` → `claude`, `moonshotai` → `kimi`, …). A key in
+  settings.json or the environment wins, and like env keys these are stripped
+  out again on save, so they never land in settings.json, even after
+  `/opencode auth off` mid-session. OAuth logins are skipped (they need
+  OpenCode's own client). Off: `/opencode auth off` or `OMNI_OPENCODE_AUTH=off`.
+- **OpenCode Zen's free models, through OpenCode.** Zen's free models refuse
+  any client but OpenCode ("Free models work in OpenCode"), so the new
+  `opencode` tool and `/opencode <task>` run the installed OpenCode
+  (`opencode run --format json -m opencode/<model> --dir <cwd> -- <task>`,
+  default `opencode/big-pickle`) and report its reply, the tools it used,
+  the files it changed and a session id to continue. The binary starts with
+  no shell (on Windows, the `.exe` behind the npm `.cmd` shim). The task
+  goes after `--`. The tool follows `run_shell`'s permission, and plan
+  mode refuses it. `/opencode models` lists Zen's free models from its
+  public price list. `/opencode model <id>` sets the default.
+- **`opencode` provider for Zen's paid models** (`https://opencode.ai/zen/v1`),
+  plus `opencode/kimi-k3`, `glm-5.3`, `deepseek-v4.1-flash` and `minimax-m3`.
+  Key from `opencode auth login`, `/apikey opencode`, `OMNI_OPENCODE_KEY` or
+  `OPENCODE_API_KEY`.
+- Tests: `tests/opencode.test.mjs` covers key import and id mapping, the
+  never-saved guarantee (also after switching off), precedence, the shim
+  lookup, the `--` separator, event parsing, the free-limit message and the
+  tool's permission. `tests/run-all.mjs` sets `OMNI_OPENCODE_AUTH=off` for
+  every suite, so this machine's OpenCode logins can't leak into tests.
+
 ## 3.6.50 — 2026-11-29
 
 - **Shipped:** [#112](https://github.com/tattooinmtl/omni/pull/112) · ed144ea · TattooAI/linux-installer-auto-deps-0e5fcc · session caeea428-2943-49ff-a8c4-48bd33826cb6

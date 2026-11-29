@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { knownContextWindow } from "./context.mjs";
 import { publishActivity } from "../local/activity-bus.mjs";
 import { providerKeyEnvVar } from "./env-keys.mjs";
+import { opencodeKeyFor } from "./opencode-auth.mjs";
 import { getLastProvider, setLastProvider } from "./last-provider.mjs";
 import { isConversationRecord } from "./session-export.mjs";
 
@@ -256,6 +257,21 @@ export const DEFAULT_SETTINGS = {
       label: "Coarena",
       reasoningParam: "reasoning_effort",
     },
+    opencode: {
+      // OpenCode Zen - OpenCode's hosted, OpenAI-compatible gateway. Paid
+      // models bill against Zen credit or an OpenCode Go plan. Zen's free
+      // models only answer the OpenCode client itself (anything else gets
+      // "FreeUsageLimitError ... Free models work in OpenCode"), so Omni
+      // reaches those through the opencode tool / `/opencode` instead, which
+      // runs the installed OpenCode (src/integrations/opencode.mjs).
+      // Key: `opencode auth login` -> OpenCode Zen (read from OpenCode's
+      // auth.json), `/apikey opencode <key>`, OMNI_OPENCODE_KEY, or the
+      // OPENCODE_API_KEY OpenCode's own docs use.
+      baseUrl: "https://opencode.ai/zen/v1",
+      apiKey: "",
+      label: "OpenCode Zen",
+      reasoningParam: "none",
+    },
     // NOTE: no default third-party/community endpoint ships here on purpose —
     // a raw IP baked into every install is a standing risk if it ever changes
     // hands. Add your own via /addprovider if you want one.
@@ -364,6 +380,13 @@ export const DEFAULT_SETTINGS = {
     "coarena/claude-sonnet-5-5": { provider: "coarena", id: "claude-sonnet-5-5", maxTokens: 16384, contextWindow: 128000, vision: true, reasoning: true },
     "coarena/minimax-m3-1-flash": { provider: "coarena", id: "minimax-m3-1-flash", maxTokens: 16384, contextWindow: 128000, vision: true, reasoning: true },
     "coarena/gemini-3-8-flash": { provider: "coarena", id: "gemini-3-8-flash", maxTokens: 16384, contextWindow: 128000, vision: true, reasoning: true },
+    // OpenCode Zen models served over chat/completions (Zen's /v1/models says
+    // which API each model takes; the Anthropic- and Responses-routed ones
+    // are left out). Limits from Zen's own model list, output capped at 32k.
+    "opencode/kimi-k3": { provider: "opencode", id: "kimi-k3", maxTokens: 32768, contextWindow: 1048576, vision: true, reasoning: true },
+    "opencode/glm-5.3": { provider: "opencode", id: "glm-5.3", maxTokens: 32768, contextWindow: 1000000, reasoning: true },
+    "opencode/deepseek-v4.1-flash": { provider: "opencode", id: "deepseek-v4.1-flash", maxTokens: 32768, contextWindow: 1000000, vision: true, reasoning: true },
+    "opencode/minimax-m3": { provider: "opencode", id: "minimax-m3", maxTokens: 32768, contextWindow: 512000, vision: true, reasoning: true },
     "coarena/deepseek-v4-1-flash-1017": { provider: "coarena", id: "deepseek-v4-1-flash-1017", maxTokens: 16384, contextWindow: 128000, vision: true, reasoning: true },
     // Reflection states Beam-1.0-501B-A23B's limits in its API reference:
     // 1,048,576 context tokens, 131,072 max output. maxTokens stays at the
@@ -512,7 +535,7 @@ function applyEnvKeyOverrides(settings) {
   // (e.g. /apikey nvidia1 <key>), the change is the user's and persists.
   const savedAccounts = {};
   for (const [name, prov] of Object.entries(settings.providers)) {
-    const envVal = providerKeyFromEnv(name);
+    const envVal = providerKeyFromOutside(name, settings);
     const onDisk = String(prov.apiKey || "").trim();
     const envFilled = envVal && !onDisk;
     if (envFilled) {
@@ -962,7 +985,9 @@ export async function saveSettings(settings) {
       // Either miss makes the equality check below fail and writes the
       // env-supplied key straight into settings.json - the exact leak this
       // block exists to prevent. providerKeyFromEnv covers both.
-      const envVal = providerKeyFromEnv(name);
+      // No settings here on purpose: a key loaded from OpenCode before
+      // /opencode auth off must still be recognised and stripped.
+      const envVal = providerKeyFromOutside(name);
       if (prov && prov.apiKey === envVal) {
         clean.providers[name] = { ...prov, apiKey: savedKey };
       }
@@ -1001,7 +1026,7 @@ export async function saveSettings(settings) {
     const own = String(prov.apiKey || "").trim();
     const fromEnv =
       own &&
-      (own === providerKeyFromEnv(name) ||
+      (own === providerKeyFromOutside(name) ||
         Object.values(_env?.savedAccounts?.[name] || {}).some((rec) => rec.imposed === own));
     clean.providers[name] = own && !fromEnv
       ? { ...prov, accounts: { ...prov.accounts, [active]: prov.apiKey } }
@@ -1132,6 +1157,7 @@ export { providerKeyEnvVar };
 // providers whose own docs tell you to export that exact name.
 const PROVIDER_ENV_ALIASES = {
   atria: ["ATRIA_API_KEY"],
+  opencode: ["OPENCODE_API_KEY"],
   reflection: ["REFLECTION_API_KEY"],
 };
 
@@ -1151,6 +1177,14 @@ export function providerKeyFromEnv(providerName) {
     if (val && String(val).trim()) return val;
   }
   return undefined;
+}
+
+// A provider key from outside settings.json: the environment first, then the
+// keys `opencode auth login` saved (core/opencode-auth.mjs). The load path
+// fills empty slots with this and saveSettings strips the same value back out,
+// so neither source is ever written into settings.json.
+export function providerKeyFromOutside(providerName, settings = null) {
+  return providerKeyFromEnv(providerName) ?? opencodeKeyFor(providerName, { settings });
 }
 
 function cwdSlug(cwd = process.cwd()) {

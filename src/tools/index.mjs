@@ -36,6 +36,7 @@ import { createAgentWorktree, runHeadlessAgent, commitAgentWork, branchDiff, mer
 import { publishActivity } from "../local/activity-bus.mjs";
 import { SESSIONS_HUB_ID } from "../local/graph-ids.mjs";
 import { currentBackend, remoteInvocation, forgetContainer } from "../core/shell-backend.mjs";
+import { runOpencode, formatRun, DEFAULT_TIMEOUT_MS as OPENCODE_TIMEOUT_MS } from "../integrations/opencode.mjs";
 
 const MAX_OUTPUT = 30000;
 const PROCESS_LOG_LIMIT = 20000;
@@ -1523,6 +1524,28 @@ export const tools = [
   {
     type: "function",
     function: {
+      name: "opencode",
+      description:
+        "Hand a task to the installed OpenCode, which does it in this folder with its own agent and tools, then reports back. " +
+        "Its main use is OpenCode Zen's free models (default opencode/big-pickle), which only work through OpenCode itself. " +
+        "OpenCode can read, edit and run commands here (agent \"build\"), or only read and plan (agent \"plan\"). " +
+        "Give it a complete, self-contained task: it does not see this conversation. Check what it changed before relying on it.",
+      parameters: {
+        type: "object",
+        properties: {
+          task: { type: "string", description: "The full task for OpenCode, with every detail it needs." },
+          model: { type: "string", description: "provider/model, or a bare Zen model id. Default: the /opencode model setting, else opencode/big-pickle. /opencode models lists the free ones." },
+          agent: { type: "string", enum: ["build", "plan"], description: "build (default) may edit and run commands; plan only reads." },
+          session_id: { type: "string", description: "Continue an earlier OpenCode session (the id a previous result gave)." },
+          timeout_ms: { type: "number", description: "Stop OpenCode after this long. Default 600000 (10 minutes)." },
+        },
+        required: ["task"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "create_markdown_report",
       description: "Create a markdown report file with a given title and content.",
       parameters: {
@@ -2750,6 +2773,22 @@ export const impl = {
 
   where_is({ name }) {
     return whereIs(name);
+  },
+
+  async opencode({ task, model, agent, session_id, timeout_ms } = {}) {
+    requireArg("opencode", "task", task);
+    if (agent && agent !== "build" && agent !== "plan") throw new Error('opencode: agent must be "build" or "plan"');
+    const settings = await loadSettings().catch(() => null);
+    const r = await runOpencode({
+      task: String(task),
+      model,
+      agent: agent || "",
+      sessionId: session_id ? String(session_id) : "",
+      cwd: process.cwd(),
+      timeoutMs: Number(timeout_ms) > 0 ? Number(timeout_ms) : OPENCODE_TIMEOUT_MS,
+      settings,
+    });
+    return formatRun(r);
   },
 
   async search_pc(args = {}) {

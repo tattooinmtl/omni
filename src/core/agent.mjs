@@ -863,7 +863,8 @@ const alwaysAllowed = new Set();
 // set one of them yourself, each follows your run_shell setting: otherwise
 // `/perm run_shell ask` left test_coverage, run_test and start_process
 // running any command silently.
-export const COMMAND_TOOLS = new Set(["run_test", "start_process", "test_coverage", "execute_code"]);
+// opencode is here too: the agent it starts runs commands of its own.
+export const COMMAND_TOOLS = new Set(["run_test", "start_process", "test_coverage", "execute_code", "opencode"]);
 
 export function permissionState(name, permissions) {
   if (!permissions) return "allow";
@@ -1751,6 +1752,8 @@ function argSummary(name, args) {
       return Array.isArray(args.tools) && args.tools.length ? args.tools.join(", ") : "all toolchains";
     case "where_is":
       return args.name || "";
+    case "opencode":
+      return [args.model, args.agent === "plan" ? "plan" : "", (args.task || "").slice(0, 60)].filter(Boolean).join(" · ");
     case "search_pc":
       return (args.query || "") + (Array.isArray(args.roots) && args.roots.length ? ` in ${args.roots.join(", ")}` : " on this PC");
     case "create_markdown_report":
