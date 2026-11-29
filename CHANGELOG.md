@@ -8,7 +8,7 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
-## 3.6.49 — 2026-11-29
+## 3.6.50 — 2026-11-29
 
 - **Shipped:** this PR · TattooAI/linux-installer-auto-deps-0e5fcc · session caeea428-2943-49ff-a8c4-48bd33826cb6
 - **The Linux and macOS installer installs its own dependencies.** Before
@@ -41,6 +41,43 @@ entries were rebuilt from git history).
   launcher that runs Omni on the private Node.
   `tests/unix-installer.test.mjs` now sets `OMNI_NO_DEPS=1`, so a Linux run
   never calls the real sudo.
+
+## 3.6.49 — 2026-11-29
+
+- **Shipped:** [#111](https://github.com/tattooinmtl/omni/pull/111) · abafd4f · TattooAI/sleepy-nobel-d5959c · session 41d38f25-2d49-4c48-9ab1-48432ecf6f30
+- **Change the brain an app uses, from `/dashboard`.** The Brains table
+  has a **Uses** picker for each app: omni.brains, the Global Brain, the
+  Obsidian vault, or no brain. **Switch** links the new brain first, then
+  removes the app's other brain entries, including an old stdio
+  `omnibrains.json`. If the new link fails (say, the omni.brains sign-in
+  is cancelled), the app keeps the brain it had. OmniOne's other MCP
+  servers are left alone. From the prompt:
+  `/dashboard use <app> <omnibrains|globalbrain|obsidian|none>`.
+  `/dashboard status` now starts with which brain each app uses.
+- **A third brain: an Obsidian vault.** It is any folder of Markdown
+  notes, served by a small MCP server that ships with Omi
+  (src/integrations/vault-mcp.mjs). It needs no Obsidian app, plugin or
+  download.
+  - **Tools:** `vault_search`, `vault_read`, `vault_list`,
+    `vault_recent`, `vault_write`.
+  - **Writes** are Markdown only and never delete. Every path has to stay
+    inside the vault, and hidden folders such as `.obsidian` are skipped.
+  - **Folder:** the one you pick on its dashboard card (or
+    `/dashboard vault <folder>`), else OBSIDIAN_VAULT_PATH, the vault
+    Obsidian has open, `~/Documents/Obsidian Vault`, or the Global Brain's
+    own memory vault. Picking another folder re-links every app that uses
+    it.
+  - **Linking it** writes Omi's `mcp/obsidian-vault.json`, or an
+    `obsidian-vault` entry in OmniOne's `.gwn-mcp.json`.
+- The page keeps what you picked or typed while it refreshes, and doesn't
+  redraw under a picker or text field you're using.
+- Tests: tests/products.test.mjs (6 new checks, 24 in all): where the
+  vault folder comes from, switching Omi's brain (the old stdio entry
+  removed, the vault re-linked when it moves), a failed omni.brains
+  sign-in leaving the old brain linked, switching OmniOne's brain without
+  touching its other servers, the vault server's tools and path guards,
+  and the vault server over stdio. The server test also covers a "use"
+  job.
 
 ## 3.6.48 — 2026-11-29
 

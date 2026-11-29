@@ -63,6 +63,9 @@ td .note { display: block; font-size: 12px; color: var(--dim); margin-top: 4px; 
 #log .when { color: var(--dim); font-variant-numeric: tabular-nums; flex: none; }
 #log .running { color: var(--warn); } #log .failed { color: var(--bad); } #log .done { color: var(--ok); }
 .empty { color: var(--dim); padding: 10px 14px; }
+select, input.path { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+.vault { display: flex; gap: 8px; width: 100%; flex-wrap: wrap; }
+.vault input.path { flex: 1 1 200px; min-width: 0; }
 .banner { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--bad); color: var(--bad); margin-bottom: 14px; }
 </style>
 </head>
@@ -77,7 +80,8 @@ td .note { display: block; font-size: 12px; color: var(--dim); margin-top: 4px; 
   </header>
   <div id="banner" class="banner" hidden></div>
   <div class="grid" id="products"></div>
-  <h2>Links to the brains</h2>
+  <h2>Brains</h2>
+  <div class="sub" style="margin:-4px 0 10px">Pick the brain each app uses and press Switch. The new brain is linked first; the old one is removed only once that worked.</div>
   <div class="table-wrap"><table id="links"></table></div>
   <h2>Activity</h2>
   <ul id="log"><li class="empty">Nothing done yet.</li></ul>
@@ -87,6 +91,8 @@ td .note { display: block; font-size: 12px; color: var(--dim); margin-top: 4px; 
   const base = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
   let state = null;
   let busy = false;
+  // What the user picked but hasn't applied yet survives the 4 s refresh.
+  const ui = { choice: {}, vault: null };
 
   const el = (tag, props = {}, ...kids) => {
     const n = document.createElement(tag);
@@ -105,15 +111,15 @@ td .note { display: block; font-size: 12px; color: var(--dim); margin-top: 4px; 
     return (state?.jobs || []).find((j) => j.state === "running" && j.kind === kind && j.id === id && (to ? j.to === to : true));
   }
 
-  async function act(action, id, to) {
+  async function act(action, id, to, extra = {}) {
     try {
-      const res = await fetch(base + "api/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, id, to }) });
+      const res = await fetch(base + "api/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, id, to, ...extra }) });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || res.statusText);
     } catch (e) {
       showBanner(action + " failed: " + e.message);
     }
-    refresh();
+    refresh(true);
   }
 
   function showBanner(text) {
@@ -132,14 +138,17 @@ td .note { display: block; font-size: 12px; color: var(--dim); margin-top: 4px; 
     for (const p of state.products) {
       const installing = runningJob("install", p.id);
       const starting = runningJob("start", p.id);
-      const states = el("div", { class: "states" },
-        p.installed ? pill("ok", "Installed") : pill("", "Not installed"),
-        p.problem ? pill("bad", p.running ? "Running, with a problem" : "Problem") : p.running ? pill("ok", "Running") : pill("", "Stopped"));
+      const states = p.onDemand
+        ? el("div", { class: "states" }, p.installed ? pill("ok", "Folder found") : pill("bad", "No folder"), pill("", "Starts with each app"))
+        : el("div", { class: "states" },
+          p.installed ? pill("ok", "Installed") : pill("", "Not installed"),
+          p.problem ? pill("bad", p.running ? "Running, with a problem" : "Problem") : p.running ? pill("ok", "Running") : pill("", "Stopped"));
       const actions = el("div", { class: "actions" });
-      if (!p.installed) actions.append(button(installing ? "Installing…" : "Install", { primary: true, disabled: !!installing, title: "Opens " + p.label + "'s installer in a PowerShell window" }, () => act("install", p.id)));
-      else if (!p.running) actions.append(button(starting ? "Starting…" : "Start", { primary: true, disabled: !!starting }, () => act("start", p.id)));
+      if (p.id === "obsidian") actions.append(vaultPicker(p));
+      else if (!p.installed && p.canInstall) actions.append(button(installing ? "Installing…" : "Install", { primary: true, disabled: !!installing, title: "Opens " + p.label + "'s installer in a PowerShell window" }, () => act("install", p.id)));
+      else if (!p.running && p.canStart) actions.append(button(starting ? "Starting…" : "Start", { primary: true, disabled: !!starting }, () => act("start", p.id)));
       if (p.url && p.running) actions.append(el("a", { class: "btn", href: p.url, target: "_blank", rel: "noopener" }, document.createTextNode("Open")));
-      if (p.installed) actions.append(button(installing ? "Updating…" : "Reinstall / update", { disabled: !!installing, title: "Runs " + p.label + "'s installer again" }, () => act("install", p.id)));
+      if (p.installed && p.canInstall) actions.append(button(installing ? "Updating…" : "Reinstall / update", { disabled: !!installing, title: "Runs " + p.label + "'s installer again" }, () => act("install", p.id)));
       box.append(el("section", { class: "card" },
         el("h3", {}, document.createTextNode(p.label), p.version ? el("span", { class: "ver", text: "v" + p.version }) : null, el("span", { class: "kind", text: p.kind })),
         el("p", { class: "blurb", text: p.blurb }),
@@ -150,16 +159,25 @@ td .note { display: block; font-size: 12px; color: var(--dim); margin-top: 4px; 
     }
   }
 
+  function vaultPicker(p) {
+    const saving = runningJob("vault", "obsidian");
+    const input = el("input", { type: "text", class: "path", value: ui.vault ?? p.vault ?? "", "aria-label": "Vault folder", spellcheck: "false", title: "Any folder of Markdown notes: an Obsidian vault, or the Global Brain's memory vault" });
+    input.addEventListener("input", () => { ui.vault = input.value; });
+    const save = button(saving ? "Saving…" : "Use this folder", { disabled: !!saving }, () => { const v = input.value.trim(); ui.vault = null; act("vault", "obsidian", null, { path: v }); });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") save.click(); });
+    return el("div", { class: "vault" }, input, save);
+  }
+
   function renderLinks() {
     const byId = Object.fromEntries(state.products.map((p) => [p.id, p]));
     const brains = state.products.filter((p) => p.kind === "brain");
     const apps = [...new Set(state.links.map((l) => l.from))];
     const table = document.getElementById("links");
     table.replaceChildren();
-    table.append(el("thead", {}, el("tr", {}, el("th", { text: "App" }), ...brains.map((b) => el("th", { text: b.label })))));
+    table.append(el("thead", {}, el("tr", {}, el("th", { text: "App" }), el("th", { text: "Uses" }), ...brains.map((b) => el("th", { text: b.label })))));
     const body = el("tbody");
     for (const a of apps) {
-      const row = el("tr", {}, el("td", { text: byId[a]?.label || a }));
+      const row = el("tr", {}, el("td", { text: byId[a]?.label || a }), el("td", {}, brainPicker(a, byId)));
       for (const b of brains) {
         const l = state.links.find((x) => x.from === a && x.to === b.id);
         const td = el("td");
@@ -178,6 +196,24 @@ td .note { display: block; font-size: 12px; color: var(--dim); margin-top: 4px; 
     table.append(body);
   }
 
+  // One brain per app: pick it and Switch. The new brain is linked first and
+  // the others are removed only once it's in.
+  function brainPicker(appId, byId) {
+    const app = (state.apps || []).find((x) => x.id === appId);
+    if (!app || !app.options.length) return el("span", { class: "note", text: "no brain setting" });
+    const switching = runningJob("use", appId);
+    const now = app.current === "several" ? "several" : app.current;
+    const sel = el("select", { "aria-label": "Brain for " + app.label });
+    if (now === "several") sel.append(el("option", { value: "several", disabled: true, text: app.brains.map((b) => byId[b]?.label || b).join(" + ") }));
+    for (const b of app.options) sel.append(el("option", { value: b, text: byId[b]?.label || b }));
+    sel.append(el("option", { value: "none", text: "No brain" }));
+    sel.value = ui.choice[appId] ?? now;
+    const go = button(switching ? "Switching…" : "Switch", { primary: true, disabled: !!switching || sel.value === now }, () => { const to = sel.value; delete ui.choice[appId]; act("use", appId, to); });
+    sel.addEventListener("change", () => { ui.choice[appId] = sel.value; go.disabled = !!switching || sel.value === now; });
+    const note = switching ? (switching.log[switching.log.length - 1] || "switching…") : now === "several" ? "linked to more than one: pick one to keep" : "";
+    return el("div", {}, el("div", { class: "cell" }, sel, go), note ? el("span", { class: "note", text: note }) : null);
+  }
+
   function renderLog() {
     const ul = document.getElementById("log");
     const jobs = state.jobs || [];
@@ -185,15 +221,18 @@ td .note { display: block; font-size: 12px; color: var(--dim); margin-top: 4px; 
     if (!jobs.length) { ul.append(el("li", { class: "empty", text: "Nothing done yet." })); return; }
     const names = Object.fromEntries(state.products.map((p) => [p.id, p.label]));
     for (const j of jobs) {
-      const what = j.kind + " " + (names[j.id] || j.id) + (j.to ? " → " + (names[j.to] || j.to) : "");
+      const to = j.to === "none" ? "no brain" : names[j.to] || j.to;
+      const what = (j.kind === "use" ? "switch brain of" : j.kind === "vault" ? "set the vault of" : j.kind) + " " + (names[j.id] || j.id) + (j.to ? " → " + to : "");
       const when = new Date(j.startedAt).toLocaleTimeString();
       const msg = j.state === "running" ? (j.log[j.log.length - 1] || "working…") : j.message;
       ul.append(el("li", {}, el("span", { class: "when", text: when }), el("span", { class: j.state, text: j.state }), el("span", { text: what + (msg ? " — " + msg : "") })));
     }
   }
 
-  async function refresh() {
+  async function refresh(force) {
     if (busy) return;
+    const f = document.activeElement;
+    if (!force && f && (f.tagName === "SELECT" || f.tagName === "INPUT")) return;
     busy = true;
     try {
       const res = await fetch(base + "api/status", { cache: "no-store" });
