@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.51 — 2026-11-29
 
-- **Shipped:** this PR · TattooAI/opencode-auth-omni-915709 · session 16c53917-f45f-4383-b390-0c6afca4bd00
+- **Shipped:** [#113](https://github.com/tattooinmtl/omni/pull/113) · 9c8efc4 · TattooAI/opencode-auth-omni-915709 · session 16c53917-f45f-4383-b390-0c6afca4bd00
 - **Omni uses the keys saved by `opencode auth login`.** It reads OpenCode's
   `auth.json` (`$XDG_DATA_HOME/opencode/`, default
   `~/.local/share/opencode/`, on Windows too) and fills every provider that
