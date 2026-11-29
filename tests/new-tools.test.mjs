@@ -236,7 +236,8 @@ try {
   setSessionCtx(null);
   await assert("no session ctx falls back to the proceed-with-assumption text (no throw)",
     await runTool("ask_user", { question: "anyone there?" }),
-    r => r === "No interactive user available. Proceed with the most reasonable assumption, state it explicitly, and continue."
+    r => r.startsWith("No interactive user available. If this was a question about details, proceed with the most reasonable assumption") &&
+      /that is a no: don't do it or look for a way around it/.test(r)
   );
 
   setSessionCtx({ settings: {} });

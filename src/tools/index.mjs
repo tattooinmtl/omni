@@ -2593,7 +2593,10 @@ export const impl = {
     if (_sessionCtx && typeof _sessionCtx.askUser === "function") {
       return String(await _sessionCtx.askUser({ question: String(question), options: Array.isArray(options) ? options.map(String) : [] }));
     }
-    return "No interactive user available. Proceed with the most reasonable assumption, state it explicitly, and continue.";
+    // An assumption can settle a detail, never the user's OK: asking leave to
+    // spend money or change something outside the project is not a detail.
+    return "No interactive user available. If this was a question about details, proceed with the most reasonable assumption, state it explicitly, and continue. " +
+      "If it asked for the user's OK (spending money, changing GitHub or anything outside this project), that is a no: don't do it or look for a way around it, and tell the user at the end what is left for them to approve.";
   },
 
   async skill_create({ name, description, body } = {}) {

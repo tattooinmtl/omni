@@ -8,6 +8,25 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.45 — 2026-11-28
+
+- **Shipped:** — · — · TattooAI/oneshot-approval · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **A one-shot run in a terminal asks for your OK there.** `omni "do this"`
+  had no one to ask even with you at the terminal, so a paid image, a
+  GitHub change, an `ask` tool or a high-risk command was always refused.
+  When stdin and stdout are both a terminal it now asks in place, the same
+  y/N/a question as the REPL, and ask_user works too (src/cli/oneshot-ask.mjs).
+  Runs for scripts (`-p`, `--output json`/`stream-json`, a piped prompt)
+  still never ask.
+- **A refusal for want of anyone to ask now says stop.** After its paid
+  image was refused, the agent searched Omni's settings and source for the
+  check. Every such result, whether from a permission gate or a tool's own
+  check, now ends with a note (withNoWorkaround in src/core/agent.mjs): don't look
+  for a way around it or retry, finish what can be done, and tell the
+  user what is left to approve. ask_user's no-one-there answer no longer
+  lets an assumption stand in for the user's OK.
+- Tests: tests/oneshot-approval.test.mjs (8 checks).
+
 ## 3.6.44 — 2026-11-28
 
 - **Shipped:** [#106](https://github.com/tattooinmtl/omni/pull/106) · 4e2a58a · TattooAI/subagent-pick-fixes · session fdbf92f2-27de-4fdf-a1cb-42da54823403

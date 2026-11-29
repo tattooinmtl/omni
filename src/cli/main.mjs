@@ -40,6 +40,7 @@ import { loadLearnedSkills } from "../core/skill-learn.mjs";
 import { isSessionCode } from "../core/config.mjs";
 import { isFolderTrusted } from "../core/workspace.mjs";
 import { publishActivity } from "../local/activity-bus.mjs";
+import { canAskInTerminal, oneShotAsker } from "./oneshot-ask.mjs";
 
 // Every child process the CLI may have started. Safe to call more than once
 // and safe when nothing was ever started — each teardown is a no-op then.
@@ -462,6 +463,13 @@ export async function main(args) {
       ctx.activePersona = await classifyIntent({ message: promptArg, settings });
     }
     if (activeModelBlockedByHealth(ctx)) return finish("error", `model ${ctx.model.key} is marked unhealthy (/doctor)`);
+    // `omni "do this"` typed in a terminal asks there for anything that needs
+    // the user's OK (oneshot-ask.mjs); -p and JSON runs still never ask.
+    const asker = !rpcMode && canAskInTerminal({ print: headless.print, jsonOut: Boolean(jsonOut) }) ? oneShotAsker() : null;
+    if (asker) {
+      ctx.confirmToolUse = asker.confirmTool;
+      ctx.askUser = asker.askUser;
+    }
     ctx.currentAbort = new AbortController();
     const outcome = await runTurn({
       model: ctx.model,
@@ -474,6 +482,7 @@ export async function main(args) {
       persona: ctx.activePersona,
       signal: ctx.currentAbort.signal,
       permissions: agent ? agentPermissions(agent, settings.permissions) : settings.permissions,
+      confirmTool: asker?.confirmTool || null,
       allowedTools: agentAllowedTools(agent),
       showThinking: settings.showThinking,
       contextMode: ctx.contextMode,
