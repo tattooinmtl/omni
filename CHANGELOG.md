@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.52 — 2026-11-29
 
-- **Shipped:** this PR · TattooAI/amd-provider · session 16c53917-f45f-4383-b390-0c6afca4bd00
+- **Shipped:** [#114](https://github.com/tattooinmtl/omni/pull/114) · 6b4a24e · TattooAI/amd-provider · session 16c53917-f45f-4383-b390-0c6afca4bd00
 - **AMD Radeon developer API, both of its APIs.** `amd` is the OpenAI chat
   endpoint (`https://developer.amd.com.cn/radeon/api/v1/chat/completions`,
   Bearer key). `amd-anthropic` is the same host's Anthropic Messages endpoint
