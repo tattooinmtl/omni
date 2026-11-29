@@ -70,6 +70,13 @@ export async function main(args) {
     process.exit((await llamaHeadless(args.slice(1).join(" "))) ? 0 : 1);
   }
 
+  // `omni dashboard [status]` (or `omni products`): the Omni products
+  // dashboard (products-cmd.mjs), with no session or model.
+  if (args[0] === "dashboard" || args[0] === "products") {
+    const { productsHeadless } = await import("./products-cmd.mjs");
+    process.exit((await productsHeadless(args.slice(1))) ? 0 : 1);
+  }
+
   // `omni schedule run <id>` is what Task Scheduler starts; `list` and
   // `run-due` are for you or another runner. No REPL, no model of its own:
   // a run is a headless child Omni (core/scheduler.mjs).

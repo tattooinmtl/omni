@@ -8,6 +8,51 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.48 — 2026-11-29
+
+- **Shipped:** this PR · TattooAI/sleepy-nobel-d5959c · session 41d38f25-2d49-4c48-9ab1-48432ecf6f30
+- **`/dashboard`: one page for every Omni product.** `/dashboard` (alias
+  `/products`) opens a page in your browser that Omi serves on
+  127.0.0.1, port 3140 or a free one. It also runs on its own with `omni
+  dashboard`, and `omni dashboard status` prints the same picture as
+  text. For Omi, omni.brains, the Global Brain, OmniOne, OmniBots,
+  Omniverse and OmniCode it shows whether each one is installed (with its
+  version) and whether it is running. Each card has buttons to install,
+  start, open or update the product:
+  - **Install** opens the product's own installer in a PowerShell
+    window you can watch. omni.brains has no release download, so it is
+    built from its source with Bun into `~/.omni.brains-bin`.
+  - **Start** starts the product. For omni.brains it starts the shared
+    server on localhost:3131 (only if it isn't already running).
+- **Links to the brains.** A table shows which apps use omni.brains and
+  the Global Brain, with Link and Unlink buttons:
+  - **Omi → omni.brains** runs the `/brain connect` flow. An old stdio
+    `omnibrains.json`, which locks the shared server out, is flagged
+    "needs fixing".
+  - **Omi → Global Brain** writes `mcp/global-brain.json`, which runs
+    `brain-system.exe --mcp`. Any service that runs that command counts
+    as linked, whatever its name.
+  - **OmniOne → Global Brain** adds an entry to OmniOne's
+    `.gwn-mcp.json` and leaves your other servers in it alone.
+  - Pairs that can't be linked yet say why instead of writing an entry
+    that wouldn't work. OmniOne's MCP client has no OAuth, so it can't
+    sign in to omni.brains. OmniBots takes its servers from Omni's
+    omni.config.json.
+- **The omni.brains card says why the brain isn't serving:** it shows
+  the brain's own reason, and names any private stdio brain (by pid) that
+  holds its database.
+- **Safety:**
+  - The page loads nothing from outside: its style and script are inline
+    and its Content-Security-Policy forbids everything else.
+  - Every path needs a token made when the dashboard starts.
+  - A request with another Host header (DNS rebinding) is refused, and so
+    is a POST from another origin or one that isn't JSON.
+- Tests: tests/products.test.mjs (18 checks): detection on an empty and a
+  full scratch PC, the stdio-brain diagnosis, each link and unlink, the
+  installer each product opens (including the omni.brains build steps),
+  start, the self-contained page, the command alias, and the server's
+  token, host, origin and job handling.
+
 ## 3.6.47 — 2026-11-29
 
 - **Shipped:** [#109](https://github.com/tattooinmtl/omni/pull/109) · 54ad681 · TattooAI/installer-handoff-clixml · session 75006066-b573-405f-b3ea-768ad0375627
