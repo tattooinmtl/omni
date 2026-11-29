@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.50 — 2026-11-29
 
-- **Shipped:** this PR · TattooAI/linux-installer-auto-deps-0e5fcc · session caeea428-2943-49ff-a8c4-48bd33826cb6
+- **Shipped:** [#112](https://github.com/tattooinmtl/omni/pull/112) · ed144ea · TattooAI/linux-installer-auto-deps-0e5fcc · session caeea428-2943-49ff-a8c4-48bd33826cb6
 - **The Linux and macOS installer installs its own dependencies.** Before
   it does anything else, `install/install.sh` installs what is missing:
   - **git, curl and tar, then ripgrep, fd, jq and ffmpeg**, from the system
