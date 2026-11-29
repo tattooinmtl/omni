@@ -880,6 +880,21 @@ export function permissionState(name, permissions) {
 // changes state, accept-edits and auto turn some "ask"s into "allow", and no
 // mode ever overrides a "deny".
 // Exported for testing (tests/permission-mode.test.mjs).
+// A refusal because no one is there to give the user's OK (a one-shot or
+// headless run, a scheduled job). Left to itself, a model treated that as a
+// puzzle: it searched Omni's settings and source for the check and once
+// installed its own extension to get past it. Every such result, from a gate
+// here or a tool's own check, ends with this, so it stops and reports instead.
+const NO_ONE_TO_OK = /no one (?:is there )?to (?:ask|ok|confirm)|nobody (?:is there )?to (?:ask|ok|confirm)|no one is there|session is non-interactive|no interactive user/i;
+export const NO_WORKAROUND_NOTE =
+  "This needs the user's OK and no one can give it in this run. Don't look for a way around it (settings, Omni's own files or source, " +
+  "another tool, a script) and don't retry it. Finish what you can without it, then tell the user what is left and that they can " +
+  "approve it in an interactive Omni session.";
+export function withNoWorkaround(result) {
+  if (typeof result !== "string" || !/^(ERROR|DENIED|BLOCKED|\w+ error)/i.test(result) || !NO_ONE_TO_OK.test(result)) return result;
+  return result.includes(NO_WORKAROUND_NOTE) ? result : `${result}\n${NO_WORKAROUND_NOTE}`;
+}
+
 export async function checkPermission(name, summary, permissions, confirmTool, args = {}) {
   const mode = getPermissionMode();
   if (mode === "plan" && !planModeAllows(name, args)) return { allowed: false, message: PLAN_DENIED };
@@ -1544,6 +1559,8 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
             result = "ERROR: " + e.message;
           }
         }
+        // Denied by a gate or refused by the tool: either way, no workarounds.
+        result = withNoWorkaround(result);
         publishActivity({ kind: "tool_call", tool: name, phase: "done", route, callId: call.id, intent: intentForTool(name), ok: typeof result !== "string" || !result.startsWith("ERROR:") });
         // Zero-effort capture: a failed tool call or a test run is durable
         // signal worth remembering on its own, no cue phrase or okf_add

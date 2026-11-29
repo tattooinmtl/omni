@@ -355,7 +355,7 @@ knows about your key. It shows two kinds of information:
 ```powershell
 omni                                   # interactive REPL
 omni --version                         # installed version + install path (also -V)
-node bin\omni.mjs "fix the bug"        # one-shot mode
+node bin\omni.mjs "fix the bug"        # one-shot mode (asks in the terminal when it needs your OK)
 node bin\omni.mjs --model local/coder --resume
 node bin\omni.mjs install <pkg>        # package manager (install|uninstall|list|search)
 ```
@@ -959,9 +959,17 @@ omni --mode plan "…"          start in a mode; or "permissionMode" in settings
 | `deny` | Blocks the action with an error message the model sees |
 | `ask` | Prompts you for confirmation (`y` / `N` / `a` = always this session) |
 
-`/perm <tool|*> <allow|deny|ask>` is persisted in `settings.json`. In one-shot
-mode `ask` behaves as `deny`. Destructive shell commands go through a separate
-risk gate that asks you first, whichever tool runs them (and refuses them outright in one-shot mode).
+`/perm <tool|*> <allow|deny|ask>` is persisted in `settings.json`. Destructive
+shell commands go through a separate risk gate that asks you first, whichever
+tool runs them.
+
+A one-shot run typed in a terminal (`omni "do this"`) asks those questions in
+the terminal too, the same as the REPL: `ask` tools, high-risk commands, paid
+images and videos, GitHub changes. A run meant for scripts (`-p`,
+`--output json` or `stream-json`, or a prompt piped in) has no one to ask, so
+each of those is refused. The refusal tells the agent to finish what it can
+without it and tell you what's left. It must not go looking for a way around
+it through settings, Omni's own files, another tool or a script.
 `run_test`, `start_process` and `test_coverage` also run commands the model
 writes, so they follow your `run_shell` setting unless you set them yourself.
 
