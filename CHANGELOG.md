@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.53 — 2026-11-29
 
-- **Shipped:** this PR · TattooAI/tool-limit-retry-logic-200deb · session 1427668b-da57-4c64-b06e-9ac8ac20c31c
+- **Shipped:** [#115](https://github.com/tattooinmtl/omni/pull/115) · 036b401 · TattooAI/tool-limit-retry-logic-200deb · session 1427668b-da57-4c64-b06e-9ac8ac20c31c
 - **Hitting the tool limit no longer ends the turn.** On providers with a
   tight per-turn cap (30 on agnes, reflection, openrouter and groq; 40 on
   nvidia, vs 500 on minimax.io), reaching it used to stop with "Stopped after
