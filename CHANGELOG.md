@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.45 — 2026-11-28
 
-- **Shipped:** — · — · TattooAI/oneshot-approval · session fdbf92f2-27de-4fdf-a1cb-42da54823403
+- **Shipped:** [#107](https://github.com/tattooinmtl/omni/pull/107) · 44ae9cf · TattooAI/oneshot-approval · session fdbf92f2-27de-4fdf-a1cb-42da54823403
 - **A one-shot run in a terminal asks for your OK there.** `omni "do this"`
   had no one to ask even with you at the terminal, so a paid image, a
   GitHub change, an `ask` tool or a high-risk command was always refused.
