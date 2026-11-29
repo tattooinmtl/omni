@@ -57,6 +57,7 @@ import { runFallbackCommand, FALLBACK_USAGE } from "./fallback-cmd.mjs";
 import { runLoopCommand, LOOP_USAGE } from "./loop-cmd.mjs";
 import { runBgCommand, BG_USAGE } from "./bg-cmd.mjs";
 import { runBackendCommand, BACKEND_USAGE } from "./backend-cmd.mjs";
+import { runOpencodeCommand, OPENCODE_USAGE } from "./opencode-cmd.mjs";
 import { runBoardCommand, BOARD_USAGE } from "./board-cmd.mjs";
 import { runMediaCommand, MEDIA_USAGE } from "./media-cmd.mjs";
 import { runGithubCommand, GITHUB_USAGE } from "./github-cmd.mjs";
@@ -1375,6 +1376,11 @@ export const COMMANDS = [
     name: "backend", aliases: ["sandbox"], usage: BACKEND_USAGE, category: "Tools",
     summary: "where the agent's shell commands run: this PC, a Docker container, or an SSH host",
     handler: (ctx, arg) => runBackendCommand(ctx, arg),
+  },
+  {
+    name: "opencode", aliases: [], usage: OPENCODE_USAGE, category: "Tools",
+    summary: "OpenCode: its free Zen models (run a task through OpenCode), and the keys from `opencode auth login`",
+    handler: (ctx, arg) => runOpencodeCommand(ctx, arg),
   },
   {
     name: "web", aliases: [], usage: "/web [test | order <id,id,…> | searxng <url>|off]", category: "Tools",

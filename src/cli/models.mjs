@@ -45,6 +45,9 @@ export const PROVIDER_PRESETS = {
   // outside none|minimal|low|medium|high|xhigh|max, so the effort tiers map
   // onto it directly.
   coarena: { baseUrl: "https://coarena.ai/api/v1", label: "Coarena", reasoningParam: "reasoning_effort" },
+  // OpenCode Zen — OpenCode's hosted gateway. Its free models only answer
+  // OpenCode itself; use /opencode for those (src/integrations/opencode.mjs).
+  opencode: { baseUrl: "https://opencode.ai/zen/v1", label: "OpenCode Zen", reasoningParam: "none" },
   nvidia: {
     baseUrl: "https://integrate.api.nvidia.com/v1",
     label: "NVIDIA NIM",
@@ -117,6 +120,7 @@ const PROVIDER_DEFAULT_MAX_TOKENS = {
   reflection: 32768,
   // Coarena advertises a 16384-token output ceiling on every model it lists.
   coarena: 16384,
+  opencode: 32768,
 };
 export const FALLBACK_MAX_TOKENS = 8192;
 

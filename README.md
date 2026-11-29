@@ -595,6 +595,36 @@ normally run PowerShell on this PC. `/backend` sends them somewhere else:
 - Only you can switch the backend. The choice is saved and applies to every
   session until you change it.
 
+### OpenCode: free Zen models and your OpenCode logins
+
+If [OpenCode](https://opencode.ai) is installed, Omni uses it in two ways:
+
+- **Keys from `opencode auth login`.** Omni reads OpenCode's
+  `~/.local/share/opencode/auth.json` and uses each saved API key for the
+  provider of the same name (OpenCode's `minimax` is Omni's `minimax.io`,
+  `anthropic` is `claude`). A key only fills a provider that has none: a key
+  set in Omni wins. These keys are never written into Omni's settings.json.
+  `/opencode auth off` (or `OMNI_OPENCODE_AUTH=off`) stops it.
+- **Zen's free models, through OpenCode.** OpenCode Zen's free models only
+  answer OpenCode itself, so Omni hands the work to your OpenCode: the agent's
+  `opencode` tool, or `/opencode <task>` yourself. OpenCode does the task in
+  this folder with its own tools and reports what it did and which files it
+  changed. The tool follows your `run_shell` permission, and plan mode refuses
+  it.
+
+```
+/opencode                 OpenCode install, default model, which logins Omni uses
+/opencode models          Zen's free models right now
+/opencode model <id>      default model (built-in: opencode/big-pickle)
+/opencode auth on|off     use OpenCode's saved keys, or not
+/opencode <task>          run a task through OpenCode
+```
+
+Zen's paid models are also a normal provider, `opencode` (`/model
+opencode/kimi-k3`). They need a Zen key with credit or an OpenCode Go plan:
+`opencode auth login` → OpenCode Zen, `/apikey opencode <key>`, or
+`OPENCODE_API_KEY`.
+
 ## Commands
 
 Typing `/` opens a live menu, at the start of the prompt or after any space,

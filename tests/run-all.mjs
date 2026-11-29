@@ -19,6 +19,9 @@ for (const suite of suites) {
   const r = spawnSync(process.execPath, [path.join(here, suite)], {
     stdio: "inherit",
     cwd: path.join(here, ".."),
+    // Keys saved by `opencode auth login` on this machine must not reach the
+    // suites (core/opencode-auth.mjs); opencode.test.mjs points this at its own file.
+    env: { ...process.env, OMNI_OPENCODE_AUTH: process.env.OMNI_OPENCODE_AUTH || "off" },
   });
   if (r.status !== 0) failed++;
 }
