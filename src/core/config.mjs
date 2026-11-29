@@ -272,6 +272,27 @@ export const DEFAULT_SETTINGS = {
       label: "OpenCode Zen",
       reasoningParam: "none",
     },
+    amd: {
+      // AMD Radeon developer API - OpenAI-compatible /chat/completions with
+      // Bearer auth. Every endpoint, /models included, needs a key ("Login
+      // required" without one). Set it with `/apikey amd <key>` or OMNI_AMD_KEY.
+      baseUrl: "https://developer.amd.com.cn/radeon/api/v1",
+      apiKey: "",
+      label: "AMD Radeon",
+      reasoningParam: "none",
+    },
+    "amd-anthropic": {
+      // The same AMD host's Anthropic Messages endpoint (/v1/messages,
+      // x-api-key + anthropic-version), spoken natively. keyFrom: it uses the
+      // amd provider's key unless it is given one of its own, so the key is
+      // entered once (see applyKeyFrom).
+      baseUrl: "https://developer.amd.com.cn/radeon/api/v1",
+      apiKey: "",
+      label: "AMD Radeon (Anthropic API)",
+      api: "anthropic",
+      reasoningParam: "none",
+      keyFrom: "amd",
+    },
     // NOTE: no default third-party/community endpoint ships here on purpose —
     // a raw IP baked into every install is a standing risk if it ever changes
     // hands. Add your own via /addprovider if you want one.
@@ -387,6 +408,11 @@ export const DEFAULT_SETTINGS = {
     "opencode/glm-5.3": { provider: "opencode", id: "glm-5.3", maxTokens: 32768, contextWindow: 1000000, reasoning: true },
     "opencode/deepseek-v4.1-flash": { provider: "opencode", id: "deepseek-v4.1-flash", maxTokens: 32768, contextWindow: 1000000, vision: true, reasoning: true },
     "opencode/minimax-m3": { provider: "opencode", id: "minimax-m3", maxTokens: 32768, contextWindow: 512000, vision: true, reasoning: true },
+    // AMD's Hy4-flash. AMD's /models needs a key, so the limits are the ones
+    // OpenCode Zen publishes for the same model (1M context, 64k output),
+    // with output capped at 32k.
+    "amd/hy4-flash": { provider: "amd", id: "Hy4-flash", maxTokens: 32768, contextWindow: 1048576, reasoning: true },
+    "amd-anthropic/hy4-flash": { provider: "amd-anthropic", id: "Hy4-flash", maxTokens: 32768, contextWindow: 1048576, reasoning: true },
     "coarena/deepseek-v4-1-flash-1017": { provider: "coarena", id: "deepseek-v4-1-flash-1017", maxTokens: 16384, contextWindow: 128000, vision: true, reasoning: true },
     // Reflection states Beam-1.0-501B-A23B's limits in its API reference:
     // 1,048,576 context tokens, 131,072 max output. maxTokens stays at the
@@ -572,7 +598,23 @@ function applyEnvKeyOverrides(settings) {
       if (prov.activeAccount) activateAccount(prov, prov.activeAccount);
     }
   }
-  settings._env = { savedKeys, savedAccounts };
+  settings._env = { savedKeys, savedAccounts, borrowed: applyKeyFrom(settings) };
+}
+
+// A provider with keyFrom: "<other>" and no key of its own uses the other
+// provider's key (amd-anthropic uses amd's: one AMD key, two APIs). The
+// borrowed value is runtime-only; saveSettings puts back the empty slot.
+function applyKeyFrom(settings) {
+  const borrowed = {};
+  for (const [name, prov] of Object.entries(settings.providers || {})) {
+    const from = prov?.keyFrom && settings.providers[prov.keyFrom];
+    if (!from || from === prov || String(prov.apiKey || "").trim()) continue;
+    const key = String(from.apiKey || "").trim();
+    if (!key || key === "not-needed") continue;
+    borrowed[name] = key;
+    prov.apiKey = key;
+  }
+  return borrowed;
 }
 
 // Model ids known to accept image input. Used only to stamp `vision: true`
@@ -991,6 +1033,15 @@ export async function saveSettings(settings) {
       if (prov && prov.apiKey === envVal) {
         clean.providers[name] = { ...prov, apiKey: savedKey };
       }
+    }
+  }
+  // A key borrowed through keyFrom stays the lender's: still the borrowed
+  // value -> back to empty; changed since (/apikey amd-anthropic) -> persists.
+  if (_env?.borrowed) {
+    clean.providers = { ...clean.providers };
+    for (const [name, key] of Object.entries(_env.borrowed)) {
+      const prov = clean.providers[name];
+      if (prov && prov.apiKey === key) clean.providers[name] = { ...prov, apiKey: "" };
     }
   }
   // Same restoration for account keys that came from the environment (or from

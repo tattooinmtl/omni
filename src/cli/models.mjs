@@ -48,6 +48,10 @@ export const PROVIDER_PRESETS = {
   // OpenCode Zen — OpenCode's hosted gateway. Its free models only answer
   // OpenCode itself; use /opencode for those (src/integrations/opencode.mjs).
   opencode: { baseUrl: "https://opencode.ai/zen/v1", label: "OpenCode Zen", reasoningParam: "none" },
+  // AMD Radeon developer API: OpenAI chat/completions, and the same host's
+  // Anthropic Messages endpoint (which borrows the amd key, see config.mjs).
+  amd: { baseUrl: "https://developer.amd.com.cn/radeon/api/v1", label: "AMD Radeon", reasoningParam: "none" },
+  "amd-anthropic": { baseUrl: "https://developer.amd.com.cn/radeon/api/v1", label: "AMD Radeon (Anthropic API)", api: "anthropic", reasoningParam: "none", keyFrom: "amd" },
   nvidia: {
     baseUrl: "https://integrate.api.nvidia.com/v1",
     label: "NVIDIA NIM",
