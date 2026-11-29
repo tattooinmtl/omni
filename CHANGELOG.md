@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.46 — 2026-11-28
 
-- **Shipped:** this PR · TattooAI/omni-update-uncommitted-changes-98a7ea · session 75006066-b573-405f-b3ea-768ad0375627
+- **Shipped:** [#108](https://github.com/tattooinmtl/omni/pull/108) · 3180194 · TattooAI/omni-update-uncommitted-changes-98a7ea · session 75006066-b573-405f-b3ea-768ad0375627
 - **An update no longer stops just because you and it edited the same
   file.** An `appinventor` MCP server added at the bottom of
   omni.config.json blocked the update to 3.6.45, which only added
