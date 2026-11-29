@@ -100,6 +100,28 @@ if (process.platform !== "win32" || !shells.length) {
       assert.ok(out.includes(`BOUND models=[] skip=True noupdate=True dir=[${dir}]`), out);
       assert.match(out, /RESULT=3/, out);
     });
+
+    // 3.6.46's own update handed off to the new installer and printed a
+    // screenful of "#< CLIXML <Objs ...>" between its messages: started
+    // with -EncodedCommand and its output piped, the child PowerShell
+    // serialised its host lines, warnings and progress to stderr as XML.
+    await ok(`${exe}: the hand-off's messages come through as plain text, no CLIXML`, () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omni handoff-"));
+      fs.mkdirSync(path.join(dir, "install"));
+      fs.writeFileSync(path.join(dir, "install", "install.ps1"),
+        `param([string]$InstallDir)\r\n` +
+        `Write-Host "[new] host line"\r\n` +
+        `Write-Information "[new] info line" -InformationAction Continue\r\n` +
+        `Write-Warning "[new] warning line"\r\n` +
+        `exit 5\r\n`);
+      const out = run(exe, `$script:StartHash = 'OLD'; $r = Invoke-NewInstaller '${q(dir)}' ([ordered]@{}); 'RESULT=' + $r`, { ...process.env });
+      fs.rmSync(dir, { recursive: true, force: true });
+      assert.doesNotMatch(out, /CLIXML|<Objs/, out);
+      assert.match(out, /\[new\] host line/, out);
+      assert.match(out, /\[new\] info line/, out);
+      assert.match(out, /WARNING: \[new\] warning line/, out);
+      assert.match(out, /RESULT=5/, out);
+    });
   }
 }
 
