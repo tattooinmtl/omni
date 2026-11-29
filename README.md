@@ -131,7 +131,7 @@ safe: your `.env` and `agent/settings.json` are never overwritten.
 ```
 
 **Linux and macOS.** [`install/install.sh`](install/install.sh) does the same
-with bash. Node.js 20+ is needed, and git is recommended:
+with bash, and installs what is missing first:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/tattooinmtl/omni/main/install/install.sh | bash
@@ -141,9 +141,17 @@ curl -fsSL https://raw.githubusercontent.com/tattooinmtl/omni/main/install/insta
 It installs to `~/.omni` (`--dir` to change it) and puts an `omni` launcher in
 `~/.local/bin` (`--bin-dir`), with no `sudo` and no `npm link`; it says so if
 that folder isn't on your `PATH`. Without git it syncs the branch archive and
-keeps `agent/`, `.env` and `vendor/`. The runtime pack and llama.cpp
-downloads are Windows-only, so on Linux and macOS install ripgrep, fd, jq,
-ffmpeg and llama.cpp with your package manager.
+keeps `agent/`, `.env` and `vendor/`.
+
+Dependencies come before anything else. git, curl and tar, then ripgrep, fd,
+jq and ffmpeg, come from your package manager (apt, dnf, yum, pacman, zypper,
+apk or Homebrew), with `sudo` only for what is missing. If Node.js is missing
+or older than 20, Node 24 LTS comes from nodejs.org into
+`~/.local/share/omni/node`, checksum-verified and without `sudo`. Your system
+Node is left alone and the `omni` launcher uses this one. `--no-tools` skips
+the four optional tools, `--no-deps` skips the whole step, and `--deps-only`
+installs the dependencies and stops. The runtime pack and llama.cpp downloads
+are Windows-only, so on Linux and macOS install llama.cpp yourself.
 
 The installer refuses to move a checkout with uncommitted changes to files the
 update also changes, or one with commits that exist nowhere on the remote. It

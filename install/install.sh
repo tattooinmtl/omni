@@ -16,9 +16,25 @@
 #   --branch NAME    the branch to follow      OMNI_BRANCH        (default main)
 #   --bin-dir DIR    where the omni launcher goes  OMNI_BIN_DIR   (default ~/.local/bin)
 #   --with-router    also set up the Python intent router
+#   --no-deps        don't install anything missing    OMNI_NO_DEPS=1
+#   --no-tools       only the required dependencies    OMNI_NO_TOOLS=1
+#   --deps-only      install the dependencies, then stop
 #   --no-update, --force
 #   OMNI_REPO_URL    a git URL to install from instead of GitHub (a mirror, a test)
 #   OMNI_ARCHIVE_URL a .tar.gz to sync from when there is no git (default: GitHub's branch archive)
+#   OMNI_PKG_MANAGER apt, dnf, yum, pacman, zypper, apk or brew (default: the one found)
+#   OMNI_NODE_DIR    where a private Node goes (default ~/.local/share/omni/node)
+#   OMNI_NODE_MAJOR  which Node line to fetch (default 24, the LTS)
+#   OMNI_NODE_DIST_URL  a mirror of https://nodejs.org/dist
+#
+# Dependencies, before anything else (skip with --no-deps):
+#   - git, curl and tar, then ripgrep, fd, jq and ffmpeg (--no-tools skips
+#     these four) with the system package manager: apt, dnf, yum, pacman,
+#     zypper, apk or Homebrew. It asks sudo only for what is missing.
+#   - Node.js 20+: when it is missing or too old, Node 24 LTS from nodejs.org
+#     into ~/.local/share/omni/node, checksum-verified, no sudo, the system
+#     Node untouched (Homebrew's node on macOS, apk's on Alpine). The omni
+#     launcher then runs that Node.
 #
 # Like the Windows installer it:
 #   - clones, or updates by fast-forward only: never over uncommitted changes
@@ -34,8 +50,8 @@
 # The version comes from package.json, never from this file.
 #
 # The runtime pack and llama.cpp builds Omni can download are Windows x64
-# only: on Linux and macOS install ripgrep, fd, jq and ffmpeg (and llama.cpp)
-# with your package manager instead.
+# only: on Linux and macOS the package manager provides the tools instead
+# (llama.cpp too, by hand).
 
 set -euo pipefail
 
@@ -48,10 +64,16 @@ REPO_URL="${OMNI_REPO_URL:-https://github.com/$OWNER/$REPO.git}"
 NO_UPDATE=0
 FORCE=0
 WITH_ROUTER=0
+NO_DEPS="${OMNI_NO_DEPS:-0}"
+NO_TOOLS="${OMNI_NO_TOOLS:-0}"
+DEPS_ONLY=0
+NODE_HOME="${OMNI_NODE_DIR:-$HOME/.local/share/omni/node}"
+NODE_LINE="${OMNI_NODE_MAJOR:-24}"
+NODE_DIST="${OMNI_NODE_DIST_URL:-https://nodejs.org/dist}"
 
-# A download's temp folder, removed however the run ends.
-OMNI_TMP=""
-trap 'if [ -n "$OMNI_TMP" ]; then rm -rf "$OMNI_TMP"; fi' EXIT
+# Downloads' temp folders, removed however the run ends.
+OMNI_TMPS=""
+trap 'for t in $OMNI_TMPS; do rm -rf "$t"; done' EXIT
 
 info() { printf '[Omni Installer] %s\n' "$*"; }
 warn() { printf '[Omni Installer] WARNING: %s\n' "$*" >&2; }
@@ -66,16 +88,201 @@ while [ $# -gt 0 ]; do
     --no-update) NO_UPDATE=1; shift ;;
     --force) FORCE=1; shift ;;
     --with-router) WITH_ROUTER=1; shift ;;
-    -h|--help) sed -n '2,36p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --no-deps) NO_DEPS=1; shift ;;
+    --no-tools) NO_TOOLS=1; shift ;;
+    --deps-only) DEPS_ONLY=1; shift ;;
+    -h|--help) sed -n '2,55p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
 
+# ── dependencies ──────────────────────────────────────────────────────────────
+#
+# Every package-manager command reads from /dev/null: under `curl ... | bash`
+# the script itself is stdin, and a command that read it would eat the rest
+# of the script. sudo asks for its password on the terminal, not stdin.
+
+# A Node this installer put in place earlier comes first, as in the launcher.
+if [ -x "$NODE_HOME/bin/node" ]; then PATH="$NODE_HOME/bin:$PATH"; export PATH; fi
+
+node_major() { node -e 'console.log(process.versions.node.split(".")[0])' 2>/dev/null || echo 0; }
+node_ok() { have node && [ "$(node_major)" -ge 20 ] 2>/dev/null; }
+
+detect_pm() {
+  if [ -n "${OMNI_PKG_MANAGER:-}" ]; then printf '%s' "$OMNI_PKG_MANAGER"; return 0; fi
+  if [ "$(uname -s)" = Darwin ]; then have brew && printf brew; return 0; fi
+  local pm
+  for pm in apt-get dnf yum pacman zypper apk brew; do
+    if have "$pm"; then [ "$pm" = apt-get ] && pm=apt; printf '%s' "$pm"; return 0; fi
+  done
+}
+
+# Run a command as root: directly when we are root, else with sudo or doas.
+as_root() {
+  if [ "$(id -u)" = 0 ]; then "$@"
+  elif have sudo; then sudo "$@"
+  elif have doas; then doas "$@"
+  else warn "need root to run: $* - and neither sudo nor doas is installed"; return 1
+  fi
+}
+
+APT_UPDATED=0
+pm_install() { # pm_install PM PACKAGE... - true when it installed them all
+  local pm="$1"; shift
+  case "$pm" in
+    apt)
+      if [ "$APT_UPDATED" = 0 ]; then as_root apt-get update -qq </dev/null || true; APT_UPDATED=1; fi
+      as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" </dev/null ;;
+    dnf|yum) as_root "$pm" install -y -q "$@" </dev/null ;;
+    pacman) as_root pacman -S --needed --noconfirm "$@" </dev/null ;;
+    zypper) as_root zypper --non-interactive --quiet install "$@" </dev/null ;;
+    apk) as_root apk add --quiet --no-cache "$@" </dev/null ;;
+    brew) brew install --quiet "$@" </dev/null ;; # never as root
+    *) return 1 ;;
+  esac
+}
+
+# The package(s) to try, in order, for a command, on a package manager.
+pkg_for() {
+  case "$2:$1" in
+    *:rg) echo ripgrep ;;
+    apt:fd|dnf:fd|yum:fd) echo fd-find ;;
+    dnf:ffmpeg) echo "ffmpeg-free ffmpeg" ;; # Fedora ships ffmpeg-free; RPM Fusion has ffmpeg
+    apk:node) echo "nodejs npm" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+# Install one command's package, trying each candidate name. Quiet on success.
+install_cmd() { # install_cmd PM COMMAND
+  local pm="$1" cmd="$2" pkg
+  if [ "$pm:$cmd" = apk:node ]; then pm_install apk nodejs npm >/dev/null; return; fi
+  for pkg in $(pkg_for "$cmd" "$pm"); do
+    if pm_install "$pm" "$pkg" >/dev/null; then return 0; fi
+  done
+  return 1
+}
+
+sha256_of() {
+  if have sha256sum; then sha256sum "$1" | cut -d' ' -f1
+  elif have shasum; then shasum -a 256 "$1" | cut -d' ' -f1
+  else return 1
+  fi
+}
+
+# Node from nodejs.org into $NODE_HOME: the newest release of line $NODE_LINE
+# for this OS and CPU, checked against the release's SHASUMS256.txt.
+install_node_tarball() {
+  have curl || { warn "curl is needed to download Node"; return 1; }
+  have tar || { warn "tar is needed to unpack Node"; return 1; }
+  local os arch
+  case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) return 1 ;; esac
+  case "$(uname -m)" in
+    x86_64|amd64) arch=x64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    armv7l) arch=armv7l ;;
+    ppc64le) arch=ppc64le ;;
+    s390x) arch=s390x ;;
+    *) warn "nodejs.org has no Node build for this CPU ($(uname -m))"; return 1 ;;
+  esac
+  if [ "$os" = linux ] && ldd --version 2>&1 | grep -qi musl; then
+    warn "nodejs.org's Linux builds need glibc; this system uses musl"; return 1
+  fi
+  local base="$NODE_DIST/latest-v$NODE_LINE.x" tmp line want file got
+  tmp="$(mktemp -d)"; OMNI_TMPS="$OMNI_TMPS $tmp"
+  curl -fsSL "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt" || { warn "could not reach $base"; return 1; }
+  line="$(grep -E "[[:space:]]node-v[0-9.]+-$os-$arch\.tar\.gz$" "$tmp/SHASUMS256.txt" | head -n 1 || true)"
+  [ -n "$line" ] || { warn "no Node $NODE_LINE build for $os-$arch at $base"; return 1; }
+  want="${line%% *}"; file="${line##* }"
+  info "Downloading ${file%.tar.gz} from $base"
+  curl -fsSL "$base/$file" -o "$tmp/$file" || { warn "Node download failed"; return 1; }
+  got="$(sha256_of "$tmp/$file" || true)"
+  if [ -z "$got" ] || [ "$got" != "$want" ]; then
+    warn "Node download does not match its published checksum - not installing it"; return 1
+  fi
+  mkdir -p "$tmp/x"
+  tar -xzf "$tmp/$file" -C "$tmp/x" || { warn "could not unpack $file"; return 1; }
+  local src="$tmp/x/${file%.tar.gz}"
+  [ -x "$src/bin/node" ] || { warn "$file has no bin/node"; return 1; }
+  mkdir -p "$(dirname "$NODE_HOME")"
+  rm -rf "$NODE_HOME.new"
+  mv "$src" "$NODE_HOME.new"
+  rm -rf "$NODE_HOME"
+  mv "$NODE_HOME.new" "$NODE_HOME"
+  PATH="$NODE_HOME/bin:$PATH"; export PATH; hash -r
+  info "Node $(node -v) installed in $NODE_HOME (just for Omni; the system is unchanged)"
+}
+
+install_deps() {
+  case "$(uname -s)" in
+    Linux|Darwin) ;;
+    *) info "Dependency auto-install is for Linux and macOS - skipping it here"; return 0 ;;
+  esac
+  # Plain strings, not arrays: macOS's bash 3.2 calls an empty array unbound under set -u.
+  local pm want="" cmd node_by_pm=0
+  pm="$(detect_pm)"
+  for cmd in git curl tar; do have "$cmd" || want="$want $cmd"; done
+  if [ "$NO_TOOLS" != 1 ]; then
+    for cmd in rg fd jq ffmpeg; do
+      if [ "$cmd" = fd ] && have fdfind; then continue; fi # linked below
+      have "$cmd" || want="$want $cmd"
+    done
+  fi
+  # Node: a package only where it is current (Homebrew, Alpine); else nodejs.org.
+  if ! node_ok; then case "$pm" in brew|apk) node_by_pm=1; want="$want node" ;; esac; fi
+  want="${want# }"
+
+  if [ -n "$want" ]; then
+    if [ -z "$pm" ]; then
+      warn "no supported package manager found - install these yourself: $want"
+    else
+      local hint=""
+      if [ "$pm" != brew ] && [ "$(id -u)" != 0 ]; then hint=" (sudo may ask for your password)"; fi
+      info "Installing with $pm: $want$hint"
+      for cmd in $want; do
+        install_cmd "$pm" "$cmd" || warn "$pm could not install $cmd"
+      done
+      hash -r
+    fi
+  fi
+
+  # Debian and Ubuntu name fd's binary fdfind; Omni looks for fd.
+  if [ "$NO_TOOLS" != 1 ] && ! have fd && have fdfind; then
+    mkdir -p "$BIN_DIR"
+    if ln -sf "$(command -v fdfind)" "$BIN_DIR/fd"; then info "Linked $BIN_DIR/fd -> fdfind"; fi
+  fi
+
+  if ! node_ok; then
+    if have node; then info "Node $(node -v) is too old for Omni (needs 20+) - fetching Node $NODE_LINE LTS"
+    else info "Node.js is not installed - fetching Node $NODE_LINE LTS"
+    fi
+    install_node_tarball || true
+  elif [ "$node_by_pm" = 1 ]; then
+    info "Node $(node -v) installed with $pm"
+  fi
+  return 0
+}
+
+# Which of the optional tools are still missing, for the closing note.
+missing_tools() {
+  local cmd out=""
+  for cmd in rg fd jq ffmpeg; do have "$cmd" || out="$out $cmd"; done
+  printf '%s' "${out# }"
+}
+
 # ── what this machine has ─────────────────────────────────────────────────────
 
+if [ "$NO_DEPS" != 1 ]; then install_deps; fi
+
 have node || die "Node.js 20+ is needed: https://nodejs.org (or your package manager), then run this again."
-NODE_MAJOR="$(node -e 'console.log(process.versions.node.split(".")[0])')"
+NODE_MAJOR="$(node_major)"
 [ "$NODE_MAJOR" -ge 20 ] || die "found Node $(node -v), need 20+: https://nodejs.org"
+if [ "$DEPS_ONLY" = 1 ]; then
+  info "Dependencies ready: Node $(node -v)$(have git && printf ', git')$(have curl && printf ', curl')"
+  left="$(missing_tools)"
+  [ -n "$left" ] && warn "still missing (optional): $left"
+  exit 0
+fi
 
 pkg_version() { # the version in a package.json file, or nothing
   [ -f "$1" ] && node -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version || "") } catch { }' "$1" || true
@@ -159,7 +366,7 @@ update_archive() {
   if [ "$NO_UPDATE" = 1 ] && [ -n "$current" ]; then warn "v$latest is available (installed: v$current; --no-update, not applying)"; return 0; fi
   local tmp
   tmp="$(mktemp -d)"
-  OMNI_TMP="$tmp"
+  OMNI_TMPS="$OMNI_TMPS $tmp"
   info "Downloading $OWNER/$REPO@$BRANCH"
   curl -fsSL "${OMNI_ARCHIVE_URL:-https://codeload.github.com/$OWNER/$REPO/tar.gz/refs/heads/$BRANCH}" -o "$tmp/omni.tgz" || die "download failed"
   mkdir -p "$tmp/x" "$DIR"
@@ -196,11 +403,21 @@ install_launcher() {
     warn "$launcher exists and isn't Omni's launcher - leaving it. Run Omni with: node \"$DIR/bin/omni.mjs\""
     return 0
   fi
-  cat > "$launcher" <<EOF
+  if [ "$(command -v node)" = "$NODE_HOME/bin/node" ]; then
+    # The Node this installer fetched, first on PATH for Omni and what it runs.
+    cat > "$launcher" <<EOF
+#!/bin/sh
+# Omni launcher (written by install/install.sh)
+PATH="$NODE_HOME/bin:\$PATH"; export PATH
+exec "$NODE_HOME/bin/node" "$DIR/bin/omni.mjs" "\$@"
+EOF
+  else
+    cat > "$launcher" <<EOF
 #!/bin/sh
 # Omni launcher (written by install/install.sh)
 exec node "$DIR/bin/omni.mjs" "\$@"
 EOF
+  fi
   chmod +x "$launcher"
   info "Launcher: $launcher"
   case ":$PATH:" in
@@ -258,6 +475,9 @@ Next steps:
   2. Set a provider key: omni --set-key nvidia nvapi-xxxx
      (free key: https://build.nvidia.com - or edit $DIR/.env)
   3. Run: omni
-  Optional: install ripgrep, fd, jq and ffmpeg with your package manager (faster search, video tools)
 
 EOF
+LEFT="$(missing_tools)"
+if [ -n "$LEFT" ]; then
+  printf '  Optional, still missing: %s - install with your package manager (faster search, video tools)\n\n' "$LEFT"
+fi

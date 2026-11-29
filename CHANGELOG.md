@@ -8,6 +8,40 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.49 — 2026-11-29
+
+- **Shipped:** this PR · TattooAI/linux-installer-auto-deps-0e5fcc · session caeea428-2943-49ff-a8c4-48bd33826cb6
+- **The Linux and macOS installer installs its own dependencies.** Before
+  it does anything else, `install/install.sh` installs what is missing:
+  - **git, curl and tar, then ripgrep, fd, jq and ffmpeg**, from the system
+    package manager. It finds apt, dnf, yum, pacman, zypper, apk or
+    Homebrew, or you can pick one with `OMNI_PKG_MANAGER`. It asks `sudo`
+    (or doas) only for what is missing. On Debian and Ubuntu, fd's binary is
+    `fdfind`, so the installer links `~/.local/bin/fd` to it.
+  - **Node.js**, when it is missing or older than 20. Node 24 LTS comes from
+    nodejs.org into `~/.local/share/omni/node`, checked against the
+    release's SHASUMS256.txt and installed without `sudo`. A download that
+    doesn't match is refused. The system Node is left alone, and the `omni`
+    launcher runs this Node (first on its PATH). Homebrew and Alpine install
+    their own current `node` instead.
+  - `--no-tools` skips the four optional tools, `--no-deps` (or
+    `OMNI_NO_DEPS=1`) skips the whole step, and `--deps-only` installs the
+    dependencies and stops. `OMNI_NODE_DIR`, `OMNI_NODE_MAJOR` and
+    `OMNI_NODE_DIST_URL` choose the folder, the Node line and a mirror.
+  - Package-manager commands read from `/dev/null`, so under
+    `curl … | bash` none of them can swallow the rest of the script.
+  - The closing note names only the optional tools that are still missing.
+- **Tests:** `tests/unix-installer-deps.test.mjs` runs the real script
+  against stand-ins: a fake `uname` that says Linux, a fake `sudo` and
+  `apt-get` that only log what they're asked, an old `node` that says v18,
+  and a local nodejs.org mirror. It checks that missing tools go to apt
+  through sudo, with one `apt-get update`, and that an old Node is replaced
+  by a checksum-checked private one. A second run installs nothing. A bad
+  checksum is refused. `--no-deps` touches nothing. A full install writes a
+  launcher that runs Omni on the private Node.
+  `tests/unix-installer.test.mjs` now sets `OMNI_NO_DEPS=1`, so a Linux run
+  never calls the real sudo.
+
 ## 3.6.48 — 2026-11-29
 
 - **Shipped:** [#110](https://github.com/tattooinmtl/omni/pull/110) · 7439f9a · TattooAI/sleepy-nobel-d5959c · session 41d38f25-2d49-4c48-9ab1-48432ecf6f30
