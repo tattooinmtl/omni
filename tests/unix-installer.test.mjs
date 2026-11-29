@@ -57,7 +57,7 @@ git(["--git-dir", remote, "symbolic-ref", "HEAD", "refs/heads/main"], tmp);
 function install(...args) {
   const r = spawnSync(bash, [fwd(path.join(root, "install", "install.sh")), ...args], {
     encoding: "utf8", timeout: 300_000,
-    env: { ...process.env, HOME: fwd(path.join(tmp, "home")), OMNI_REPO_URL: fwd(remote), OMNI_INSTALL_DIR: fwd(dir), OMNI_BIN_DIR: fwd(bin), OMNI_BRANCH: "main" },
+    env: { ...process.env, OMNI_NO_DEPS: "1", HOME: fwd(path.join(tmp, "home")), OMNI_REPO_URL: fwd(remote), OMNI_INSTALL_DIR: fwd(dir), OMNI_BIN_DIR: fwd(bin), OMNI_BRANCH: "main" },
   });
   return { code: r.status, out: `${r.stdout}\n${r.stderr}` };
 }
@@ -155,7 +155,7 @@ await ok("without git, an install is refreshed from the branch archive, keeping 
   fs.writeFileSync(path.join(zipDir, "vendor", "tool.txt"), "keep");
   const r = spawnSync(bash, [fwd(path.join(root, "install", "install.sh")), "--dir", fwd(zipDir)], {
     encoding: "utf8", timeout: 300_000,
-    env: { ...process.env, HOME: fwd(path.join(tmp, "home")), OMNI_REPO_URL: fwd(remote), OMNI_BIN_DIR: fwd(path.join(tmp, "bin2")), OMNI_ARCHIVE_URL: `file:///${fwd(archive).replace(/^\//, "")}` },
+    env: { ...process.env, OMNI_NO_DEPS: "1", HOME: fwd(path.join(tmp, "home")), OMNI_REPO_URL: fwd(remote), OMNI_BIN_DIR: fwd(path.join(tmp, "bin2")), OMNI_ARCHIVE_URL: `file:///${fwd(archive).replace(/^\//, "")}` },
   });
   const out = `${r.stdout}\n${r.stderr}`;
   assert.equal(r.status, 0, out);
@@ -174,7 +174,7 @@ await ok("bad input and someone else's folder are refused", () => {
   fs.mkdirSync(other);
   fs.writeFileSync(path.join(other, "x.txt"), "x");
   const r = spawnSync(bash, [fwd(path.join(root, "install", "install.sh")), "--dir", fwd(other)], {
-    encoding: "utf8", timeout: 60_000, env: { ...process.env, HOME: fwd(path.join(tmp, "home")), OMNI_REPO_URL: fwd(remote), OMNI_BIN_DIR: fwd(bin) },
+    encoding: "utf8", timeout: 60_000, env: { ...process.env, OMNI_NO_DEPS: "1", HOME: fwd(path.join(tmp, "home")), OMNI_REPO_URL: fwd(remote), OMNI_BIN_DIR: fwd(bin) },
   });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /already exists and isn't an Omni install/);
