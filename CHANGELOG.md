@@ -8,6 +8,24 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.46 — 2026-11-28
+
+- **Shipped:** this PR · TattooAI/omni-update-uncommitted-changes-98a7ea · session 75006066-b573-405f-b3ea-768ad0375627
+- **An update no longer stops just because you and it edited the same
+  file.** An `appinventor` MCP server added at the bottom of
+  omni.config.json blocked the update to 3.6.45, which only added
+  extensions at the top. The installer (Update-FromGit in
+  install/install.ps1) now test-merges your edit with the update first,
+  using `git stash create` and `git merge-tree`, which touch neither your
+  files nor your stash list. If the merge is clean, it updates and puts
+  the merged file back as an uncommitted edit. It still stops, naming only
+  the files that really conflict, when both sides changed the same lines,
+  or when git is older than 2.40. If the update fails half way, your edits
+  are put back as they were, and the commit that saved them is named.
+- Tests: tests/installer-local-edits.test.mjs (3 new checks: a clean
+  merge, a real conflict that leaves the tree alone, a clean merge
+  alongside a file deleted on both sides).
+
 ## 3.6.45 — 2026-11-28
 
 - **Shipped:** [#107](https://github.com/tattooinmtl/omni/pull/107) · 44ae9cf · TattooAI/oneshot-approval · session fdbf92f2-27de-4fdf-a1cb-42da54823403

@@ -237,6 +237,31 @@ function Invoke-External([string]$File, [string[]]$ArgList) {
 function Invoke-Git([string[]]$GitArgs) {
   return (Invoke-External "git" $GitArgs)
 }
+
+# Run git for its output: stdout lines and the exit code, stderr dropped.
+# Same reason as Invoke-External for not letting stderr throw.
+function Read-Git([string[]]$GitArgs) {
+  $ErrorActionPreference = "Continue"
+  $PSNativeCommandUseErrorActionPreference = $false
+  $lines = @(& git @GitArgs 2>$null)
+  $code = $LASTEXITCODE
+  if ($null -eq $code) { $code = 1 }
+  return [pscustomobject]@{ Code = $code; Lines = $lines }
+}
+
+# Make each of $Files in the working tree match $TreeIsh (a commit or tree),
+# leaving the index at HEAD so the result shows as uncommitted edits. A file
+# $TreeIsh doesn't have is removed.
+function Set-FilesFrom([string]$TreeIsh, [string[]]$Files) {
+  foreach ($f in $Files) {
+    if ((Read-Git @("cat-file", "-e", "${TreeIsh}:$f")).Code -eq 0) {
+      if ((Invoke-Git @("checkout", $TreeIsh, "--", $f)) -ne 0) { throw "could not write $f from $TreeIsh" }
+      [void](Invoke-Git @("reset", "-q", "--", $f))
+    } elseif (Test-Path -LiteralPath $f) {
+      Remove-Item -LiteralPath $f -Force
+    }
+  }
+}
 function Update-FromGit([string]$Root) {
   Ensure-Command "git" "Install Git from https://git-scm.com/downloads"
   Push-Location $Root
@@ -266,6 +291,12 @@ function Update-FromGit([string]$Root) {
     # the install dir) used to block every update, and a fast-forward can't
     # lose one anyway - git refuses to overwrite an untracked file.
     $dirty = @(git status --porcelain --untracked-files=no)
+    # Files where your edit and the update's change get merged (see below),
+    # the merged tree that holds the result, and a commit of your edits as
+    # they were, so nothing is lost if the update fails half way.
+    $merge = @()
+    $mergedTree = $null
+    $saved = $null
     if ($dirty.Count -gt 0 -and -not $Force) {
       # An edit only blocks the update when the update changes that same file.
       # A local tweak to omni.config.json (an MCP server of your own) used to
@@ -274,13 +305,48 @@ function Update-FromGit([string]$Root) {
       $edited = @(git diff --name-only HEAD)
       $incoming = @(git diff --name-only HEAD $remoteRef)
       $clash = @($edited | Where-Object { $incoming -contains $_ })
+      $kept = @($edited | Where-Object { $clash -notcontains $_ })
       if ($clash.Count -gt 0) {
-        Write-Warning "$Root has uncommitted change(s) to file(s) this update also changes - NOT updating:"
-        $clash | ForEach-Object { Write-Warning "  $_" }
-        Write-Warning "Commit or stash them, then re-run. (-Force updates anyway.)"
-        return
+        # Both sides changed the same file. That still merges cleanly when
+        # they changed different parts of it (your MCP server at the bottom
+        # of omni.config.json, new extensions at the top): test the
+        # three-way merge first, without touching the tree, the index or
+        # the stash list. `git stash create` only writes a commit object.
+        $saved = "$((Read-Git @('stash', 'create')).Lines | Select-Object -First 1)".Trim()
+        $conflicts = $clash
+        if ($saved) {
+          $mt = Read-Git @("merge-tree", "--write-tree", "--name-only", "--merge-base", $head, $saved, $remoteRef)
+          $out = @($mt.Lines)
+          $code = $mt.Code
+          if ($code -eq 0 -and $out.Count -gt 0) {
+            $mergedTree = "$($out[0])".Trim()
+            $conflicts = @()
+          } elseif ($code -eq 1 -and $out.Count -gt 1) {
+            # First line is the tree, then the conflicted files, then a
+            # blank line and git's messages.
+            $names = @()
+            for ($i = 1; $i -lt $out.Count; $i++) {
+              if ("$($out[$i])".Trim() -eq "") { break }
+              $names += "$($out[$i])".Trim()
+            }
+            $conflicts = @($clash | Where-Object { $names -contains $_ })
+            if ($conflicts.Count -eq 0) { $conflicts = $clash }
+          }
+          # Any other exit code: a git too old for merge-tree --write-tree
+          # (before 2.40). Stop as before rather than guess.
+        }
+        if ($conflicts.Count -gt 0) {
+          Write-Warning "$Root has uncommitted change(s) that conflict with this update - NOT updating:"
+          $conflicts | ForEach-Object { Write-Warning "  $_" }
+          Write-Warning "Commit or stash them, then re-run. (-Force updates anyway.)"
+          return
+        }
+        $merge = $clash
+        Info "Merging your uncommitted change(s) with the update: $($merge -join ', ')"
       }
-      Info "Keeping your uncommitted change(s) - the update doesn't touch them: $($edited -join ', ')"
+      if ($kept.Count -gt 0) {
+        Info "Keeping your uncommitted change(s) - the update doesn't touch them: $($kept -join ', ')"
+      }
     }
 
     # Commits that exist here and nowhere on the remote branch. This is what
@@ -297,28 +363,46 @@ function Update-FromGit([string]$Root) {
       return
     }
 
-    # The install dir must track the release branch. A checkout parked on
-    # another branch can never reach the latest version.
-    if ($currentBranch -ne $Branch) {
-      Info "Switching install from '$currentBranch' to '$Branch'"
-      if ((Invoke-Git @("checkout", $Branch)) -ne 0) {
-        # No local branch of that name yet - create one tracking the remote.
-        if ((Invoke-Git @("checkout", "-B", $Branch, "--track", $remoteRef)) -ne 0) {
-          throw "could not switch $Root to $Branch"
+    # Files being merged go back to HEAD for the move (the fast-forward
+    # would refuse to touch them otherwise) and get the merged result after.
+    # If anything fails in between, put your edits back as they were.
+    if ($merge.Count -gt 0) { Set-FilesFrom $head $merge }
+    try {
+      # The install dir must track the release branch. A checkout parked on
+      # another branch can never reach the latest version.
+      if ($currentBranch -ne $Branch) {
+        Info "Switching install from '$currentBranch' to '$Branch'"
+        if ((Invoke-Git @("checkout", $Branch)) -ne 0) {
+          # No local branch of that name yet - create one tracking the remote.
+          if ((Invoke-Git @("checkout", "-B", $Branch, "--track", $remoteRef)) -ne 0) {
+            throw "could not switch $Root to $Branch"
+          }
+        }
+      }
+
+      # --ff-only: advance to the remote or fail loudly. Never a merge commit,
+      # never a half-applied update reported as success.
+      Info "Updating working tree to latest $remoteRef"
+      if ((Invoke-Git @("merge", "--ff-only", $remoteRef)) -ne 0) {
+        if ($Force) {
+          Write-Warning "Fast-forward failed - resetting '$Branch' to $remoteRef (-Force)"
+          if ((Invoke-Git @("reset", "--hard", $remoteRef)) -ne 0) { throw "git reset --hard $remoteRef failed" }
+        } else {
+          throw "could not fast-forward $Root to $remoteRef - resolve it there, or re-run with -Force."
         }
       }
     }
-
-    # --ff-only: advance to the remote or fail loudly. Never a merge commit,
-    # never a half-applied update reported as success.
-    Info "Updating working tree to latest $remoteRef"
-    if ((Invoke-Git @("merge", "--ff-only", $remoteRef)) -ne 0) {
-      if ($Force) {
-        Write-Warning "Fast-forward failed - resetting '$Branch' to $remoteRef (-Force)"
-        if ((Invoke-Git @("reset", "--hard", $remoteRef)) -ne 0) { throw "git reset --hard $remoteRef failed" }
-      } else {
-        throw "could not fast-forward $Root to $remoteRef - resolve it there, or re-run with -Force."
+    catch {
+      if ($merge.Count -gt 0) {
+        Write-Warning "Update failed - putting your uncommitted change(s) back: $($merge -join ', ')"
+        Write-Warning "(They are also saved in commit $saved - git checkout $saved -- <file> restores one.)"
+        Set-FilesFrom $saved $merge
       }
+      throw
+    }
+    if ($merge.Count -gt 0) {
+      Set-FilesFrom $mergedTree $merge
+      Info "Your change(s) are merged in and still uncommitted: $($merge -join ', ')"
     }
   }
   finally {
