@@ -765,6 +765,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
         messages: ctx.messages,
         session: ctx.session,
         maxIterations: turnMaxIterations(ctx.model, ctx.settings),
+        pauseOnToolLimit: true,
         diffPreview: ctx.diffPreview,
         persona: ctx.activePersona,
         signal: ctx.currentAbort.signal,

@@ -484,6 +484,7 @@ export async function main(args) {
       messages,
       session,
       maxIterations: turnMaxIterations(ctx.model, ctx.settings),
+      pauseOnToolLimit: true,
       // Wins over a routed persona's own budget (runTurn would replace maxIterations).
       turnLimit: headless.maxTurns,
       persona: ctx.activePersona,

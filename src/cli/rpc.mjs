@@ -90,6 +90,7 @@ export async function startRpc(ctx, { emit, input = process.stdin, onExit = () =
         messages: ctx.messages,
         session: ctx.session,
         maxIterations: turnMaxIterations(ctx.model, ctx.settings),
+        pauseOnToolLimit: true,
         persona: ctx.activePersona,
         signal: ctx.currentAbort.signal,
         permissions: ctx.settings.permissions,

@@ -8,6 +8,28 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.53 — 2026-11-29
+
+- **Shipped:** this PR · TattooAI/tool-limit-retry-logic-200deb · session 1427668b-da57-4c64-b06e-9ac8ac20c31c
+- **Hitting the tool limit no longer ends the turn.** On providers with a
+  tight per-turn cap (30 on agnes, reflection, openrouter and groq; 40 on
+  nvidia, vs 500 on minimax.io), reaching it used to stop with "Stopped after
+  30 tool iterations." Now Omni waits 60 seconds, gives the model a fresh
+  budget and tells it to carry on from where it stopped, retrying its last
+  action if it didn't complete. If the provider still refuses after the wait
+  (a 429), the failover chain moves the request to the next account, then the
+  next provider, with the whole history.
+- Set with `settings.toolLimitPause`: `waitMs` (default 60000), `maxPauses`
+  (default 10 per turn, a runaway guard; after that the turn stops as before)
+  and `enabled: false` for the old stop. The "3 tool iterations remain"
+  wrap-up note is held back until the last budget.
+- Applies to top-level turns (REPL, headless, ACP, RPC, serve). Sub-agents and
+  a hard `--max-turns` limit never pause.
+- Tests: `tests/tool-limit-pause.test.mjs` covers the wait and resume, the
+  resume note reaching the model with the last tool results, the held-back
+  nudge, `maxPauses`, opting out, and a 429 after the wait failing over to a
+  second provider.
+
 ## 3.6.52 — 2026-11-29
 
 - **Shipped:** [#114](https://github.com/tattooinmtl/omni/pull/114) · 6b4a24e · TattooAI/amd-provider · session 16c53917-f45f-4383-b390-0c6afca4bd00

@@ -148,6 +148,7 @@ export async function startServe(ctx, opt = {}, { log = (s) => process.stderr.wr
       outcome = await runTurn({
         model: { ...model }, settings: ctx.settings, messages, session,
         maxIterations: turnMaxIterations(model, ctx.settings),
+        pauseOnToolLimit: true,
         permissions: ctx.settings.permissions, confirmTool: null,
         signal: abort.signal, contextMode: ctx.contextMode, diffPreview: false,
       });
