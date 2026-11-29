@@ -8,6 +8,24 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.52 — 2026-11-29
+
+- **Shipped:** this PR · TattooAI/amd-provider · session 16c53917-f45f-4383-b390-0c6afca4bd00
+- **AMD Radeon developer API, both of its APIs.** `amd` is the OpenAI chat
+  endpoint (`https://developer.amd.com.cn/radeon/api/v1/chat/completions`,
+  Bearer key). `amd-anthropic` is the same host's Anthropic Messages endpoint
+  (`/messages`, `x-api-key` + `anthropic-version: 2023-06-01`), spoken
+  natively. Both ship `Hy4-flash` (`/model amd/hy4-flash` or
+  `amd-anthropic/hy4-flash`). AMD's `/models` needs a key, so the limits come
+  from OpenCode Zen's listing of the same model: 1M context, output capped at 32k.
+- **One key for both.** Set it once with `/apikey amd <key>` or `OMNI_AMD_KEY`.
+  `amd-anthropic` borrows it (new `keyFrom` provider field) unless it has a
+  key of its own. The borrowed copy is runtime-only: saveSettings puts the
+  empty slot back, so the key is stored once, and an env key is stored nowhere.
+- Tests: `tests/amd-provider.test.mjs` covers both endpoints' auth headers,
+  the model ids, borrowing, the borrowed key not being saved, its own key
+  winning, and an env key not being written.
+
 ## 3.6.51 — 2026-11-29
 
 - **Shipped:** [#113](https://github.com/tattooinmtl/omni/pull/113) · 9c8efc4 · TattooAI/opencode-auth-omni-915709 · session 16c53917-f45f-4383-b390-0c6afca4bd00
