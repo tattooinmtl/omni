@@ -8,6 +8,24 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.47 — 2026-11-29
+
+- **Shipped:** this PR · TattooAI/installer-handoff-clixml · session 75006066-b573-405f-b3ea-768ad0375627
+- **An update that changes the installer no longer prints raw XML.** When
+  an update brings a new install/install.ps1, the running installer hands
+  the rest of the job to the new one in a child PowerShell. It started
+  that child with `-EncodedCommand`. With the output redirected, as
+  `/update-omni` runs it, that makes PowerShell write its messages,
+  warnings and progress to stderr as CLIXML. The update to 3.6.46 printed
+  a screenful of `#< CLIXML <Objs ...>` between its normal lines.
+  Invoke-NewInstaller now passes the same base64 text to a plain
+  `-Command` that decodes it, so quoting is just as safe, the exit code
+  still comes back, and the output is plain text.
+- Tests: tests/installer-powershells.test.mjs (1 new check per
+  PowerShell found, 5.1 and 7: the handoff's host, information and
+  warning lines arrive as text with no CLIXML, and its exit code comes
+  back).
+
 ## 3.6.46 — 2026-11-28
 
 - **Shipped:** [#108](https://github.com/tattooinmtl/omni/pull/108) · 3180194 · TattooAI/omni-update-uncommitted-changes-98a7ea · session 75006066-b573-405f-b3ea-768ad0375627

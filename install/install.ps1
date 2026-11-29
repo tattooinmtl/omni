@@ -598,9 +598,10 @@ function Get-HandoffArgs([System.Collections.IDictionary]$Bound, [string]$Root) 
   return $list.ToArray()
 }
 
-# The command that runs the new installer with those arguments, for
-# -EncodedCommand: no quoting rules of any PowerShell or of Windows can mangle
-# it, and the installer's exit code comes back as the process exit code.
+# The command that runs the new installer with those arguments, carried as
+# base64 (see Invoke-NewInstaller): no quoting rules of any PowerShell or of
+# Windows can mangle it, and the installer's exit code comes back as the
+# process exit code.
 function Get-HandoffCommand([string]$Script, [System.Collections.IDictionary]$Bound, [string]$Root) {
   $call = "& " + (ConvertTo-PsLiteral $Script) + " " + ((Get-HandoffArgs $Bound $Root) -join " ")
   return $call + "; exit `$LASTEXITCODE"
@@ -623,12 +624,19 @@ function Invoke-NewInstaller([string]$Root, [System.Collections.IDictionary]$Bou
   $new = Join-Path $Root "install\install.ps1"
   $exe = (Get-Process -Id $PID).Path
   $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes((Get-HandoffCommand $new $Bound $Root)))
+  # Base64 has no quote, space or $ in it, so it survives any quoting. It is
+  # decoded inside a plain -Command rather than passed as -EncodedCommand:
+  # with its output redirected (as /update-omni runs it), a PowerShell
+  # started with -EncodedCommand writes its host lines, warnings and
+  # progress to stderr as CLIXML, and a screenful of <Objs ...> XML landed
+  # in the middle of the update's messages.
+  $command = "& ([ScriptBlock]::Create([System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('$encoded'))))"
   Info "The update changed the installer - continuing with the new one"
   $env:OMNI_INSTALLER_HANDOFF = "1"
   try {
     # Out-Host: the new installer's lines go to the screen, not into this
     # function's return value, which must be the exit code alone.
-    & $exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded | Out-Host
+    & $exe -NoProfile -ExecutionPolicy Bypass -Command $command | Out-Host
     return [int]$LASTEXITCODE
   }
   finally {
