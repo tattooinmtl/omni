@@ -61,6 +61,7 @@ import { runBoardCommand, BOARD_USAGE } from "./board-cmd.mjs";
 import { runMediaCommand, MEDIA_USAGE } from "./media-cmd.mjs";
 import { runGithubCommand, GITHUB_USAGE } from "./github-cmd.mjs";
 import { runOmnibotsCommand } from "./omnibots-cmd.mjs";
+import { runProductsCommand, PRODUCTS_USAGE } from "./products-cmd.mjs";
 import { goalCommand, goalStatusLine } from "./goal.mjs";
 import { providerKeyEnvVar } from "../core/config.mjs";
 import { loadInstructions, syncInstructions, addInstruction, initPrompt } from "../core/instructions.mjs";
@@ -1394,6 +1395,11 @@ export const COMMANDS = [
     name: "omnibots", aliases: [], usage: "/omnibots [start|status|stop]", category: "Tools",
     summary: "start the OmniBots tray app (Omi and the bot team), or check or close it",
     handler: (ctx, arg) => runOmnibotsCommand(ctx, arg),
+  },
+  {
+    name: "dashboard", aliases: ["products"], usage: PRODUCTS_USAGE, category: "Tools",
+    summary: "the Omni products dashboard in your browser: what's installed and running, install, start, and link apps to the brains",
+    handler: (ctx, arg) => runProductsCommand(ctx, arg),
   },
 
   // ── Packages & Integrations ───────────────────────────────────────────

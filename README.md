@@ -26,6 +26,12 @@ built-in `fetch`.
 The full record of every release is in [CHANGELOG.md](CHANGELOG.md).
 `omni --version` tells you which one you have.
 
+**3.6.48**
+- **One dashboard for the Omni line:** `/dashboard` (or `omni dashboard`)
+  opens a local page that shows which Omni products are installed and
+  running, installs or starts the missing ones, and links Omi and OmniOne
+  to omni.brains and the Global Brain.
+
 **3.6.9**
 - **One brain server, one login:** `/brain connect` starts omni.brains's
   shared server and signs Omi in with your OmniOne account. `/brain view`
@@ -585,7 +591,7 @@ Enter puts it in and sends. `/help` lists everything with usage strings. Unknown
 | Session | `/help` `/image` `/status` `/clear` `/compact [now] [focus]` `/resume` `/history` `/fork` `/tree` `/export` `/rewind` `/cost` `/usage` `/cwd` `/config` `/version` `/exit` `/personality` `/compare-personality` `/expand-skill` `/expand` |
 | Agent | `/goal` `/effort` `/thinking` `/route` `/btw` `/diff` `/mode` `/plan` `/instructions` `/init` `/templates` `/agents` `/learned` `/schedule` `/loop` `/bg` `/board` `/inbox` `/hooks` `/memory` `/brain` `/rag` `/tools` `/perm` `/workspace` |
 | Models & Providers | `/model` `/models` `/getmodel` `/context` `/probe-contexts` `/default` `/doctor` `/addmodel` `/providers` `/provider` `/switch-provider` `/fallback` `/apikey` `/login` `/logout` `/addprovider` `/llama` `/llama-start` `/llama-stop` `/llama-restart` `/hardware` |
-| Tools | `/browser` `/computer` `/web` `/github` `/media` `/backend` `/runtime` `/update-omni` `/omnibots` |
+| Tools | `/browser` `/computer` `/web` `/github` `/media` `/backend` `/runtime` `/update-omni` `/omnibots` `/dashboard` |
 | Packages & Integrations | `/packages` `/install` `/uninstall` `/mcp` `/connections` `/connect` `/disconnect` `/bridge` |
 
 Every installed skill is also a `/slash-command`.
