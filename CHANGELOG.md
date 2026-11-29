@@ -10,7 +10,7 @@ entries were rebuilt from git history).
 
 ## 3.6.48 — 2026-11-29
 
-- **Shipped:** this PR · TattooAI/sleepy-nobel-d5959c · session 41d38f25-2d49-4c48-9ab1-48432ecf6f30
+- **Shipped:** [#110](https://github.com/tattooinmtl/omni/pull/110) · 7439f9a · TattooAI/sleepy-nobel-d5959c · session 41d38f25-2d49-4c48-9ab1-48432ecf6f30
 - **`/dashboard`: one page for every Omni product.** `/dashboard` (alias
   `/products`) opens a page in your browser that Omi serves on
   127.0.0.1, port 3140 or a free one. It also runs on its own with `omni
