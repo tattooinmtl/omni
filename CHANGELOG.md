@@ -8,6 +8,20 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.54 — 2026-11-30
+
+- **Shipped:** — · — · TattooAI/tool-calls-minimax-blocking-3be2ba · —
+- **MiniMax gets 200 tool calls per prompt, sub-agents included.** Sub-agents
+  had a flat 40-step limit on every provider (and the 3.6.53 pause skips
+  sub-agents), so a MiniMax sub-agent stopped at 40 calls. A sub-agent now
+  gets its own model's provider cap (MiniMax 200, nvidia 40, agnes/openrouter/
+  groq 30, at most 200); `subagents.maxSteps` still sets a fixed number.
+- The MiniMax per-prompt cap is back to 200 (was 500). A saved 500 on the
+  minimax.io provider or its models is moved to 200 on load; any other number
+  you set stays. Reaching 200 pauses 60s and resumes (3.6.53).
+- Tests: `tests/max-tool-iterations.test.mjs` updated for 200 and the 500 → 200
+  migration.
+
 ## 3.6.53 — 2026-11-29
 
 - **Shipped:** [#115](https://github.com/tattooinmtl/omni/pull/115) · 036b401 · TattooAI/tool-limit-retry-logic-200deb · session 1427668b-da57-4c64-b06e-9ac8ac20c31c

@@ -34,14 +34,12 @@ export const SESSIONS_DIR = path.join(HOME, "sessions");
 // settings.json, or via environment variables:
 //   OMNI_NVIDIA_KEY, OMNI_OPENAI_KEY, OMNI_<PROVIDER>_KEY, …
 // See settings.example.json for a fully-commented template.
-// MiniMax's per-prompt tool-loop cap. It used to be 200, on the belief that
-// MiniMax allowed 200 calls per 5 hours; a real run made 420 rounds (466
-// tool calls) before MiniMax answered 429, so 200 only made the user type
-// "continue" twice. 500 lets one prompt use the whole quota; MiniMax's own
-// 429 (and Omni's failover) is what stops a run that outlasts it.
-export const MINIMAX_MAX_TOOL_ITERATIONS = 500;
-// The value 3.5.47 and earlier shipped, and saved into settings.json.
-const MINIMAX_OLD_TOOL_ITERATIONS = 200;
+// MiniMax's per-prompt tool-loop cap: 200. 3.5.48 to 3.6.53 shipped 500 and
+// saved it into settings.json; loadSettings moves a saved 500 back to 200.
+// Hitting the cap pauses and resumes (settings.toolLimitPause).
+export const MINIMAX_MAX_TOOL_ITERATIONS = 200;
+// The value 3.5.48 to 3.6.53 shipped, and saved into settings.json.
+const MINIMAX_OLD_TOOL_ITERATIONS = 500;
 
 export const DEFAULT_SETTINGS = {
   defaultProvider: "xkiro",
@@ -870,10 +868,10 @@ function migrateMiniMax(settings) {
     if (Number(entry.maxTokens) > MINIMAX_MAX_OUTPUT_TOKENS) entry.maxTokens = MINIMAX_SAFE_OUTPUT_TOKENS;
   }
 
-  // The old shipped cap of 200 was saved into settings.json on the provider
+  // The old shipped cap of 500 was saved into settings.json on the provider
   // and on each MiniMax model, and a saved entry beats the shipped one, so
-  // it would never move. Lift exactly 200 (the old default) to the new cap;
-  // any other number is the user's own choice and stays.
+  // it would never move. Move exactly 500 (the old default) to the current
+  // cap; any other number is the user's own choice and stays.
   const capped = [providers[MINIMAX_PROVIDER], ...Object.values(models).filter((m) => m?.provider === MINIMAX_PROVIDER)];
   for (const entry of capped) {
     if (entry && entry.maxToolIterations === MINIMAX_OLD_TOOL_ITERATIONS) entry.maxToolIterations = MINIMAX_MAX_TOOL_ITERATIONS;
@@ -1144,8 +1142,7 @@ export function resolveModel(settings, modelKey) {
 // DEFAULT_SETTINGS still needs the right cap).
 //
 // Per-provider rate limits (as confirmed against the live APIs/docs):
-//   minimax      ~420 requests before a 429 in a real run (the documented
-//                "200 calls / 5 hours" was wrong); 500 = the whole quota
+//   minimax      200 per prompt (then toolLimitPause waits and resumes)
 //   xai          no binding request limit even at Tier 0 (≥37 RPS, no daily
 //                cap — docs.x.ai/docs/rate-limits); 200 is a runaway-cost
 //                guard, not 429 avoidance

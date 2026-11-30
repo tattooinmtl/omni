@@ -1071,7 +1071,10 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
   // skill catalog, memory preamble) is carried over, since the router runs on
   // every turn and a wholesale replace silently dropped all three from turn 2 on.
   if (persona) {
-    maxIterations = persona.maxIterations ?? maxIterations;
+    // The provider's cap (MiniMax 200, nvidia 40, ...) is the budget; a
+    // persona never lowers it (the coding persona's 30 used to lock MiniMax
+    // at 30 after /route coding).
+    maxIterations = Math.max(maxIterations, persona.maxIterations ?? 0);
     if (messages.length > 0 && messages[0].role === "system") {
       const carried = extractSessionContext(messages[0].content);
       messages[0] = {
