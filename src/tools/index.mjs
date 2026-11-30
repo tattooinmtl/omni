@@ -3551,9 +3551,10 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
       // every "ask" check. confirmTool falls back to null too, so a non-
       // interactive parent correctly produces a non-interactive sub-agent.
       // A named agent narrows both the tools it is offered and the gate.
-      // Steps a sub-agent may take: subagents.maxSteps, 40 by default (a
-      // review that checks a page at a few widths needs more than 20).
-      const maxSteps = Math.max(5, Math.min(200, Number(settings.subagents?.maxSteps) || 40));
+      // Steps a sub-agent may take: subagents.maxSteps if set, otherwise the
+      // sub-agent model's own provider cap (MiniMax 200, nvidia 40, ...).
+      // A flat 40 stopped MiniMax sub-agents at 40 calls.
+      const maxSteps = Math.max(5, Math.min(200, Number(settings.subagents?.maxSteps) || resolved.maxToolIterations || 40));
       let lastStop = null;
       const run = async (onModel) => {
         const r = await runTurn({

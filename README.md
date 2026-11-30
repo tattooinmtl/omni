@@ -846,7 +846,7 @@ picked only when they are your own model or `"allowLocal": true` is set.
 `agent_status` shows which model ran and why. Your conversation stays on its
 own model the whole time and takes the result.
 
-A sub-agent gets 40 steps (`"maxSteps"` changes it). One that runs out says
+A sub-agent gets its model's provider cap in steps (MiniMax 200, nvidia 40, at most 200; `"maxSteps"` sets a fixed number). One that runs out says
 so, so a cut-off progress note isn't taken for its answer.
 
 Steer it in `settings.json`:
