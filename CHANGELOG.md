@@ -8,9 +8,23 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.57 — 2026-11-30
+
+- **Shipped:** this PR · — · TattooAI/omni-feedback-command-43ba07 · 2967d795-df12-48ed-84e3-528ae8d3a7c5
+- **New `/feedback` command (alias `/bug`).** `/feedback <what went wrong>`
+  files an issue on github.com/tattooinmtl/omni labelled `bug`;
+  `/feedback idea <suggestion>` labels it `enhancement`. With `gh` signed in
+  the issue is created directly and its link printed (if gh refuses the label,
+  as it does for non-maintainers, it retries without one). Without gh, the
+  browser opens GitHub's new-issue page already filled in, so the user just
+  presses Submit. The body adds the Omni version, OS, Node version and active
+  model; no keys, paths or conversation content.
+- Tests: `tests/feedback.test.mjs` covers registration, the issue text, the
+  gh path, the label retry, the browser fallback and empty input.
+
 ## 3.6.56 — 2026-11-30
 
-- **Shipped:** this PR · — · TattooAI/linux-android-parity · 694020ac-ad92-4422-b43d-3abbe2dc0bd5
+- **Shipped:** [#119](https://github.com/tattooinmtl/omni/pull/119) · d19efb3 · TattooAI/linux-android-parity · 694020ac-ad92-4422-b43d-3abbe2dc0bd5
 - **The runtime pack downloads on Linux and macOS.** ripgrep 15.2.0, fd 10.5.0
   and jq 1.8.2 now have pinned, checksum-verified builds for linux-x64,
   linux-arm64, darwin-x64 and darwin-arm64. The Linux builds are static musl

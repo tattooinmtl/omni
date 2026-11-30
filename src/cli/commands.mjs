@@ -61,6 +61,7 @@ import { runOpencodeCommand, OPENCODE_USAGE } from "./opencode-cmd.mjs";
 import { runBoardCommand, BOARD_USAGE } from "./board-cmd.mjs";
 import { runMediaCommand, MEDIA_USAGE } from "./media-cmd.mjs";
 import { runGithubCommand, GITHUB_USAGE } from "./github-cmd.mjs";
+import { runFeedbackCommand, FEEDBACK_USAGE } from "./feedback-cmd.mjs";
 import { runOmnibotsCommand } from "./omnibots-cmd.mjs";
 import { runProductsCommand, PRODUCTS_USAGE } from "./products-cmd.mjs";
 import { goalCommand, goalStatusLine } from "./goal.mjs";
@@ -1366,6 +1367,11 @@ export const COMMANDS = [
     name: "github", aliases: ["gh"], usage: GITHUB_USAGE, category: "Tools",
     summary: "the GitHub connection (through gh): who is logged in, this folder's repository, PRs, issues, runs",
     handler: (ctx, arg) => runGithubCommand(ctx, arg),
+  },
+  {
+    name: "feedback", aliases: ["bug"], usage: FEEDBACK_USAGE, category: "Session",
+    summary: "report a bug or idea straight to the Omni GitHub issues (via gh, or a prefilled browser page)",
+    handler: (ctx, arg) => runFeedbackCommand(ctx, arg),
   },
   {
     name: "media", aliases: [], usage: MEDIA_USAGE, category: "Tools",
