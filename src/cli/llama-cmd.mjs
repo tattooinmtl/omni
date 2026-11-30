@@ -7,7 +7,7 @@ import { installProviderPreset } from "./models.mjs";
 import { getHardwareProfileSync, ensureHardwareProfile, localStartOptions } from "../local/hardware-profile.mjs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { LLAMA_BUILD, installedBuild, installPinnedBuild, listDevices } from "../local/llama-build.mjs";
+import { LLAMA_BUILD, installedBuild, installPinnedBuild, listDevices, variantDownloadMB } from "../local/llama-build.mjs";
 import { THINK_LEVELS, SPARK, officialModelFile, profileFor } from "../local/model-profiles.mjs";
 
 // Parse "[model] [backend] [high|low|none] [--force]" from a /llama-start
@@ -342,7 +342,7 @@ async function updateCommand(cfg, arg) {
     infoLine(`${label} is already b${have} (pinned: b${LLAMA_BUILD.build}). Add --force to reinstall it.`);
     return true;
   }
-  if (variant === "cuda") infoLine("CUDA 13.4 build: about 595 MB to download, for NVIDIA GPUs with driver 580 or newer (RTX 50-series needs it)");
+  if (variant === "cuda") infoLine(`CUDA 13.4 build: about ${variantDownloadMB("cuda") ?? "?"} MB to download, for NVIDIA GPUs with driver 580 or newer (RTX 50-series needs it)`);
   infoLine(`updating ${label} in ${dir}: ${have === null ? "none" : `b${have}`} → b${LLAMA_BUILD.build}`);
   let lastPct = -1;
   const endProgress = () => { if (lastPct >= 0) process.stdout.write("\n"); lastPct = -1; };

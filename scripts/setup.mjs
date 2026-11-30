@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { installRouterRequirements } from "./router-deps.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -108,7 +109,17 @@ function maybeInstallRouterDeps() {
       continue;
     }
     log(`Installing router Python deps using ${cmd} ${baseArgs.join(" ")}`.trim());
-    run(cmd, [...baseArgs, "-m", "pip", "install", "-r", "router/requirements.txt"]);
+    const pip = (pipArgs) => {
+      const r = spawnSync(cmd, [...baseArgs, "-m", "pip", ...pipArgs], { cwd: ROOT, stdio: "inherit", shell: false });
+      return r.error ? -1 : r.status;
+    };
+    try {
+      installRouterRequirements(fs.readFileSync(reqFile, "utf8"), {
+        pip, log, warn: (m) => process.stderr.write(`WARNING: ${m}\n`),
+      });
+    } catch (e) {
+      fail(e.message);
+    }
     return;
   }
 

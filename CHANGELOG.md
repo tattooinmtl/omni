@@ -8,9 +8,48 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.56 — 2026-11-30
+
+- **Shipped:** this PR · — · TattooAI/linux-android-parity · 694020ac-ad92-4422-b43d-3abbe2dc0bd5
+- **The runtime pack downloads on Linux and macOS.** ripgrep 15.2.0, fd 10.5.0
+  and jq 1.8.2 now have pinned, checksum-verified builds for linux-x64,
+  linux-arm64, darwin-x64 and darwin-arm64. The Linux builds are static musl
+  binaries, so they run on any distro. `.tar.gz` archives unpack like the zips.
+  ffmpeg still comes from the package manager there, because no versioned
+  static build exists to pin. Termux keeps `pkg install …`.
+- **`/llama update` works on Linux and macOS.** It pins llama.cpp b12125's
+  ubuntu-x64/arm64 and macos-x64/arm64 builds, plus CUDA 13.4 on Linux
+  (`/llama update cuda`: the llama build and its CUDA runtime, about 610 MB).
+  These tarballs wrap their files in a folder, so the unpack step now steps
+  through any single wrapping folder before the swap. Off Windows, the server
+  is looked for as `llama-server`, not `llama-server.exe`.
+- **Local models default to `~/models` off Windows** (it was `C:\models`
+  everywhere). A `C:\models` carried over in settings copied from Windows is
+  ignored.
+- **GPU detection on Linux.** nvidia-smi first, then AMD VRAM from sysfs
+  (`mem_info_vram_total`), then `rocm-smi`, with the card named from lspci.
+  The bigger card wins. NVIDIA cards on Linux now get the CUDA recommendation,
+  since a Linux CUDA build is pinned. Physical cores come from
+  `/proc/cpuinfo` instead of the logical count.
+- **`install.sh` matches `install.ps1`:** `--with-runtime` (`OMNI_RUNTIME=1`),
+  `--llama none|cpu|cuda|auto` (`OMNI_LLAMA`) and `--models-dir DIR`
+  (`OMNI_MODELS_DIR`, default `~/models`, `''` skips it). On Termux, `--llama`
+  means `pkg install llama-cpp` and the runtime pack is left to pkg. A failed
+  optional download warns and never fails the install.
+- **`setup --with-router` no longer fails where scikit-learn has no wheel**
+  (Termux, some ARM boards). Each requirement installs on its own, and
+  scikit-learn is tried as a prebuilt wheel only (no long source build). If it
+  can't install, it is skipped with a warning and the router runs on its
+  heuristics. A failed jinja2 still fails setup.
+- Tests: `tests/linux-parity.test.mjs` (llama pins, wrapping-folder unpack,
+  sysfs/rocm-smi GPUs, cpuinfo cores, models folder, router packages),
+  `tests/runtime-pack.test.mjs` (per-platform builds, a real `.tar.gz`
+  install), and `tests/termux-installer.test.mjs` (`--llama`,
+  `--with-runtime`, `--models-dir`).
+
 ## 3.6.55 — 2026-11-30
 
-- **Shipped:** this PR · — · TattooAI/termux-installer-support-a16193 · 694020ac-ad92-4422-b43d-3abbe2dc0bd5
+- **Shipped:** [#118](https://github.com/tattooinmtl/omni/pull/118) · 3f2cf65 · TattooAI/termux-installer-support-a16193 · 694020ac-ad92-4422-b43d-3abbe2dc0bd5
 - **The Linux installer now works on Termux (Android phones).** `install/install.sh`
   detects Termux (`$TERMUX_VERSION` or a `com.termux` `$PREFIX`; `OMNI_TERMUX=1/0`
   overrides) and then: installs packages with `pkg` and no sudo; installs Node

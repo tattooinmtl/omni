@@ -23,12 +23,14 @@ const CACHE_DIR = path.join(process.env.OMNI_HOME || path.join(INSTALL_ROOT, "ag
 let child = null;    // current llama-server child process (or null)
 let current = null;  // { model, host, port, pid, url } while running
 
-// Preferred default: C:\models (Windows-standard place the installer offers to
-// create). Falls back to the legacy in-tree <INSTALL_ROOT>/models only if the
-// standard path is missing and the legacy one exists — otherwise we still
-// return C:\models so /llama list has a stable "empty" message.
-function defaultModelsDir() {
-  const standard = "C:\\models";
+// Preferred default: C:\models on Windows, ~/models elsewhere (the place the
+// installers offer to create). Falls back to the legacy in-tree
+// <INSTALL_ROOT>/models only if the standard path is missing and the legacy
+// one exists — otherwise we still return the standard path so /llama list
+// has a stable "empty" message.
+const WINDOWS_MODELS_DIR = "C:\\models";
+export function defaultModelsDir({ platform = process.platform, home = os.homedir() } = {}) {
+  const standard = platform === "win32" ? WINDOWS_MODELS_DIR : path.join(home, "models");
   const legacy = path.join(INSTALL_ROOT, "models");
   if (fs.existsSync(standard)) return standard;
   if (fs.existsSync(legacy)) return legacy;
@@ -106,21 +108,25 @@ export function buildStartArgs(cfg, modelPath, { backend, threads, nCtx, think, 
   return args;
 }
 
+const serverExeName = () => (process.platform === "win32" ? "llama-server.exe" : "llama-server");
+
 // Merge the user's settings.llama block with sane defaults.
 export function llamaConfig(settings) {
   const cfg = (settings && settings.llama) || {};
   const binDir =
     cfg.binDir ||
     [path.join(INSTALL_ROOT, "server"), path.join(INSTALL_ROOT, "llama")].find(
-      (d) => fs.existsSync(path.join(d, "llama-server.exe"))
+      (d) => fs.existsSync(path.join(d, serverExeName()))
     ) ||
     path.join(INSTALL_ROOT, "server");
   return {
     binDir,
     // A CUDA build somewhere other than <binDir>-cuda ("" = the default).
     cudaBinDir: typeof cfg.cudaBinDir === "string" ? cfg.cudaBinDir : "",
-    exe: path.join(binDir, "llama-server.exe"),
-    modelsDir: cfg.modelsDir || process.env.OMNI_MODELS_DIR || defaultModelsDir(),
+    exe: path.join(binDir, serverExeName()),
+    // A settings file from Windows carries C:\models: meaningless elsewhere.
+    modelsDir: (process.platform !== "win32" && cfg.modelsDir === WINDOWS_MODELS_DIR ? "" : cfg.modelsDir)
+      || process.env.OMNI_MODELS_DIR || defaultModelsDir(),
     host: cfg.host || "127.0.0.1",
     port: cfg.port || 8080,
     // contextSize 0 or "auto" => read the model's trained context from the GGUF.

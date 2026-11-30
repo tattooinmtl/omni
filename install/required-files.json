@@ -5,6 +5,7 @@
   "src/integrations/router.mjs",
   "src/tools/index.mjs",
   "scripts/setup.mjs",
+  "scripts/router-deps.mjs",
   "package.json",
   "omni.config.json",
   "settings.example.json"

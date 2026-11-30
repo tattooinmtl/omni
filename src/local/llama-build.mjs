@@ -1,6 +1,7 @@
 // The llama.cpp build Omni runs, pinned to one release and verified.
 //
-// `/llama update` downloads the pinned Windows CPU build from the official
+// `/llama update` downloads the pinned build for this OS (Windows zip, Linux
+// or macOS tarball; CUDA on Windows and Linux) from the official
 // ggml-org/llama.cpp release, checks it against the SHA-256 GitHub publishes
 // for that asset, unpacks it next to the current server folder, proves the
 // new llama-server.exe runs and reports the expected build, and only then
@@ -25,6 +26,28 @@ export const LLAMA_BUILD = {
       sha256: "968091ccb8c230e0cf7e0eed386310703bebae4a4fd4375f0c57db53958307d8",
       size: 24730921,
     },
+    // Linux and macOS: the release's own tarballs, same tag, GitHub's digests.
+    // Termux (process.platform "android") has none: pkg install llama-cpp.
+    "linux-x64": {
+      url: "https://github.com/ggml-org/llama.cpp/releases/download/b12125/llama-b12125-bin-ubuntu-x64.tar.gz",
+      sha256: "d23ae67c28cdae4b1fa5a4687442c787d0ef0e89d93512056e353b10495251ae",
+      size: 23080676,
+    },
+    "linux-arm64": {
+      url: "https://github.com/ggml-org/llama.cpp/releases/download/b12125/llama-b12125-bin-ubuntu-arm64.tar.gz",
+      sha256: "be840bd4537ff05175b128fd93882468cfbc5fa21e3c3a82c66ec3495297f551",
+      size: 18753340,
+    },
+    "darwin-arm64": {
+      url: "https://github.com/ggml-org/llama.cpp/releases/download/b12125/llama-b12125-bin-macos-arm64.tar.gz",
+      sha256: "2585d0d097ba3277b8856d81b8bb1b3d1b1556f27ccf3d6717f6438bb27070a6",
+      size: 16671850,
+    },
+    "darwin-x64": {
+      url: "https://github.com/ggml-org/llama.cpp/releases/download/b12125/llama-b12125-bin-macos-x64.tar.gz",
+      sha256: "434b6c4bad334d937392a2f2629b4337544e39bb0881710659cf3b70d501f71a",
+      size: 12411678,
+    },
   },
   // CUDA 13.4, not 12.4: RTX 50-series (Blackwell, compute 12.0) has native
   // kernels only from CUDA 12.8 on. Needs NVIDIA driver 580 or newer. The
@@ -42,8 +65,64 @@ export const LLAMA_BUILD = {
         size: 423535356,
       },
     ],
+    "linux-x64": [
+      {
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b12125/llama-b12125-bin-ubuntu-cuda-13.4-x64.tar.gz",
+        sha256: "fcfe28f45f9ecab4ae99747355900074c8c20097d0c1942119abbc8cd124d343",
+        size: 169888649,
+      },
+      {
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b12125/cudart-llama-b12125-bin-ubuntu-cuda-13.4-x64.tar.gz",
+        sha256: "5a137d1eacdf18adf4dbe09e92ef971b742952cd429dfddf30ec0c31d1150286",
+        size: 440232312,
+      },
+    ],
+    "linux-arm64": [
+      {
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b12125/llama-b12125-bin-ubuntu-cuda-13.4-arm64.tar.gz",
+        sha256: "04b78a52ec7daa39c29b418512a5722f2a9ce0d880242a3f019662f374bdf678",
+        size: 164909948,
+      },
+      {
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b12125/cudart-llama-b12125-bin-ubuntu-cuda-13.4-arm64.tar.gz",
+        sha256: "fbde66e3a6a161b9f5419fd2ae59cd282b587e71d1b264d9633546987253fadd",
+        size: 552521394,
+      },
+    ],
   },
 };
+
+// Platforms with a pinned CUDA build (/llama update cuda).
+export const CUDA_BUILD_PLATFORMS = Object.keys(LLAMA_BUILD.cudaBuilds);
+
+// Total download for a variant, in MB (10^6 bytes), or null when none is pinned here.
+export function variantDownloadMB(variant = "cpu", key) {
+  const assets = pinnedAssets(variant, key);
+  return assets ? Math.round(assets.reduce((n, a) => n + a.size, 0) / 1e6) : null;
+}
+
+// Unpack one archive into `staged`, merged with what is already there. The
+// Windows zips are flat; the Linux/macOS tarballs wrap everything in a
+// folder (llama-b12125/…), so single wrapping folders are stepped through
+// until the files show — llama-server has to sit at the top of binDir, with
+// the libraries it loads from its own folder beside it.
+export function unpackInto(archive, staged, { extract = extractZip } = {}) {
+  const x = `${staged}.x`;
+  fs.rmSync(x, { recursive: true, force: true });
+  try {
+    extract(archive, x);
+    let src = x;
+    for (;;) {
+      const entries = fs.readdirSync(src, { withFileTypes: true });
+      if (entries.length === 1 && entries[0].isDirectory()) src = path.join(src, entries[0].name);
+      else break;
+    }
+    fs.mkdirSync(staged, { recursive: true });
+    fs.cpSync(src, staged, { recursive: true, force: true, verbatimSymlinks: true });
+  } finally {
+    fs.rmSync(x, { recursive: true, force: true });
+  }
+}
 
 export const BUILD_VARIANTS = ["cpu", "cuda"];
 
@@ -206,7 +285,7 @@ async function installLocked(binDir, assets, { onProgress, onStep, fetchImpl, ke
         throw e;
       }
       onStep?.("checksum ok — unpacking");
-      extractZip(zip, staged);
+      unpackInto(zip, staged);
       fs.rmSync(zip, { force: true }); // the CUDA runtime is 400 MB; don't hold both
     }
     const stagedExe = path.join(staged, exeName);

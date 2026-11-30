@@ -24,6 +24,7 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { HOME } from "../core/config.mjs";
 import { findAllOnPath } from "./find-on-path.mjs";
+import { CUDA_BUILD_PLATFORMS } from "./llama-build.mjs";
 
 export const PROFILE_PATH = path.join(HOME, "hardware-profile.json");
 
@@ -40,12 +41,55 @@ export const PROFILE_SCHEMA = 3;
 
 // The GPU backend for a card that clears the VRAM floor: CUDA for NVIDIA
 // (faster than Vulkan on the same card), Vulkan for everything else.
-// CUDA only where Omni pins a CUDA build (/llama update cuda): Windows x64
-// today. Elsewhere an NVIDIA card gets Vulkan, which needs no extra download.
-const CUDA_PLATFORMS = ["win32-x64"];
+// CUDA only where Omni pins a CUDA build (/llama update cuda): Windows and
+// Linux x64/arm64. Elsewhere an NVIDIA card gets Vulkan.
 export function gpuBackendFor(gpuName, platform = `${process.platform}-${process.arch}`) {
   const nvidia = /nvidia|geforce|quadro|\brtx\b|\bgtx\b|tesla/i.test(String(gpuName || ""));
-  return nvidia && CUDA_PLATFORMS.includes(platform) ? "cuda" : "vulkan";
+  return nvidia && CUDA_BUILD_PLATFORMS.includes(platform) ? "cuda" : "vulkan";
+}
+
+// ── Detection: Linux GPUs without nvidia-smi ─────────────────────────────
+
+const PCI_VENDORS = { "0x1002": "AMD", "0x10de": "NVIDIA", "0x8086": "Intel" };
+
+// Cards the kernel's DRM layer exposes, most VRAM first. amdgpu reports VRAM
+// (an APU's carve-out included) in mem_info_vram_total, in bytes; other
+// drivers don't, and their cards come back with vramGB 0.
+export function readDrmGpus(root = "/sys/class/drm") {
+  let names;
+  try { names = fs.readdirSync(root); } catch { return []; }
+  const out = [];
+  for (const card of names.filter((n) => /^card\d+$/.test(n)).sort()) {
+    const read = (f) => { try { return fs.readFileSync(path.join(root, card, "device", f), "utf8").trim(); } catch { return null; } };
+    const vendorId = (read("vendor") || "").toLowerCase();
+    if (!vendorId) continue; // not a PCI GPU (or unreadable, as on Android)
+    const bytes = parseInt(read("mem_info_vram_total") || "", 10);
+    out.push({
+      card,
+      vendor: PCI_VENDORS[vendorId] || vendorId,
+      vramGB: Number.isFinite(bytes) && bytes > 0 ? +(bytes / 1024 ** 3).toFixed(1) : 0,
+    });
+  }
+  return out.sort((a, b) => b.vramGB - a.vramGB);
+}
+
+// `rocm-smi --showmeminfo vram --json`: {"card0": {"VRAM Total Memory (B)": "…"}}.
+export function parseRocmSmi(stdout) {
+  let j;
+  try { j = JSON.parse(String(stdout || "")); } catch { return []; }
+  return Object.entries(j || {})
+    .map(([card, v]) => ({ card, bytes: parseInt(v?.["VRAM Total Memory (B)"], 10) }))
+    .filter((g) => Number.isFinite(g.bytes) && g.bytes > 0)
+    .sort((a, b) => b.bytes - a.bytes)
+    .map((g) => ({ card: g.card, vendor: "AMD", vramGB: +(g.bytes / 1024 ** 3).toFixed(1) }));
+}
+
+// The lspci name of a vendor's card, so the profile says "Radeon RX 7800 XT"
+// rather than "AMD GPU".
+export function gpuNameFor(vendor, gpus = []) {
+  const re = { AMD: /\b(amd|ati|radeon)\b/i, NVIDIA: /nvidia|geforce/i, Intel: /intel/i }[vendor];
+  const hit = re && gpus.find((g) => re.test(g.name));
+  return hit ? hit.name : `${vendor || "Unknown"} GPU`;
 }
 
 // Every row of `nvidia-smi --query-gpu=name,memory.total`, best (most VRAM)
@@ -187,8 +231,25 @@ function readCpuinfo() {
   try { return fs.readFileSync("/proc/cpuinfo", "utf8"); } catch { return ""; }
 }
 
+// Physical cores from /proc/cpuinfo: distinct (physical id, core id) pairs.
+// null where cpuinfo has no core ids (most ARM kernels, Android).
+export function physicalCoresFromCpuinfo(txt) {
+  const seen = new Set();
+  for (const block of String(txt || "").split(/\r?\n\s*\r?\n/)) {
+    const core = /^core id\s*:\s*(\d+)/m.exec(block);
+    if (!core) continue;
+    const pkg = /^physical id\s*:\s*(\d+)/m.exec(block);
+    seen.add(`${pkg ? pkg[1] : 0}:${core[1]}`);
+  }
+  return seen.size || null;
+}
+
 async function detectCpuCoresPhysical() {
   const logical = logicalCpuCount();
+  if (process.platform === "linux" || process.platform === "android") {
+    const n = physicalCoresFromCpuinfo(readCpuinfo());
+    return n ? { physical: n, source: "/proc/cpuinfo" } : { physical: logical, source: "os.cpus" };
+  }
   if (process.platform !== "win32") return { physical: logical, source: "os.cpus" };
   const res = await runCapture("powershell", [
     "-NoProfile", "-Command",
@@ -231,6 +292,23 @@ async function detectGpuWindows() {
   // A small NVIDIA card (or none): another adapter may still clear the floor
   // (an AMD card next to it, say), so keep whichever has more VRAM.
   const other = await detectGpuWindowsWmi();
+  if (!nv) return other;
+  return other && other.vramGB > nv.vramGB ? other : nv;
+}
+
+// Linux: nvidia-smi first; else AMD's VRAM from sysfs, then rocm-smi (for a
+// container that hides /sys). The bigger card wins, as on Windows.
+async function detectGpuLinux() {
+  const nv = await detectNvidia();
+  if (nv && nv.vramGB >= VRAM_FLOOR_GB) return nv;
+  let other = null;
+  const drm = readDrmGpus().find((g) => g.vramGB > 0);
+  if (drm) other = { vendor: drm.vendor, vramGB: drm.vramGB, vramSource: "sysfs-drm" };
+  else {
+    const r = await runCapture("rocm-smi", ["--showmeminfo", "vram", "--json"], 5000);
+    const g = r.ok ? parseRocmSmi(r.stdout)[0] : null;
+    if (g) other = { vendor: g.vendor, vramGB: g.vramGB, vramSource: "rocm-smi" };
+  }
   if (!nv) return other;
   return other && other.vramGB > nv.vramGB ? other : nv;
 }
@@ -474,7 +552,7 @@ export async function scanHardware() {
 
   const isWin = process.platform === "win32";
   const [gpuRes, machineRes, tools] = await Promise.all([
-    isWin ? detectGpuWindows() : detectNvidia(),
+    isWin ? detectGpuWindows() : process.platform === "linux" ? detectGpuLinux() : detectNvidia(),
     isWin ? detectMachineWindows() : detectMachineOther(),
     detectTools(),
   ]);
@@ -482,8 +560,11 @@ export async function scanHardware() {
   // Best adapter wins: a graphics card over the iGPU, a real GPU over a
   // remote-desktop or VM display driver.
   const primary = [...machine.gpus].sort((a, b) => GPU_RANK[b.kind] - GPU_RANK[a.kind])[0] || null;
-  // Off Windows only nvidia-smi reports VRAM; otherwise name the GPU from
-  // lspci / system_profiler with no VRAM figure (so local models stay on CPU).
+  // VRAM comes from nvidia-smi, or on Linux from sysfs / rocm-smi (named from
+  // lspci); otherwise name the GPU from lspci / system_profiler with no VRAM
+  // figure (so local models stay on CPU).
+  if (gpuRes && !gpuRes.name) gpuRes.name = gpuNameFor(gpuRes.vendor, machine.gpus);
+  if (gpuRes) delete gpuRes.vendor;
   const gpu = gpuRes || { name: primary ? primary.name : "unknown", vramGB: 0, vramSource: primary ? "none" : "unsupported-platform" };
 
   const recommendedBackend = gpu.vramGB >= VRAM_FLOOR_GB ? gpuBackendFor(gpu.name) : "cpu";
