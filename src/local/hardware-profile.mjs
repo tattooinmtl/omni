@@ -23,6 +23,7 @@ import { atomicWriteFileSync } from "../core/atomic-write.mjs";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { HOME } from "../core/config.mjs";
+import { findAllOnPath } from "./find-on-path.mjs";
 
 export const PROFILE_PATH = path.join(HOME, "hardware-profile.json");
 
@@ -91,7 +92,7 @@ function cheapFingerprint() {
   const bits = [
     process.platform,
     process.arch,
-    String(os.cpus().length),
+    String(logicalCpuCount()),
     String(Math.round(os.totalmem() / 1024 ** 3)),
   ].join("|");
   return crypto.createHash("sha256").update(bits).digest("hex").slice(0, 16);
@@ -155,8 +156,39 @@ function runCapture(cmd, args, timeoutMs = 4000) {
 
 // ── Detection: CPU physical cores ────────────────────────────────────────
 
+// Logical CPUs. Android often hides /sys/devices/system/cpu from apps, so
+// os.cpus() comes back empty there: fall back to availableParallelism(),
+// then to the processor lines of /proc/cpuinfo, never to 0.
+export function logicalCpuCount({
+  cpus = os.cpus(),
+  parallelism = typeof os.availableParallelism === "function" ? os.availableParallelism() : 0,
+  cpuinfo = readCpuinfo(),
+} = {}) {
+  if (cpus?.length) return cpus.length;
+  if (Number.isFinite(parallelism) && parallelism > 0) return parallelism;
+  const n = (String(cpuinfo || "").match(/^processor\s*:/gim) || []).length;
+  return n > 0 ? n : 1;
+}
+
+// A CPU name: os.cpus()'s model, else /proc/cpuinfo's "model name" (x86),
+// "Hardware" or "Processor" (ARM / Android), else null.
+export function cpuNameFrom({ cpus = os.cpus(), cpuinfo = readCpuinfo() } = {}) {
+  const model = cpus?.[0]?.model?.trim();
+  if (model && model !== "unknown") return model;
+  for (const key of ["model name", "Hardware", "Processor"]) {
+    const m = new RegExp(`^${key}\\s*:\\s*(.+)$`, "im").exec(String(cpuinfo || ""));
+    if (m && !/^\d+$/.test(m[1].trim())) return m[1].trim();
+  }
+  return null;
+}
+
+function readCpuinfo() {
+  if (process.platform !== "linux" && process.platform !== "android") return "";
+  try { return fs.readFileSync("/proc/cpuinfo", "utf8"); } catch { return ""; }
+}
+
 async function detectCpuCoresPhysical() {
-  const logical = os.cpus().length;
+  const logical = logicalCpuCount();
   if (process.platform !== "win32") return { physical: logical, source: "os.cpus" };
   const res = await runCapture("powershell", [
     "-NoProfile", "-Command",
@@ -369,7 +401,7 @@ export function parseMacDisplays(raw) {
 }
 
 async function detectMachineOther() {
-  const cpuName = os.cpus()[0]?.model?.trim() || null;
+  const cpuName = cpuNameFrom();
   let battery = { present: false, onBattery: false, chargePercent: null };
   if (process.platform === "linux") {
     try {
@@ -410,15 +442,13 @@ const TOOL_PROBES = {
 };
 
 async function detectTools() {
-  const finder = process.platform === "win32" ? "where.exe" : "which";
+  // A PATH scan, not `which`: Termux has no `which` binary.
   const entries = await Promise.all(Object.entries(TOOL_PROBES).map(async ([tool, names]) => {
     for (const n of names) {
-      const r = await runCapture(finder, [n], 3000);
       // where.exe also lists the Microsoft Store "python" alias, which only
       // opens the Store — a WindowsApps-only hit counts as not installed.
-      const hits = r.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-        .filter((l) => !/\\WindowsApps\\/i.test(l));
-      if (r.ok && hits.length) return [tool, true];
+      const hits = findAllOnPath(n).filter((l) => !/\\WindowsApps\\/i.test(l));
+      if (hits.length) return [tool, true];
     }
     return [tool, false];
   }));
@@ -438,7 +468,7 @@ function freeDiskGB(dir) {
 // ── Full scan ────────────────────────────────────────────────────────────
 
 export async function scanHardware() {
-  const logical = os.cpus().length;
+  const logical = logicalCpuCount();
   const totalRamGB = +(os.totalmem() / 1024 ** 3).toFixed(1);
   const { physical, source: coreSource } = await detectCpuCoresPhysical();
 

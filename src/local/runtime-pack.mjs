@@ -20,6 +20,7 @@ import { spawnSync } from "node:child_process";
 import { Readable } from "node:stream";
 import { vendorDir } from "../paths.mjs";
 import { atomicWriteFileSync } from "../core/atomic-write.mjs";
+import { findAllOnPath } from "./find-on-path.mjs";
 
 export { vendorDir };
 const manifestPath = () => path.join(vendorDir(), "runtime.json");
@@ -49,7 +50,7 @@ export const CATALOG = [
         files: { "ffmpeg.exe": "ffmpeg.exe", "ffprobe.exe": "ffprobe.exe" },
       },
     },
-    hint: { darwin: "brew install ffmpeg", linux: "sudo apt install ffmpeg   (or your distro's package manager)" },
+    hint: { darwin: "brew install ffmpeg", linux: "sudo apt install ffmpeg   (or your distro's package manager)", android: "pkg install ffmpeg" },
   },
   {
     id: "ripgrep",
@@ -66,7 +67,7 @@ export const CATALOG = [
         files: { "rg.exe": "rg.exe" },
       },
     },
-    hint: { darwin: "brew install ripgrep", linux: "sudo apt install ripgrep" },
+    hint: { darwin: "brew install ripgrep", linux: "sudo apt install ripgrep", android: "pkg install ripgrep" },
   },
   {
     id: "fd",
@@ -83,8 +84,13 @@ export const CATALOG = [
         files: { "fd.exe": "fd.exe" },
       },
     },
-    // Debian/Ubuntu's fd-find installs the binary as `fdfind`; Omni looks for `fd`.
-    hint: { darwin: "brew install fd", linux: "sudo apt install fd-find && sudo ln -s $(which fdfind) /usr/local/bin/fd" },
+    // Debian/Ubuntu's fd-find installs the binary as `fdfind`; Omni looks for
+    // `fd`. The link goes in ~/.local/bin (no sudo). Termux's package is `fd`.
+    hint: {
+      darwin: "brew install fd",
+      linux: "sudo apt install fd-find && mkdir -p ~/.local/bin && ln -sf \"$(command -v fdfind)\" ~/.local/bin/fd",
+      android: "pkg install fd",
+    },
   },
   {
     id: "jq",
@@ -101,7 +107,7 @@ export const CATALOG = [
         files: { "jq.exe": "jq-windows-amd64.exe" },
       },
     },
-    hint: { darwin: "brew install jq", linux: "sudo apt install jq" },
+    hint: { darwin: "brew install jq", linux: "sudo apt install jq", android: "pkg install jq" },
   },
   {
     id: "lsp",
@@ -154,11 +160,10 @@ function writeManifest(m) {
 }
 
 function onSystemPath(name) {
-  const finder = process.platform === "win32" ? "where.exe" : "which";
+  // A PATH scan, not `which`: Termux has no `which` binary, so spawning it
+  // made every tool read as missing there.
   const vendor = vendorPathEntries().map((p) => path.resolve(p).toLowerCase());
-  const r = spawnSync(finder, [name], { encoding: "utf8", windowsHide: true, timeout: 3000 });
-  if (r.status !== 0 || !r.stdout) return false;
-  return r.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  return findAllOnPath(name)
     .some((l) => !vendor.includes(path.dirname(path.resolve(l)).toLowerCase()) && !/\\WindowsApps\\/i.test(l));
 }
 
