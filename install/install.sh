@@ -49,6 +49,14 @@
 #   - says plainly when the update did not apply.
 # The version comes from package.json, never from this file.
 #
+# Termux (Android phones and tablets) is detected and handled on its own:
+#   - packages come from `pkg` (no sudo), Node too (nodejs-lts): nodejs.org's
+#     Linux builds need glibc, which Android doesn't have.
+#   - temp files go in $PREFIX/tmp: Android has no writable /tmp.
+#   - the launcher goes in $PREFIX/bin, already on PATH, with a #! that
+#     points into $PREFIX (there is no /bin/sh).
+#   OMNI_TERMUX=1 or 0 overrides the detection.
+#
 # The runtime pack and llama.cpp builds Omni can download are Windows x64
 # only: on Linux and macOS the package manager provides the tools instead
 # (llama.cpp too, by hand).
@@ -59,7 +67,21 @@ OWNER="tattooinmtl"
 REPO="omni"
 BRANCH="${OMNI_BRANCH:-main}"
 DIR="${OMNI_INSTALL_DIR:-$HOME/.omni}"
-BIN_DIR="${OMNI_BIN_DIR:-$HOME/.local/bin}"
+
+# Termux: Android's terminal. Its root is $PREFIX, it has no /tmp, no sudo
+# and no glibc.
+is_termux() {
+  case "${OMNI_TERMUX:-}" in 1) return 0 ;; 0) return 1 ;; esac
+  [ -n "${TERMUX_VERSION:-}" ] && return 0
+  case "${PREFIX:-}" in */com.termux/*) return 0 ;; esac
+  return 1
+}
+TERMUX=0
+if is_termux; then TERMUX=1; fi
+TERMUX_PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+if [ "$TERMUX" = 1 ]; then BIN_DIR="${OMNI_BIN_DIR:-$TERMUX_PREFIX/bin}"
+else BIN_DIR="${OMNI_BIN_DIR:-$HOME/.local/bin}"
+fi
 REPO_URL="${OMNI_REPO_URL:-https://github.com/$OWNER/$REPO.git}"
 NO_UPDATE=0
 FORCE=0
@@ -80,6 +102,26 @@ warn() { printf '[Omni Installer] WARNING: %s\n' "$*" >&2; }
 die()  { printf '[Omni Installer] ERROR: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# A writable temp folder for downloads (and for setup's Node, via TMPDIR).
+# Termux has no writable /tmp and may run with TMPDIR unset, so mktemp's
+# default fails there: use $PREFIX/tmp, else /tmp, else one under $HOME.
+tmp_ok() { [ -n "$1" ] && mkdir -p "$1" 2>/dev/null && [ -d "$1" ] && [ -w "$1" ]; }
+if ! tmp_ok "${TMPDIR:-}"; then
+  if [ "$TERMUX" = 1 ] && tmp_ok "$TERMUX_PREFIX/tmp"; then TMPDIR="$TERMUX_PREFIX/tmp"
+  elif [ "$TERMUX" != 1 ] && tmp_ok /tmp; then TMPDIR=/tmp
+  elif tmp_ok "$HOME/.cache/omni/tmp"; then TMPDIR="$HOME/.cache/omni/tmp"
+  else die "no writable temp folder: set TMPDIR to one and run this again"
+  fi
+  export TMPDIR
+  info "Temp folder: $TMPDIR"
+fi
+new_tmp() { # a fresh temp folder, removed when the script exits
+  local t
+  t="$(mktemp -d "$TMPDIR/omni.XXXXXX")" || die "could not make a temp folder in $TMPDIR"
+  OMNI_TMPS="$OMNI_TMPS $t"
+  printf '%s' "$t"
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="${2:?--dir needs a folder}"; shift 2 ;;
@@ -91,7 +133,7 @@ while [ $# -gt 0 ]; do
     --no-deps) NO_DEPS=1; shift ;;
     --no-tools) NO_TOOLS=1; shift ;;
     --deps-only) DEPS_ONLY=1; shift ;;
-    -h|--help) sed -n '2,55p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" 2>/dev/null; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -102,14 +144,22 @@ done
 # the script itself is stdin, and a command that read it would eat the rest
 # of the script. sudo asks for its password on the terminal, not stdin.
 
-# A Node this installer put in place earlier comes first, as in the launcher.
-if [ -x "$NODE_HOME/bin/node" ]; then PATH="$NODE_HOME/bin:$PATH"; export PATH; fi
+# A Node this installer put in place earlier comes first, as in the launcher -
+# but only one that runs here. A glibc build left in $NODE_HOME can't run on
+# Termux (or after a move to a musl system), and in front of PATH it would
+# hide the working Node behind it.
+if [ -x "$NODE_HOME/bin/node" ]; then
+  if "$NODE_HOME/bin/node" -e 0 >/dev/null 2>&1; then PATH="$NODE_HOME/bin:$PATH"; export PATH
+  else warn "$NODE_HOME/bin/node can't run on this system - ignoring it (remove that folder to tidy up)"
+  fi
+fi
 
 node_major() { node -e 'console.log(process.versions.node.split(".")[0])' 2>/dev/null || echo 0; }
 node_ok() { have node && [ "$(node_major)" -ge 20 ] 2>/dev/null; }
 
 detect_pm() {
   if [ -n "${OMNI_PKG_MANAGER:-}" ]; then printf '%s' "$OMNI_PKG_MANAGER"; return 0; fi
+  if [ "$TERMUX" = 1 ]; then printf pkg; return 0; fi
   if [ "$(uname -s)" = Darwin ]; then have brew && printf brew; return 0; fi
   local pm
   for pm in apt-get dnf yum pacman zypper apk brew; do
@@ -138,6 +188,7 @@ pm_install() { # pm_install PM PACKAGE... - true when it installed them all
     zypper) as_root zypper --non-interactive --quiet install "$@" </dev/null ;;
     apk) as_root apk add --quiet --no-cache "$@" </dev/null ;;
     brew) brew install --quiet "$@" </dev/null ;; # never as root
+    pkg) pkg install -y "$@" </dev/null ;; # Termux: the app's own user, never root
     *) return 1 ;;
   esac
 }
@@ -149,6 +200,7 @@ pkg_for() {
     apt:fd|dnf:fd|yum:fd) echo fd-find ;;
     dnf:ffmpeg) echo "ffmpeg-free ffmpeg" ;; # Fedora ships ffmpeg-free; RPM Fusion has ffmpeg
     apk:node) echo "nodejs npm" ;;
+    pkg:node) echo "nodejs-lts nodejs" ;; # Termux: the LTS line first
     *) echo "$1" ;;
   esac
 }
@@ -173,6 +225,9 @@ sha256_of() {
 # Node from nodejs.org into $NODE_HOME: the newest release of line $NODE_LINE
 # for this OS and CPU, checked against the release's SHASUMS256.txt.
 install_node_tarball() {
+  if [ "$TERMUX" = 1 ]; then
+    warn "nodejs.org's Linux builds don't run on Android - install Node with: pkg install nodejs-lts"; return 1
+  fi
   have curl || { warn "curl is needed to download Node"; return 1; }
   have tar || { warn "tar is needed to unpack Node"; return 1; }
   local os arch
@@ -189,7 +244,7 @@ install_node_tarball() {
     warn "nodejs.org's Linux builds need glibc; this system uses musl"; return 1
   fi
   local base="$NODE_DIST/latest-v$NODE_LINE.x" tmp line want file got
-  tmp="$(mktemp -d)"; OMNI_TMPS="$OMNI_TMPS $tmp"
+  tmp="$(new_tmp)"
   curl -fsSL "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt" || { warn "could not reach $base"; return 1; }
   line="$(grep -E "[[:space:]]node-v[0-9.]+-$os-$arch\.tar\.gz$" "$tmp/SHASUMS256.txt" | head -n 1 || true)"
   [ -n "$line" ] || { warn "no Node $NODE_LINE build for $os-$arch at $base"; return 1; }
@@ -229,7 +284,7 @@ install_deps() {
     done
   fi
   # Node: a package only where it is current (Homebrew, Alpine); else nodejs.org.
-  if ! node_ok; then case "$pm" in brew|apk) node_by_pm=1; want="$want node" ;; esac; fi
+  if ! node_ok; then case "$pm" in brew|apk|pkg) node_by_pm=1; want="$want node" ;; esac; fi
   want="${want# }"
 
   if [ -n "$want" ]; then
@@ -237,7 +292,7 @@ install_deps() {
       warn "no supported package manager found - install these yourself: $want"
     else
       local hint=""
-      if [ "$pm" != brew ] && [ "$(id -u)" != 0 ]; then hint=" (sudo may ask for your password)"; fi
+      if [ "$pm" != brew ] && [ "$pm" != pkg ] && [ "$(id -u)" != 0 ]; then hint=" (sudo may ask for your password)"; fi
       info "Installing with $pm: $want$hint"
       for cmd in $want; do
         install_cmd "$pm" "$cmd" || warn "$pm could not install $cmd"
@@ -274,6 +329,9 @@ missing_tools() {
 
 if [ "$NO_DEPS" != 1 ]; then install_deps; fi
 
+if [ "$TERMUX" = 1 ]; then
+  have node || die "Node.js 20+ is needed: pkg install nodejs-lts, then run this again."
+fi
 have node || die "Node.js 20+ is needed: https://nodejs.org (or your package manager), then run this again."
 NODE_MAJOR="$(node_major)"
 [ "$NODE_MAJOR" -ge 20 ] || die "found Node $(node -v), need 20+: https://nodejs.org"
@@ -365,8 +423,7 @@ update_archive() {
   fi
   if [ "$NO_UPDATE" = 1 ] && [ -n "$current" ]; then warn "v$latest is available (installed: v$current; --no-update, not applying)"; return 0; fi
   local tmp
-  tmp="$(mktemp -d)"
-  OMNI_TMPS="$OMNI_TMPS $tmp"
+  tmp="$(new_tmp)"
   info "Downloading $OWNER/$REPO@$BRANCH"
   curl -fsSL "${OMNI_ARCHIVE_URL:-https://codeload.github.com/$OWNER/$REPO/tar.gz/refs/heads/$BRANCH}" -o "$tmp/omni.tgz" || die "download failed"
   mkdir -p "$tmp/x" "$DIR"
@@ -403,17 +460,20 @@ install_launcher() {
     warn "$launcher exists and isn't Omni's launcher - leaving it. Run Omni with: node \"$DIR/bin/omni.mjs\""
     return 0
   fi
+  # Termux has no /bin/sh: its shell lives under $PREFIX.
+  local shebang="#!/bin/sh"
+  if [ "$TERMUX" = 1 ]; then shebang="#!$TERMUX_PREFIX/bin/sh"; fi
   if [ "$(command -v node)" = "$NODE_HOME/bin/node" ]; then
     # The Node this installer fetched, first on PATH for Omni and what it runs.
     cat > "$launcher" <<EOF
-#!/bin/sh
+$shebang
 # Omni launcher (written by install/install.sh)
 PATH="$NODE_HOME/bin:\$PATH"; export PATH
 exec "$NODE_HOME/bin/node" "$DIR/bin/omni.mjs" "\$@"
 EOF
   else
     cat > "$launcher" <<EOF
-#!/bin/sh
+$shebang
 # Omni launcher (written by install/install.sh)
 exec node "$DIR/bin/omni.mjs" "\$@"
 EOF

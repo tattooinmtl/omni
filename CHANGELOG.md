@@ -8,6 +8,37 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.55 — 2026-11-30
+
+- **Shipped:** this PR · — · TattooAI/termux-installer-support-a16193 · 694020ac-ad92-4422-b43d-3abbe2dc0bd5
+- **The Linux installer now works on Termux (Android phones).** `install/install.sh`
+  detects Termux (`$TERMUX_VERSION` or a `com.termux` `$PREFIX`; `OMNI_TERMUX=1/0`
+  overrides) and then: installs packages with `pkg` and no sudo; installs Node
+  with `pkg install nodejs-lts`, because nodejs.org's glibc builds don't run on
+  Android; puts temp files in `$PREFIX/tmp`, because Android has no writable
+  `/tmp` and TMPDIR can be unset; writes the `omni` launcher to `$PREFIX/bin`
+  (already on PATH) with `#!$PREFIX/bin/sh` (there is no `/bin/sh`).
+- On every system, the installer now always gives `mktemp` an explicit folder,
+  and falls back to `~/.cache/omni/tmp` when neither TMPDIR nor `/tmp` is writable.
+- A Node left in `~/.local/share/omni/node` that can't run (a glibc build on
+  Termux or musl) is skipped with a warning. It used to be put first on PATH,
+  hiding the working Node and breaking the install.
+- **Omni sees the tools Termux installed.** Finding a program on PATH used to
+  spawn `which`, which Termux doesn't ship, so ffmpeg/rg/fd/jq/git/python all
+  showed as "not installed" in `omni runtime`, the hardware profile, the
+  dev-env report and the omni-brains lookup. A pure-JS PATH scan
+  (`src/local/find-on-path.mjs`) replaces it (Windows keeps where.exe).
+- The hardware profile no longer reports 0 CPU cores on Android: when
+  `os.cpus()` is empty it uses `os.availableParallelism()`, then
+  `/proc/cpuinfo`, and reads the CPU name from `/proc/cpuinfo` ("Hardware"
+  on ARM). llama.cpp's default thread count has the same fallback.
+- Runtime-pack hints: Android gets `pkg install …`. The Linux fd hint no longer
+  needs sudo or `/usr/local/bin`: it links `fdfind` into `~/.local/bin`.
+- `--help` prints the whole header, however long it gets.
+- Tests: `tests/termux-installer.test.mjs` (temp folder, unrunnable Node,
+  pkg without sudo, launcher location and `#!`) and
+  `tests/find-on-path.test.mjs` (PATH scan, Android CPU count and name).
+
 ## 3.6.54 — 2026-11-30
 
 - **Shipped:** — · — · TattooAI/tool-calls-minimax-blocking-3be2ba · —

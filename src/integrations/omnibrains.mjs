@@ -18,10 +18,11 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { addServer, removeServer, serverDef, callServerTool, toolResultText, serverStatuses } from "./mcp.mjs";
 import { writeServiceDef, deleteServiceDef, serviceFile } from "./services.mjs";
 import { oauthSignIn, deleteSignIn } from "./mcp-auth.mjs";
+import { findOnPath } from "../local/find-on-path.mjs";
 
 export const BRAIN_SERVER = "omnibrains";
 export const PROVENANCE = "omni /brain remember";
@@ -33,13 +34,7 @@ const START_WAIT_MS = 30_000;
 // ---- the brain binary and server -------------------------------------------
 
 function onPath(name) {
-  try {
-    const cmd = process.platform === "win32" ? "where" : "which";
-    const out = execFileSync(cmd, [name], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-    return out.split(/\r?\n/).map((s) => s.trim()).find(Boolean) || null;
-  } catch {
-    return null;
-  }
+  return findOnPath(name); // not `which`: Termux has none
 }
 
 // The brain binary: an explicit path, then OMNI_BRAINS_BIN, then

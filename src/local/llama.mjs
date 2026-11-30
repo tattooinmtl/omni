@@ -294,7 +294,7 @@ export async function startServer(settings, modelName, { onLog, backend, threads
   // is preferred (Phase B recommends it) but caller passes what to use.
   const resolvedThreads = Number.isFinite(threads) && threads > 0
     ? threads
-    : (Number.isFinite(cfg.threads) && cfg.threads > 0 ? cfg.threads : os.cpus().length);
+    : (Number.isFinite(cfg.threads) && cfg.threads > 0 ? cfg.threads : (os.cpus().length || os.availableParallelism?.() || 1));
 
   const thinkLevel = profile ? normalizeThink(think ?? cfg.think, profile) : null;
   const args = buildStartArgs(cfg, modelPath, {

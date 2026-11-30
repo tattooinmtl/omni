@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { rgPath, fdPath, jqPath, INSTALL_ROOT } from "../paths.mjs";
+import { findAllOnPath } from "../local/find-on-path.mjs";
 import { grep as nodeGrep, findEntries as nodeFind } from "./node-search.mjs";
 import { jqLite, formatJqResult, JqLiteError } from "./jq-lite.mjs";
 import { searchPc, formatPcSearch } from "./pc-search.mjs";
@@ -3933,8 +3934,9 @@ function assertSafeExecArg(value, label) {
 
 async function resolveOnPath(name) {
   assertSafeExecArg(name, "executable name");
-  const isWin = process.platform === "win32";
-  const out = await runQuiet(isWin ? `where.exe ${name}` : `which -a ${name}`, 8000);
+  // Off Windows a PATH scan, not `which`: Termux has no `which` binary.
+  if (process.platform !== "win32") return findAllOnPath(name);
+  const out = await runQuiet(`where.exe ${name}`, 8000);
   // wsl and friends can emit UTF-16 (strip NULs); keep only path-shaped lines.
   return out
     .replace(/\u0000/g, "")
