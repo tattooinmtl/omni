@@ -15,7 +15,19 @@
 #   --dir DIR        where Omni lives          OMNI_INSTALL_DIR   (default ~/.omni)
 #   --branch NAME    the branch to follow      OMNI_BRANCH        (default main)
 #   --bin-dir DIR    where the omni launcher goes  OMNI_BIN_DIR   (default ~/.local/bin)
-#   --with-router    also set up the Python intent router
+#   --with-router    also set up the Python intent router (scikit-learn is
+#                    skipped where it has no prebuilt package, e.g. Termux)
+#   --with-runtime   also install the runtime pack (rg, fd, jq: pinned,
+#                    checksum-verified, into <dir>/vendor)    OMNI_RUNTIME=1
+#   --llama CHOICE   local AI with llama.cpp                  OMNI_LLAMA
+#                      none (default) - add it later with /llama update
+#                      cpu   the CPU build
+#                      cuda  the CPU build plus the CUDA 13.4 build (Linux
+#                            x64/arm64, NVIDIA driver 580+, ~610 MB more)
+#                      auto  cpu, plus cuda when nvidia-smi finds a GPU
+#                    On Termux any choice but none means: pkg install llama-cpp
+#   --models-dir DIR where local .gguf models go, created if missing
+#                    (default ~/models; '' skips it)         OMNI_MODELS_DIR
 #   --no-deps        don't install anything missing    OMNI_NO_DEPS=1
 #   --no-tools       only the required dependencies    OMNI_NO_TOOLS=1
 #   --deps-only      install the dependencies, then stop
@@ -57,9 +69,9 @@
 #     points into $PREFIX (there is no /bin/sh).
 #   OMNI_TERMUX=1 or 0 overrides the detection.
 #
-# The runtime pack and llama.cpp builds Omni can download are Windows x64
-# only: on Linux and macOS the package manager provides the tools instead
-# (llama.cpp too, by hand).
+# The runtime pack has Linux (x64, arm64) and macOS builds of rg, fd and jq;
+# ffmpeg comes from the package manager there. llama.cpp's pinned builds
+# cover Linux and macOS too (CUDA on Linux). Termux uses pkg for both.
 
 set -euo pipefail
 
@@ -92,6 +104,9 @@ DEPS_ONLY=0
 NODE_HOME="${OMNI_NODE_DIR:-$HOME/.local/share/omni/node}"
 NODE_LINE="${OMNI_NODE_MAJOR:-24}"
 NODE_DIST="${OMNI_NODE_DIST_URL:-https://nodejs.org/dist}"
+WITH_RUNTIME="${OMNI_RUNTIME:-0}"
+LLAMA="${OMNI_LLAMA:-none}"
+MODELS_DIR="${OMNI_MODELS_DIR-$HOME/models}"
 
 # Downloads' temp folders, removed however the run ends.
 OMNI_TMPS=""
@@ -133,6 +148,9 @@ while [ $# -gt 0 ]; do
     --no-deps) NO_DEPS=1; shift ;;
     --no-tools) NO_TOOLS=1; shift ;;
     --deps-only) DEPS_ONLY=1; shift ;;
+    --with-runtime) WITH_RUNTIME=1; shift ;;
+    --llama) LLAMA="${2:?--llama needs none, cpu, cuda or auto}"; shift 2 ;;
+    --models-dir) [ $# -ge 2 ] || die "--models-dir needs a folder (or '' to skip)"; MODELS_DIR="$2"; shift 2 ;;
     -h|--help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" 2>/dev/null; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
@@ -491,6 +509,86 @@ EOF
   esac
 }
 
+# ── optional extras: models folder, runtime pack, local AI ────────────────────
+
+# Where /llama list looks for .gguf files. Only ever an empty folder.
+ensure_models_dir() {
+  [ -n "$MODELS_DIR" ] || { info "Skipping the local models folder (--models-dir '')"; return 0; }
+  if [ -d "$MODELS_DIR" ]; then info "Found $MODELS_DIR - using it for local GGUF models."; return 0; fi
+  if mkdir -p "$MODELS_DIR" 2>/dev/null; then
+    info "Created $MODELS_DIR. Drop .gguf files here to see them in /llama list."
+  else
+    warn "could not create $MODELS_DIR - local models can go anywhere; set OMNI_MODELS_DIR to the folder"
+  fi
+  if [ "$MODELS_DIR" != "$HOME/models" ]; then
+    info "Omni looks in ~/models by default: set OMNI_MODELS_DIR=\"$MODELS_DIR\" (or llama.modelsDir in agent/settings.json)"
+  fi
+}
+
+# The runtime pack is optional: a failed download must not fail the install.
+install_runtime_pack() {
+  if [ "$TERMUX" = 1 ]; then
+    info "Runtime pack: on Termux rg, fd, jq and ffmpeg come from pkg (done above unless --no-tools)"; return 0
+  fi
+  if [ ! -f "$DIR/src/cli/runtime-cmd.mjs" ]; then
+    warn "Skipping the runtime pack: this Omni predates it. Update Omni, then run: omni runtime install"; return 0
+  fi
+  info "Installing the runtime pack into $DIR/vendor"
+  node ./bin/omni.mjs runtime install </dev/null || warn "the runtime pack did not fully install - run: omni runtime install"
+}
+
+# True when nvidia-smi names a GPU within 15 s (a hung driver must not stall
+# the install: no answer means CPU only).
+has_nvidia_gpu() {
+  have nvidia-smi || return 1
+  local out
+  if have timeout; then out="$(timeout 15 nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null)" || return 1
+  else out="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null)" || return 1
+  fi
+  [ -n "$out" ]
+}
+
+# Which builds a --llama choice means here: "cpu", "cpu cuda", or nothing.
+llama_builds() {
+  case "$1" in
+    cpu) echo cpu ;;
+    cuda) echo "cpu cuda" ;;
+    auto) if has_nvidia_gpu; then echo "cpu cuda"; else echo cpu; fi ;;
+    *) echo "" ;;
+  esac
+}
+
+# Local AI is optional too: a failed download must not fail the install.
+install_llama() {
+  local choice builds b
+  choice="$(printf '%s' "$LLAMA" | tr '[:upper:]' '[:lower:]')"
+  case "$choice" in none|cpu|cuda|auto) ;; *) warn "--llama $LLAMA is not one of none, cpu, cuda, auto - skipping local AI"; return 0 ;; esac
+  [ "$choice" = none ] && return 0
+  if [ "$TERMUX" = 1 ]; then
+    [ "$choice" = cuda ] && info "Local AI: no CUDA on Android - installing the CPU build"
+    info "Installing llama.cpp with pkg"
+    pm_install pkg llama-cpp >/dev/null || warn "pkg could not install llama-cpp - run: pkg install llama-cpp"
+    return 0
+  fi
+  if ! grep -q 'args\[0\] === "llama"' "$DIR/src/cli/main.mjs" 2>/dev/null; then
+    warn "Skipping local AI: this Omni predates it. Update Omni, then run: omni llama update"; return 0
+  fi
+  builds="$(llama_builds "$choice")"
+  if [ "$choice" = auto ] && [ "$builds" = cpu ]; then info "Local AI: no NVIDIA GPU found - installing the CPU build only"; fi
+  if [ "$(uname -s)" = Darwin ] && [ "$builds" != cpu ]; then
+    info "Local AI: no CUDA build for macOS - installing the CPU build (it uses Metal on Apple Silicon)"; builds=cpu
+  fi
+  for b in $builds; do
+    if [ "$b" = cuda ]; then
+      info "Installing llama.cpp for NVIDIA GPUs (CUDA 13.4)"
+      node ./bin/omni.mjs llama update cuda </dev/null || warn "the CUDA build did not install - run: omni llama update cuda"
+    else
+      info "Installing llama.cpp (CPU build)"
+      node ./bin/omni.mjs llama update </dev/null || warn "the CPU build did not install - run: omni llama update"
+    fi
+  done
+}
+
 # ── the run ───────────────────────────────────────────────────────────────────
 
 if [ -d "$DIR/.git" ]; then MODE=git
@@ -517,6 +615,9 @@ cd "$DIR"
 info "Running setup"
 if [ "$WITH_ROUTER" = 1 ]; then node ./scripts/setup.mjs --with-router; else node ./scripts/setup.mjs; fi
 install_launcher
+ensure_models_dir
+if [ "$WITH_RUNTIME" = 1 ]; then install_runtime_pack; fi
+install_llama
 
 INSTALLED="$(pkg_version "$DIR/package.json")"
 LATEST="$(latest_version)"

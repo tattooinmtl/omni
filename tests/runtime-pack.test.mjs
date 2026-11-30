@@ -36,7 +36,7 @@ await ok("every catalog download is pinned: https GitHub release URL, SHA-256, s
       assert.match(b.url, /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//, `${item.id} ${key} url`);
       assert.match(b.sha256, /^[0-9a-f]{64}$/, `${item.id} ${key} sha256`);
       assert.ok(b.size > 0, `${item.id} ${key} size`);
-      assert.ok(["zip", "exe"].includes(b.kind));
+      assert.ok(["zip", "tar.gz", "exe"].includes(b.kind), `${item.id} ${key} kind ${b.kind}`);
       assert.ok(Object.keys(b.files).length > 0);
     }
   }
@@ -110,6 +110,43 @@ if (made.status === 0 && fs.existsSync(zipPath)) {
   });
 } else {
   console.log("  SKIP zip unpack (this tar can't create zip archives)");
+}
+
+await ok("rg, fd and jq have Linux and macOS builds for x64 and arm64 that match the platform", () => {
+  const arch = { "linux-x64": /x86_64-unknown-linux-musl|linux-amd64/, "linux-arm64": /aarch64-unknown-linux-musl|linux-arm64/,
+    "darwin-x64": /x86_64-apple-darwin|macos-amd64/, "darwin-arm64": /aarch64-apple-darwin|macos-arm64/ };
+  for (const id of ["ripgrep", "fd", "jq"]) {
+    const item = pack.CATALOG.find((i) => i.id === id);
+    for (const [key, re] of Object.entries(arch)) {
+      const b = pack.buildFor(item, key);
+      assert.ok(b, `${id} has a ${key} build`);
+      assert.match(b.url, re, `${id} ${key}`);
+      assert.ok(!Object.keys(b.files).some((f) => f.endsWith(".exe")), "no .exe names off Windows");
+    }
+  }
+  // ffmpeg: no versioned static build to pin, so the package manager it is.
+  const ff = pack.CATALOG.find((i) => i.id === "ffmpeg");
+  assert.equal(pack.buildFor(ff, "linux-x64"), null);
+  for (const id of ["ffmpeg", "ripgrep", "fd", "jq"]) assert.match(pack.CATALOG.find((i) => i.id === id).hint.android, /^pkg install /);
+});
+
+const tgzSrc = path.join(tmp, "tgzsrc");
+fs.mkdirSync(path.join(tgzSrc, "tool-1.0-x86_64-unknown-linux-musl", "doc"), { recursive: true });
+fs.writeFileSync(path.join(tgzSrc, "tool-1.0-x86_64-unknown-linux-musl", "tl"), "tarball payload");
+fs.writeFileSync(path.join(tgzSrc, "tool-1.0-x86_64-unknown-linux-musl", "doc", "tl.1"), "man page");
+const tgzPath = path.join(tmp, "tool.tar.gz");
+const madeTgz = spawnSync(pack.tarCommand(), ["-czf", tgzPath, "-C", tgzSrc, "tool-1.0-x86_64-unknown-linux-musl"], { encoding: "utf8" });
+if (madeTgz.status === 0 && fs.existsSync(tgzPath)) {
+  await ok("a verified .tar.gz (the Linux/macOS builds) is unpacked and the named file taken from its folder", async () => {
+    const body = fs.readFileSync(tgzPath);
+    const item = { ...testItem({ url: "https://github.com/x/y/releases/download/1/tool.tar.gz", sha256: sha(body), size: body.length, kind: "tar.gz", files: { tl: "tl" } }), id: "testtgz" };
+    const files = await pack.installItem(item, { fetchImpl: serve(body), key: "test-key" });
+    assert.deepEqual(files, ["tl"]);
+    assert.equal(fs.readFileSync(path.join(pack.vendorDir(), "tl"), "utf8"), "tarball payload");
+    assert.equal(fs.existsSync(path.join(pack.vendorDir(), "tl.1")), false);
+  });
+} else {
+  console.log("  SKIP tar.gz unpack (no tar here)");
 }
 
 await ok("a download larger than the catalog size is cut off and installs nothing", async () => {

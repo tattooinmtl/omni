@@ -301,7 +301,8 @@ export const DEFAULT_SETTINGS = {
   // a bare `/llama start`. binDir defaults to <install-root>/llama when omitted.
   llama: {
     binDir: "",
-    modelsDir: "C:\\models",
+    // C:\models on Windows; elsewhere "" means ~/models (see llama.mjs).
+    modelsDir: process.platform === "win32" ? "C:\\models" : "",
     host: "127.0.0.1",
     port: 8080,
     // "auto" (or 0) = load the model's full trained context from the GGUF

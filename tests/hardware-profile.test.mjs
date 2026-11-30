@@ -82,7 +82,7 @@ async function main() {
   });
 
   await ok("gpuBackendFor: no CUDA recommendation where no CUDA build is pinned", () => {
-    assert.equal(hw.gpuBackendFor("NVIDIA GeForce RTX 5060 Ti", "linux-x64"), "vulkan");
+    assert.equal(hw.gpuBackendFor("NVIDIA GeForce RTX 5060 Ti", "darwin-x64"), "vulkan");
     assert.equal(hw.gpuBackendFor("NVIDIA GeForce RTX 5060 Ti", "win32-arm64"), "vulkan");
   });
 

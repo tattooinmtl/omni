@@ -134,6 +134,40 @@ await ok("a full install puts the launcher in $PREFIX/bin with a #! inside $PREF
   assert.match(launcher, /Omni launcher/);
   assert.match(launcher, /exec node ".*\.omni\/bin\/omni\.mjs" "\$@"/);
   assert.doesNotMatch(r.out, /is not on your PATH/, "$PREFIX/bin is already on Termux's PATH");
+  assert.ok(fs.existsSync(path.join(home, "models")), "~/models is created by default");
+  assert.match(r.out, /Created .*\/models\. Drop \.gguf files here/);
+});
+
+const branchName = () => spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+const fullRun = (args) => run(["--no-deps", ...args], {
+  path: [fake, installed, path.join(prefix, "bin")],
+  extraEnv: { OMNI_REPO_URL: fwd(root), OMNI_BRANCH: branchName() },
+});
+
+await ok("--llama on Termux installs llama-cpp with pkg; --with-runtime says pkg has the tools; --models-dir is made", () => {
+  if (spawnSync("git", ["--version"]).status !== 0) return;
+  fs.writeFileSync(log, "");
+  const models = path.join(tmp, "my-models");
+  const r = fullRun(["--llama", "cuda", "--with-runtime", "--models-dir", posix(models)]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(fs.readFileSync(log, "utf8"), /^pkg install -y llama-cpp$/m);
+  assert.match(r.out, /no CUDA on Android - installing the CPU build/);
+  assert.match(r.out, /Runtime pack: on Termux rg, fd, jq and ffmpeg come from pkg/);
+  assert.ok(fs.existsSync(models));
+  assert.match(r.out, /set OMNI_MODELS_DIR=/, "a non-default folder is pointed out");
+});
+
+await ok("an unknown --llama choice is skipped with a warning; --models-dir '' skips the folder; none downloads nothing", () => {
+  if (spawnSync("git", ["--version"]).status !== 0) return;
+  fs.writeFileSync(log, "");
+  let r = fullRun(["--llama", "gpu", "--models-dir", ""]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /--llama gpu is not one of none, cpu, cuda, auto - skipping local AI/);
+  assert.match(r.out, /Skipping the local models folder/);
+  r = fullRun(["--llama", "none"]);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(fs.readFileSync(log, "utf8"), /llama/);
+  assert.doesNotMatch(r.out, /Installing llama\.cpp/);
 });
 
 try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* in use */ }
