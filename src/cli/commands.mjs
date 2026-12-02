@@ -417,18 +417,32 @@ export const COMMANDS = [
       const want = arg.trim();
       if (!want) {
         infoLine(`mode: ${modeLabel()}`);
-        console.log(c.dim("  default       your /perm settings as they are\n  accept-edits  file edits run without asking\n  plan          read-only until you approve a plan\n  auto          nothing asks except high-risk shell commands"));
+        console.log(c.dim("  default       your /perm settings as they are\n  accept-edits  file edits run without asking\n  plan          read-only until you approve a plan\n  auto          (/yolo) nothing asks except deleting or removing things"));
         return;
       }
       const next = normalizeMode(want);
       if (!next) { warnLine(`unknown mode "${want}" — default, accept-edits, plan or auto`); return; }
       if (next === "auto" && ctx.askLine) {
-        const ok = /^y(es)?$/i.test(String(await ctx.askLine(c.yellow("  auto mode runs tools without asking you (high-risk shell commands still ask). Turn it on? [y/N] ")) || "").trim());
+        const ok = /^y(es)?$/i.test(String(await ctx.askLine(c.yellow("  auto mode runs tools without asking you (deleting or removing things still asks). Turn it on? [y/N] ")) || "").trim());
         if (!ok) { infoLine("mode unchanged"); return; }
       }
       setPermissionMode(next);
       if (ctx.announceMode) ctx.announceMode(next);
       else infoLine(`mode: ${modeLabel(next)}`);
+    },
+  },
+  {
+    // Typing /yolo is the opt-in, so unlike /mode auto it doesn't ask again.
+    // Works mid-turn (INSTANT_WHILE_BUSY), also at a permission question.
+    name: "yolo", aliases: [], usage: "/yolo [on|off]", category: "Agent",
+    summary: "auto mode on/off: tools run without asking, except deleting or removing things",
+    handler: (ctx, arg) => {
+      const want = arg.trim().toLowerCase();
+      const on = want ? !/^(off|no|0|false|stop)$/.test(want) : getPermissionMode() !== "auto";
+      const next = on ? "auto" : "default";
+      if (next !== getPermissionMode()) setPermissionMode(next);
+      if (ctx.announceMode) ctx.announceMode(next);
+      else infoLine(on ? "auto (yolo): nothing asks except deleting or removing things" : "mode: default");
     },
   },
   {

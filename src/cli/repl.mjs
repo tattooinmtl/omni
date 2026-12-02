@@ -118,7 +118,17 @@ export function wantBracketedPaste({ tty, env = process.env } = {}) {
 // only read state (or, for /btw, hand the running turn a note). Everything
 // else waits in the queue until the turn ends, since e.g. /model or /clear
 // mid-turn would pull the conversation out from under it.
-export const INSTANT_WHILE_BUSY = new Set(["btw", "help", "status", "cost", "usage", "limits", "quota", "version", "about", "bg", "loop"]);
+//
+// /mode and /yolo are here too: switching the permission mode mid-turn is
+// what Shift+Tab already does, and the turn's next tool call goes by it.
+export const INSTANT_WHILE_BUSY = new Set(["btw", "help", "status", "cost", "usage", "limits", "quota", "version", "about", "bg", "loop", "mode", "yolo"]);
+
+// Can `/name arg` run right now, mid-turn? /plan only when it just switches
+// the mode: "/plan <prompt>" starts a turn of its own, so it waits.
+export function instantWhileBusy(name, arg = "") {
+  const n = String(name || "").toLowerCase();
+  return INSTANT_WHILE_BUSY.has(n) || (n === "plan" && !String(arg || "").trim());
+}
 
 // Pull the note out of a "/btw …" line, or null when it isn't one.
 export function parseBtw(line) {
@@ -132,8 +142,11 @@ export function parseBtw(line) {
 //   message  text, or skills with text         → the running turn reads it as
 //            the user's latest message; skills ride along and are loaded
 //            with invoke_skill (they used to wait for the turn to end)
-//   instant  a read-only command (/status…)    → runs right away
-//   wait     other /commands, templates, typos → first in line for the next turn
+//   instant  a read-only command (/status…), or a mode switch (/mode, /yolo,
+//            a bare /plan)                       → runs right away
+//            Several of those in one line, with skills or text after them,
+//            come back as `message` with `commands` to run first.
+//   wait     other /commands, templates, typos → wait for the turn to end
 export function planSendNow(ctx, text) {
   const t = String(text || "").trim();
   const btw = parseBtw(t);
@@ -141,16 +154,30 @@ export function planSendNow(ctx, text) {
   if (!t) return { kind: "empty" };
   const multi = parseSlashLine(ctx, t);
   if (multi) {
-    if (multi.commands.length) return { kind: "wait", why: "that prompt runs commands - it runs next, when the turn ends" };
-    return { kind: "message", text: multi.text, skills: multi.skills.map((s) => s.command) };
+    const skills = multi.skills.map((s) => s.command);
+    if (!multi.commands.length) return { kind: "message", text: multi.text, skills };
+    const late = multi.commands.find((cmd) => !instantWhileBusy(cmd.name, cmd.arg));
+    if (late) return { kind: "wait", why: `/${late.name} can't run mid-turn - that prompt runs when the turn ends` };
+    return { kind: "message", text: multi.text, skills, commands: multi.commands };
   }
   if (!t.startsWith("/")) return { kind: "message", text: t, skills: [] };
   const head = t.split(/\s+/)[0];
   const kind = slashKind(ctx, head);
   if (kind === "skill") return { kind: "message", text: t.slice(head.length).trim(), skills: [ctx.skillByCommand.get(head)?.command || head] };
   const cmdName = head.slice(1).toLowerCase();
-  if (kind === "command" && INSTANT_WHILE_BUSY.has(cmdName)) return { kind: "instant", cmdName };
-  return { kind: "wait", why: `${head} waits for the turn to end - it runs next` };
+  if (kind === "command" && instantWhileBusy(cmdName, t.slice(head.length))) return { kind: "instant", cmdName };
+  if (kind === "unknown") return { kind: "wait", why: `${head} isn't a command or skill - it runs when the turn ends` };
+  return { kind: "wait", why: `${head} can't run mid-turn - it runs when the turn ends` };
+}
+
+// Is this line a /command, /skill or /btw (anything planSendNow routes),
+// rather than plain text? An answer like "/home/me/x" to a question isn't.
+export function isSlashInput(ctx, text) {
+  const t = String(text || "").trim();
+  if (!t) return false;
+  if (parseBtw(t) !== null) return true;
+  if (t.startsWith("/") && slashKind(ctx, t) !== "unknown") return true;
+  return Boolean(parseSlashLine(ctx, t));
 }
 
 // Only a lone Esc (or two, from a key-repeat) interrupts a running turn —
@@ -297,7 +324,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
       default: "default mode: your permission settings apply",
       "accept-edits": "accept edits: file edits run without asking",
       plan: "plan mode: read-only until you approve a plan",
-      auto: "auto: nothing asks except high-risk shell commands",
+      auto: "auto (yolo): nothing asks except deleting or removing things",
     }[m] || m;
     if (footer) flashNote(text);
     else { process.stdout.write("\n"); infoLine(text); if (promptActive) rl.prompt(true); }
@@ -348,6 +375,12 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
       renderQueued = false;
       if (!replClosed && !rl.paused) footer.render();
     });
+  }
+
+  // A note you see in either mode: the box's flash line, or a plain line.
+  function noteLine(text) {
+    if (footer) flashNote(text);
+    else infoLine(text);
   }
 
   function flashNote(text) {
@@ -444,8 +477,12 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
   rl.on("SIGINT", handleInterrupt);
 
   // Permission "ask" confirmation, asked in the prompt itself mid-turn.
-  ctx.confirmToolUse = async function confirmToolUse(name, summary) {
-    return ctx.askLine(c.yellow(`  allow ${name}${summary ? ` (${String(summary).slice(0, 80)})` : ""}? [y/N/a=always] `));
+  // `info.autoOk`: turning auto mode on (/yolo) while this is asked answers
+  // it yes. A delete never has it, so it is asked again.
+  ctx.confirmToolUse = async function confirmToolUse(name, summary, info = {}) {
+    return ctx.askLine(c.yellow(`  allow ${name}${summary ? ` (${String(summary).slice(0, 80)})` : ""}? [y/N/a=always] `), {
+      recheck: () => (info?.autoOk && getPermissionMode() === "auto" ? "y" : null),
+    });
   };
 
   // The agent's ask_user (and exit_plan_mode's approval) land here. Options
@@ -470,16 +507,34 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
   ctx.renderFooter = () => renderFooter();
 
   // One line of input asked in the prompt box, keeping any half-typed draft.
-  ctx.askLine = async function askLine(q) {
+  //
+  // A /command or /skill typed at the question isn't taken as the answer
+  // (it used to be: "/yolo" at "allow run_shell?" meant no). It runs, goes
+  // into the turn or is queued, like at the prompt, and the question comes
+  // back, unless `recheck()` now has the answer (/yolo at a permission
+  // question: yes).
+  ctx.askLine = async function askLine(q, { recheck = null } = {}) {
     // readline's question() would glue a half-typed draft onto the answer.
     const draft = { line: rl.line || "", cursor: rl.cursor || 0 };
-    rl.line = "";
-    rl.cursor = 0;
     const wasPaused = Boolean(rl.paused);
-    const answer = await new Promise((resolve) => {
-      rl.question(footer ? stripAnsi(q).trim() + " " : q, resolve);
-      renderFooter();
-    });
+    let answer;
+    for (;;) {
+      rl.line = "";
+      rl.cursor = 0;
+      answer = await new Promise((resolve) => {
+        rl.question(footer ? stripAnsi(q).trim() + " " : q, resolve);
+        renderFooter();
+      });
+      if (!isSlashInput(ctx, answer)) break;
+      const typed = String(answer).trim();
+      if (!(ctx.currentAbort && await sendIntoTurn(typed, typed, { quiet: true }))) {
+        queue.add({ text: typed, display: typed });
+        noteLine(`${typed.split(/\s+/)[0]} queued — it runs when this turn ends`);
+        pump();
+      }
+      const auto = recheck?.();
+      if (auto != null) { answer = auto; break; }
+    }
     if (footer) {
       rl.line = draft.line;
       rl.cursor = draft.cursor;
@@ -1027,6 +1082,19 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
       if (wasEditing) setBoxLine(queue.stop());
       flashNote(`removed queued prompt #${hit.index + 1}`);
       pump();
+    } else if (hit.action === "send") {
+      // ✓: the same as ↑ to it and Enter. A prompt being edited keeps the
+      // box's text, and the draft comes back.
+      let line = rl.line || "";
+      if (queue.editing !== hit.index) {
+        if (queue.editing !== null) setBoxLine(queue.commit(line));
+        line = queue.begin(hit.index, rl.line || "");
+      }
+      const taken = line === null ? null : queue.take(line);
+      if (taken) {
+        setBoxLine(taken.draft);
+        sendItemNow(taken.item).catch((e) => warnLine(e?.message || String(e)));
+      }
     } else {
       setBoxLine(queue.begin(hit.index, rl.line || ""));
     }
@@ -1036,9 +1104,77 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
     if (footer && !rl.paused && !replClosed) footer.render();
   }
 
-  // Enter on a queued prompt in the box: send it now. Mid-turn, text goes to
-  // the running turn the way /btw does; a command that can't run mid-turn
-  // moves to the front of the queue instead. Idle, it simply runs.
+  // A command that runs mid-turn (instantWhileBusy), echoed like a prompt.
+  async function runInstant(name, arg, parts) {
+    try { await dispatchCommand(ctx, name, arg, parts); }
+    catch (e) { warnLine(e?.message || String(e)); }
+    renderFooter();
+  }
+
+  // Send `text` into the running turn now (routing: planSendNow). Mode
+  // switches and read-only commands run, skills and text go to the turn as
+  // your latest message. Returns false when it has to wait for the turn to
+  // end (a /model, /clear, a typo…), so the caller queues it.
+  async function sendIntoTurn(text, display = text, { quiet = false } = {}) {
+    const t = String(text || "").trim();
+    const shown = String(display || t).trim();
+    const plan = planSendNow(ctx, t);
+    if (plan.kind === "empty") return true;
+    if (plan.kind === "wait" || !ctx.currentAbort) {
+      if (plan.kind === "wait" && !quiet) noteLine(plan.why);
+      return false;
+    }
+    if (plan.kind === "btw") {
+      ctx.steerQueue.push(plan.note);
+      console.log(c.cyan(PROMPT) + c.bold(shown));
+      infoLine("↳ noted — Omi will read this at its next step");
+      return true;
+    }
+    if (plan.kind === "instant") {
+      const parts = t.split(/\s+/);
+      console.log(c.cyan(PROMPT) + c.bold(shown));
+      await runInstant(plan.cmdName, parts.slice(1).join(" "), parts);
+      return true;
+    }
+    console.log(c.cyan(PROMPT) + c.bold(shown));
+    for (const cmd of plan.commands || []) {
+      infoLine(`▸ /${cmd.name}${cmd.arg ? " " + cmd.arg : ""}`);
+      await runInstant(cmd.name, cmd.arg, cmd.parts);
+    }
+    if (!plan.text && !plan.skills.length) return true;
+    let note = { text: plan.text, skills: plan.skills };
+    // Same UserPromptSubmit hooks as any prompt you send.
+    if (plan.text) {
+      const hooked = await submitPromptHooks(plan.text);
+      for (const err of hooked.errors) warnLine(`hook ${err}`);
+      if (hooked.denied) { warnLine(`prompt blocked by hook ${hooked.by}: ${hooked.reason}`); return true; }
+      note = { text: hooked.content, skills: plan.skills };
+    }
+    // The turn may have ended while the hooks ran: then it's a normal prompt.
+    if (!ctx.currentAbort) {
+      queue.items.unshift({ text: (plan.skills.join(" ") + " " + note.text).trim(), display: shown, pastes: null, tag: null });
+      pump();
+      return true;
+    }
+    ctx.steerQueue.push(note);
+    infoLine(plan.skills?.length
+      ? `↳ sent with ${plan.skills.join(" ")} — Omi loads ${plan.skills.length > 1 ? "them" : "it"} at its next step`
+      : "↳ sent — Omi will read this at its next step");
+    return true;
+  }
+
+  // Send a queued prompt now: mid-turn it goes into the running turn (see
+  // sendIntoTurn); one that can't moves to the front of the queue. Idle, it
+  // simply runs.
+  async function sendItemNow(item) {
+    if (!ctx.currentAbort || !(await sendIntoTurn(String(item.text || ""), item.display))) {
+      queue.items.unshift(item);
+      pump();
+    }
+    renderFooter();
+  }
+
+  // Enter on a queued prompt in the box: send it now.
   async function sendQueuedNow(input) {
     absorbPastes();
     if (!input.trim()) {
@@ -1050,41 +1186,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
     }
     const { item, draft } = queue.take(input);
     setBoxLine(draft);
-    const text = String(item.text || "").trim();
-    if (!ctx.currentAbort) {
-      queue.items.unshift(item);
-      pump();
-      return;
-    }
-    const plan = planSendNow(ctx, text);
-    if (plan.kind === "empty") { renderFooter(); return; }
-    if (plan.kind === "instant") {
-      const parts = text.split(/\s+/);
-      console.log(c.cyan(PROMPT) + c.bold(item.display.trim()));
-      Promise.resolve(dispatchCommand(ctx, plan.cmdName, parts.slice(1).join(" "), parts))
-        .catch((e) => warnLine(e?.message || String(e)))
-        .finally(renderFooter);
-      return;
-    }
-    if (plan.kind === "wait") {
-      queue.items.unshift(item);
-      flashNote(plan.why);
-      return;
-    }
-    let note = plan.kind === "btw" ? plan.note : { text: plan.text, skills: plan.skills };
-    // Same UserPromptSubmit hooks as any prompt you send.
-    if (plan.kind === "message" && plan.text) {
-      const hooked = await submitPromptHooks(plan.text);
-      for (const err of hooked.errors) warnLine(`hook ${err}`);
-      if (hooked.denied) { warnLine(`prompt blocked by hook ${hooked.by}: ${hooked.reason}`); renderFooter(); return; }
-      note = { text: hooked.content, skills: plan.skills };
-    }
-    ctx.steerQueue.push(note);
-    console.log(c.cyan(PROMPT) + c.bold(item.display.trim()));
-    infoLine(plan.skills?.length
-      ? `↳ sent with ${plan.skills.join(" ")} — Omi loads ${plan.skills.length > 1 ? "them" : "it"} at its next step`
-      : "↳ sent — Omi will read this at its next step");
-    renderFooter();
+    await sendItemNow(item);
   }
 
   rl.on("line", (rawInput) => {
@@ -1129,12 +1231,14 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
         renderFooter();
         return;
       }
-      const cmdName = trimmed.startsWith("/") ? trimmed.slice(1).split(/\s+/)[0].toLowerCase() : "";
-      if (cmdName && INSTANT_WHILE_BUSY.has(cmdName)) {
+      // A /command or /skill doesn't wait behind the turn: mode switches and
+      // read-only commands run now, skills go into the running turn. What
+      // can't run mid-turn (/model, /clear…) is queued, and says so.
+      if (isSlashInput(ctx, trimmed)) {
+        const held = new Map(pastes);
         pastes.clear();
-        const parts = trimmed.split(/\s+/);
-        console.log(c.cyan(PROMPT) + c.bold(trimmed));
-        Promise.resolve(dispatchCommand(ctx, cmdName, parts.slice(1).join(" "), parts))
+        sendIntoTurn(trimmed, input)
+          .then((sent) => { if (!sent) { queue.add({ text, display: input, pastes: held }); pump(); } })
           .catch((e) => warnLine(e?.message || String(e)))
           .finally(renderFooter);
         return;

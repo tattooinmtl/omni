@@ -111,12 +111,15 @@ await test("a queued paste chip still expands after an edit", () => {
 
 console.log("\n[prompt-queue] footer rows and clicks");
 
-await test("each queued prompt gets a row ending in ✎ and 🗑, above the box", () => {
+await test("each queued prompt gets a row ending in ✓ ✎ 🗑, above the box", () => {
   const { lines } = layoutFooter({ cols: 60, queue: ["fix the tests", "then\nship"], queueSelected: -1 });
   const plain = lines.map(stripAnsi);
   assert.match(plain[1], /2 queued/);
-  assert.match(plain[2], /1\. fix the tests\s+✎  🗑$/);
-  assert.match(plain[3], /2\. then ⏎ ship\s+✎  🗑$/);
+  assert.match(plain[1], /click ✓ send now/);
+  assert.match(plain[2], /1\. fix the tests\s+✓  ✎  🗑$/);
+  assert.match(plain[3], /2\. then ⏎ ship\s+✓  ✎  🗑$/);
+  // The ✓ is green.
+  assert.ok(lines[2].includes("\x1b[32m✓") || !lines[2].includes("\x1b["), "✓ drawn green when colours are on");
   assert.match(plain[4], /^╭/);
 });
 
@@ -125,15 +128,19 @@ await test("rows leave the last columns free (🗑 is two columns wide)", () => 
   for (const l of lines) assert.ok(visibleLength(l) + 1 <= 78, `row too wide: ${visibleLength(l)}`);
 });
 
-await test("a click on 🗑 deletes, on ✎ or the text edits, elsewhere nothing", () => {
+await test("a click on ✓ sends now, on 🗑 deletes, on ✎ or the text edits, elsewhere nothing", () => {
   const { lines, hits } = layoutFooter({ cols: 60, queue: ["a", "b"] });
   const row = hits[1].row;
   // Screen columns of the icons as drawn (1-based), not taken from `hits`.
   const drawn = Array.from(stripAnsi(lines[row]));
   const pencilCol = drawn.indexOf("✎") + 1;
   const binCol = drawn.indexOf("🗑") + 1;
+  const checkCol = drawn.indexOf("✓") + 1;
+  assert.equal(checkCol, 51);
   assert.equal(pencilCol, 54);
   assert.equal(binCol, 57);
+  assert.deepEqual(hitQueue(hits, row, checkCol), { index: 1, action: "send" });
+  assert.deepEqual(hitQueue(hits, row, checkCol + 1), { index: 1, action: "send" });
   assert.deepEqual(hitQueue(hits, row, binCol), { index: 1, action: "delete" });
   assert.deepEqual(hitQueue(hits, row, binCol + 1), { index: 1, action: "delete" }, "🗑's second column");
   assert.deepEqual(hitQueue(hits, row, pencilCol), { index: 1, action: "edit" });

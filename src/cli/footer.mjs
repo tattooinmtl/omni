@@ -22,6 +22,7 @@ export const BOX_MAX_ROWS = 8;
 // Queued prompts listed above the box at once (the rest scroll with ↑/↓).
 export const QUEUE_MAX_ROWS = 5;
 
+export const ICON_SEND = "✓";
 export const ICON_EDIT = "✎";
 export const ICON_DELETE = "🗑";
 
@@ -42,7 +43,7 @@ export function fitVisible(s, max) {
 }
 
 // The queued-prompt rows: a hint line, then one row per prompt ending in
-// ✎ and 🗑. `hits` says where those are (0-based row in the returned lines,
+// ✓ (send it now), ✎ and 🗑. `hits` says where those are (0-based row in the returned lines,
 // 1-based screen columns) so a mouse click can be matched to them.
 //
 // Rows are kept two columns short of `width`: 🗑 draws two columns wide in
@@ -51,7 +52,7 @@ export function fitVisible(s, max) {
 export function formatQueueRows(items = [], { width = 79, selected = -1, max = QUEUE_MAX_ROWS } = {}) {
   if (!items.length) return { lines: [], hits: [] };
   const budget = Math.max(20, width - 1);
-  const textWidth = budget - 7;              // then "  ✎  🗑"
+  const textWidth = budget - 10;             // then "  ✓  ✎  🗑"
   let start = 0;
   if (items.length > max) {
     const focus = selected >= 0 ? selected : items.length - 1;
@@ -61,7 +62,7 @@ export function formatQueueRows(items = [], { width = 79, selected = -1, max = Q
   const more = items.length > max ? ` · ${start + 1}-${start + shown.length} of ${items.length}` : "";
   const hint = selected >= 0
     ? `  editing #${selected + 1} · enter sends it now · ↑/↓ next · esc stops editing${more}`
-    : `  ${items.length} queued · ↑ to edit · click ${ICON_EDIT} edit · ${ICON_DELETE} delete${more}`;
+    : `  ${items.length} queued · click ${ICON_SEND} send now · ${ICON_EDIT} edit · ${ICON_DELETE} delete · ↑ to edit${more}`;
   const lines = [c.dim(fitVisible(hint, budget))];
   const hits = [];
   shown.forEach((raw, k) => {
@@ -72,10 +73,11 @@ export function formatQueueRows(items = [], { width = 79, selected = -1, max = Q
     const cut = fitVisible(" " + label, textWidth);
     const pad = " ".repeat(Math.max(0, textWidth - visibleLength(cut)));
     const left = isSel ? c.bold(c.cyan(cut)) : cut;
-    lines.push(left + pad + "  " + c.cyan(ICON_EDIT) + "  " + c.red(ICON_DELETE));
-    const pencil = textWidth + 3;            // 1-based column of ✎
+    lines.push(left + pad + "  " + c.green(ICON_SEND) + "  " + c.cyan(ICON_EDIT) + "  " + c.red(ICON_DELETE));
+    const check = textWidth + 3;             // 1-based column of ✓
+    const pencil = check + 3;                // of ✎
     const trash = pencil + 3;                // and of 🗑 (two columns wide)
-    hits.push({ row: lines.length - 1, index, text: [1, textWidth], edit: [pencil - 1, pencil + 1], delete: [trash - 1, trash + 2] });
+    hits.push({ row: lines.length - 1, index, text: [1, textWidth], send: [check - 1, check + 1], edit: [pencil - 1, pencil + 1], delete: [trash - 1, trash + 2] });
   });
   return { lines, hits };
 }
@@ -163,6 +165,7 @@ export function hitQueue(hits = [], row, x) {
   if (!h) return null;
   const inside = ([a, b]) => x >= a && x <= b;
   if (inside(h.delete)) return { index: h.index, action: "delete" };
+  if (h.send && inside(h.send)) return { index: h.index, action: "send" };
   if (inside(h.edit) || inside(h.text)) return { index: h.index, action: "edit" };
   return null;
 }

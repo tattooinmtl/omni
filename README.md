@@ -649,7 +649,14 @@ box stays usable while the agent works:
 
 - **Enter while the agent works** queues your message; it runs as soon as
   the current turn ends. Queued prompts are listed above the box, each with
-  ✎ (edit) and 🗑 (delete) you can click.
+  ✓ (send it now), ✎ (edit) and 🗑 (delete) you can click.
+- **A /command or /skill doesn't wait behind the turn.** `/yolo`, `/mode`,
+  a bare `/plan` and read-only commands run right away; `/python fix the
+  parser` goes into the running turn, which loads the skill at its next
+  step. Commands that change the conversation (`/model`, `/clear`,
+  `/compact`…) are queued and say so. This works at a permission question
+  too: typing `/yolo` at `allow run_shell? [y/N/a]` turns auto mode on and
+  answers it, instead of being read as "no".
 - **↑ on an empty box** opens the newest queued prompt for editing; ↑/↓ walk
   the queue (edits are kept), ↓ past the newest gives your draft back.
   **Enter** sends the open prompt right now: the running turn reads it as
@@ -662,9 +669,7 @@ box stays usable while the agent works:
   /brainstorming and /python`; leading commands (`/clear /model x …`) run in
   order first. Each recognised name shows in blue.
 - **`/btw <note>` while the agent works** goes straight into the running turn.
-  The agent reads it at its next step and adjusts without stopping. `/help`,
-  `/status`, `/cost`, `/usage` and `/version` also run right away; other commands wait
-  in the queue.
+  The agent reads it at its next step and adjusts without stopping.
 - **Esc** interrupts the turn, including a running shell command. Arrow keys
   don't interrupt; they edit and recall history.
 - **Pasting never sends.** A one-line paste lands in the box as text. A
@@ -981,12 +986,19 @@ Shift+Tab cycles the mode; the prompt box shows which one is on.
 | `default` | your `/perm` settings, exactly as they are |
 | `accept-edits` | file edits run without asking; shell commands still follow your settings |
 | `plan` | read-only: the agent investigates, then shows you a plan to approve |
-| `auto` | nothing asks, except high-risk shell commands (`/mode auto` confirms first) |
+| `auto` | `/yolo`: nothing asks, except deleting or removing something (`/mode auto` confirms first, `/yolo` doesn't; `/yolo off` goes back to default) |
 
 High-risk shell commands include recursive deletes, Registry, firewall and
 boot changes, scheduled tasks and services, and writing into Omni's own
 install or home (its extensions, `omni.config.json`, settings and keys) from
-another folder. They always ask, and a run with no one to ask refuses them.
+another folder. Outside auto mode they always ask, and a run with no one to
+ask refuses them.
+
+In auto mode the only thing that asks is a command that deletes or removes
+something, even one file: `rm`, `del`, `Remove-Item`, `rmdir`, `git rm` /
+`clean` / `reset --hard` / `branch -D`, `reg delete`, `find -delete`,
+uninstalling a package, `docker rm`, `DROP TABLE`… Everything else, high-risk
+or not (and `create_tool`), runs without asking.
 
 No mode overrides a `deny`. In plan mode, reads, searches and read-only shell
 commands (`git status`, `ls`, `rg`, …) run; anything else is refused. When the
