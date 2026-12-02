@@ -5,11 +5,12 @@
 //                 shell commands and everything else follow your settings
 //   plan          read-only: the agent investigates and proposes a plan with
 //                 exit_plan_mode; nothing changes until you approve it
-//   auto          nothing asks ("ask" counts as "allow"; "deny" still denies).
-//                 The high-risk shell gate and create_tool still ask.
+//   auto          /yolo. Nothing asks ("ask" counts as "allow"; "deny" still
+//                 denies) except a command that deletes or removes something
+//                 (isDeleteCommand in tools/index.mjs).
 //
 // Shift+Tab cycles default → accept-edits → plan. auto is only set on
-// purpose (/mode auto, --mode auto, settings.permissionMode).
+// purpose (/yolo, /mode auto, --mode auto, settings.permissionMode).
 //
 // The mode is process-wide, so a sub-agent spawned in plan mode is read-only
 // too.
@@ -56,7 +57,7 @@ export function onPermissionModeChange(fn) {
 }
 
 export function modeLabel(m = mode) {
-  return { default: "default", "accept-edits": "accept edits", plan: "plan mode", auto: "auto" }[m] || m;
+  return { default: "default", "accept-edits": "accept edits", plan: "plan mode", auto: "auto (yolo)" }[m] || m;
 }
 
 // Tools that only read. In plan mode these run; everything else is refused.
@@ -130,7 +131,7 @@ const NOTES = {
     "If the request is still vague, ask the user (ask_user) instead of guessing.",
   ].join("\n"),
   "accept-edits": "# Mode: accept edits\nFile edits run without asking the user. Shell commands still follow their permission settings.",
-  auto: "# Mode: auto\nTools run without asking the user, except high-risk shell commands. Be deliberate: check before you change or delete anything the user did not point you at.",
+  auto: "# Mode: auto\nTools run without asking the user, except commands that delete or remove something. Be deliberate: check before you change or delete anything the user did not point you at.",
 };
 
 export function syncModeGuidance(messages, m = mode) {

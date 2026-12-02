@@ -8,9 +8,40 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.58 — 2026-12-01
+
+- **Shipped:** this PR · — · TattooAI/slash-commands-agent-blocking-1bd8d6 · faed9b8b-f91c-4646-8009-9a2a6e867ebb
+- **/commands and /skills no longer wait for Omi to finish.** Typed while a
+  turn runs, `/yolo`, `/mode`, a bare `/plan` and the read-only commands
+  (`/status`, `/cost`, `/help`…) run right away, and `/python fix the parser`
+  goes into the running turn, which loads the skill at its next step (3.6.17
+  only did this for ↑ + Enter on a queued prompt). `/yolo /python go` runs
+  `/yolo`, then sends the skill. Commands that change the conversation
+  (`/model`, `/clear`, `/plan <prompt>`…) are queued and now say so.
+- **A /command typed at a permission question isn't the answer any more.**
+  `/yolo` at `allow run_shell? [y/N/a]` used to be read as "no"; now it runs
+  (or is queued) and the question comes back, and when it turned auto mode on
+  an ordinary question is answered yes. A delete is asked again.
+- **New `/yolo` command.** `/yolo` toggles auto mode (`/yolo on`, `/yolo
+  off`), without the y/N that `/mode auto` asks. Auto mode now asks only
+  before deleting or removing something: `rm`/`del`/`Remove-Item` (even one
+  file), `rmdir`, `git rm`/`clean`/`reset --hard`/`branch -D`, `reg delete`,
+  `find -delete`, package uninstalls, `docker rm`, `DROP TABLE`… Registry
+  writes, scheduled tasks, shutdown, writes into Omni's own folder and
+  `create_tool` used to ask in auto mode too; they no longer do. Default mode
+  is unchanged (a single `rm file` still doesn't ask there).
+- **Queued prompts get a green ✓ (send now)** next to ✎ and 🗑. A click is
+  the same as ↑ to it and Enter: mid-turn it goes into the running turn, and
+  a command that can't run yet moves to the front of the queue.
+- Tests: `tests/busy-slash-yolo.test.mjs` pins the mid-turn routing, what
+  counts as a /command at a question, `/yolo` on/off, the delete detector,
+  auto mode asking only before deletes (and /yolo not approving one), default
+  mode unchanged, and the `autoOk` hint. `tests/prompt-queue.test.mjs` pins
+  the ✓ column and its click.
+
 ## 3.6.57 — 2026-11-30
 
-- **Shipped:** this PR · — · TattooAI/omni-feedback-command-43ba07 · 2967d795-df12-48ed-84e3-528ae8d3a7c5
+- **Shipped:** [#120](https://github.com/tattooinmtl/omni/pull/120) · bbdefd9 · TattooAI/omni-feedback-command-43ba07 · 2967d795-df12-48ed-84e3-528ae8d3a7c5
 - **New `/feedback` command (alias `/bug`).** `/feedback <what went wrong>`
   files an issue on github.com/tattooinmtl/omni labelled `bug`;
   `/feedback idea <suggestion>` labels it `enhancement`. With `gh` signed in

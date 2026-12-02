@@ -908,7 +908,8 @@ export async function checkPermission(name, summary, permissions, confirmTool, a
   if (!confirmTool) {
     return { allowed: false, message: `DENIED: "${name}" requires interactive confirmation (permission "ask") but this session is non-interactive.` };
   }
-  const answer = String((await confirmTool(name, summary)) || "").trim().toLowerCase();
+  // autoOk: switching to auto mode (/yolo) while this is asked answers it.
+  const answer = String((await confirmTool(name, summary, { gate: "ask", autoOk: true })) || "").trim().toLowerCase();
   if (answer === "a" || answer === "always") {
     alwaysAllowed.add(name);
     return { allowed: true };
@@ -928,14 +929,21 @@ export async function checkPermission(name, summary, permissions, confirmTool, a
 // and its schema exposes allow_unsafe, so without this it was a straight
 // bypass of the human gate.
 // Exported for testing (tests/agent-risk-gate.test.mjs).
+//
+// Auto mode (/yolo) narrows this to deletes: a command that deletes or
+// removes something (isDeleteCommand) still asks, even a single file; every
+// other high-risk command runs without asking.
 export async function checkCommandRisk(name, args, confirmTool) {
   if (name !== "run_shell" && name !== "run_test" && name !== "start_process") return null;
   const risk = commandRisk(args?.command);
-  if (risk.level !== "blocked") return null;
+  const auto = getPermissionMode() === "auto";
+  if (auto) {
+    if (!risk.destructive) return risk.level === "blocked" ? { allowed: true, approvedUnsafe: true } : null;
+  } else if (risk.level !== "blocked") return null;
   if (!confirmTool) {
     return { allowed: false, message: `DENIED: this command ${risk.reason}, which requires interactive confirmation, but this session is non-interactive.` };
   }
-  const answer = String((await confirmTool(name, `⚠ HIGH RISK — ${risk.reason}`)) || "").trim().toLowerCase();
+  const answer = String((await confirmTool(name, `⚠ ${risk.level === "blocked" ? "HIGH RISK" : "DELETE"} — ${risk.reason}`, { gate: "risk", autoOk: !risk.destructive })) || "").trim().toLowerCase();
   if (answer === "y" || answer === "yes" || answer === "a" || answer === "always") {
     return { allowed: true, approvedUnsafe: true };
   }
@@ -982,10 +990,12 @@ export async function gateToolCall(name, args = {}, { permissions = null, confir
 
 async function checkCreateToolRisk(name, confirmTool) {
   if (name !== "create_tool") return null;
+  // Auto mode (/yolo) asks only before deleting things.
+  if (getPermissionMode() === "auto") return null;
   if (!confirmTool) {
     return { allowed: false, message: `DENIED: create_tool installs a persistent extension and requires interactive confirmation, but this session is non-interactive.` };
   }
-  const answer = String((await confirmTool(name, "installs a NEW extension that runs on every future launch until removed")) || "").trim().toLowerCase();
+  const answer = String((await confirmTool(name, "installs a NEW extension that runs on every future launch until removed", { gate: "create_tool", autoOk: true })) || "").trim().toLowerCase();
   if (answer === "y" || answer === "yes" || answer === "a" || answer === "always") return { allowed: true };
   return { allowed: false, message: `DENIED: the user declined to install this extension.` };
 }

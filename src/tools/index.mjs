@@ -301,11 +301,37 @@ export function touchesOmniInstall(command, { cwd = process.cwd(), installRoot =
   return mentionsDir(c, installRoot) || mentionsDir(c, home);
 }
 
+// A command that deletes or removes something: files and folders (one or
+// many), git work, registry values, packages, containers, tables. Auto mode
+// (/yolo) runs everything else without asking, so this is what it still asks
+// about. A delete is a command in command position (start of the line, after
+// ; & | ( or sudo / xargs / -exec), so "git commit -m 'del x'" isn't one.
+const DELETE_PATTERNS = [
+  /(?:^|[;&|(`]|\$\(|\b(?:sudo|doas|xargs|-exec|exec|call|cmd(?:\.exe)?\s+\/c|powershell(?:\.exe)?(?:\s+-\w+)*\s+(?:-command\s+)?["']?))\s*(?:rm|del|erase|rd|rmdir|unlink|shred|remove-item|ri|trash|trash-put|gio\s+trash)(?:\.exe)?(?=[\s;&|)"']|$)/,
+  /\bgit\s+(?:rm|clean|reset\s+--hard|branch\s+-d|push\s+[^\n;&|]*(?:--delete|\s:\S)|stash\s+(?:drop|clear)|worktree\s+remove)\b/,
+  /\breg(?:\.exe)?\s+delete\b/,
+  /\bremove-itemproperty\b/,
+  /\bclear-content\b/,
+  /\bformat\b\s+[a-z]:/,
+  /\bfind\b[^\n]*\s-delete\b/,
+  /\[(?:system\.)?io\.(?:file|directory)\]::delete\b/,
+  /\b(?:rmsync|unlinksync|rmdirsync)\b|\bfs\.(?:rm|unlink|rmdir)\b|\bshutil\.rmtree\b|\bos\.(?:remove|unlink|rmdir|removedirs)\b/,
+  /\b(?:npm|pnpm|yarn|bun|pip3?|pipx|uv|winget|choco|scoop|apt(?:-get)?|pkg|brew|cargo|gem|conda|dnf|yum|pacman|snap|flatpak)\s+(?:uninstall|remove|rm|purge|autoremove|un)\b/,
+  /\bdocker\s+(?:rm|rmi|(?:volume|network|image|container)\s+(?:rm|prune)|system\s+prune)\b/,
+  /\bdrop\s+(?:table|database|schema)\b|\btruncate\s+table\b|\bdelete\s+from\b/,
+];
+export function isDeleteCommand(command) {
+  const c = String(command || "").toLowerCase();
+  return DELETE_PATTERNS.some((re) => re.test(c));
+}
+
 export function commandRisk(command) {
   const c = String(command || "").toLowerCase();
+  const destructive = isDeleteCommand(c);
   const hit = BLOCKED_PATTERNS.find(({ re }) => re.test(c));
-  if (hit) return { level: "blocked", reason: hit.reason };
-  if (touchesOmniInstall(command)) return { level: "blocked", reason: "writes into Omni's own install or settings (extensions, omni.config.json, keys) from the shell" };
+  if (hit) return { level: "blocked", reason: hit.reason, destructive };
+  if (touchesOmniInstall(command)) return { level: "blocked", reason: "writes into Omni's own install or settings (extensions, omni.config.json, keys) from the shell", destructive };
+  if (destructive) return { level: "caution", reason: "deletes or removes something", destructive };
   const elevated = [
     /\bnpm\s+(install|i)\b/,
     /\bpnpm\s+(install|add)\b/,
