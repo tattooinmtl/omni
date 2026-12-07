@@ -436,11 +436,28 @@ export async function main(args) {
     const firstWord = promptArg.split(/\s+/)[0];
     const kind = slashKind(ctx, firstWord);
     const skill = kind === "skill" ? skillByCommand.get(firstWord) : null;
-    // `omni -p "/a /b do X"`: every skill named loads for the one prompt.
+    // `omni -p "/a /b do X"`: run any /commands in order, load any /skills,
+    // and hand remaining prompt text to the agent.
     const multi = parseSlashLine(ctx, promptArg);
-    if (multi && !multi.commands.length) {
-      for (const sk of multi.skills) infoLine(skillLoadedLine(sk));
-      await applySkills(multi.skills, multi.text, messages, session, { contextMode: ctx.contextMode });
+    if (multi) {
+      for (const cmd of multi.commands) {
+        infoLine(`▸ /${cmd.name}${cmd.arg ? " " + cmd.arg : ""}`);
+        const r = await dispatchCommand(ctx, cmd.name, cmd.arg, cmd.parts);
+        if (r?.closed) return finish("done");
+      }
+      if (multi.skills.length) {
+        for (const sk of multi.skills) infoLine(skillLoadedLine(sk));
+        await applySkills(multi.skills, multi.text, messages, session, { contextMode: ctx.contextMode });
+      } else if (multi.text) {
+        const hooked = await submitPromptHooks(multi.text);
+        for (const err of hooked.errors) warnLine(`hook ${err}`);
+        if (hooked.denied) return finish("error", `prompt blocked by hook ${hooked.by}: ${hooked.reason}`);
+        const userMsg = promptMessage(multi.text, hooked.content);
+        messages.push(userMsg);
+        await session.append(recordFor(userMsg));
+      } else {
+        return finish("done");
+      }
     } else if (skill) {
       infoLine(skillLoadedLine(skill));
       await applySkill(skill, promptArg.slice(firstWord.length).trim(), messages, session, { contextMode: ctx.contextMode });

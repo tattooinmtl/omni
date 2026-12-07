@@ -628,12 +628,13 @@ opencode/kimi-k3`). They need a Zen key with credit or an OpenCode Go plan:
 ## Commands
 
 Typing `/` opens a live menu, at the start of the prompt or after any space,
-as many times as you like; Tab puts the highlighted name in and adds a space,
-Enter puts it in and sends. `/help` lists everything with usage strings. Unknown commands get a nearest-match suggestion.
+as many times as you like; `Enter` or `Tab` chooses the highlighted command or
+skill and adds a space (closing the menu without sending), and pressing `Enter`
+again sends the prompt. `/help` lists everything with usage strings. Unknown commands get a nearest-match suggestion.
 
 | Category | Commands |
 |---|---|
-| Session | `/help` `/image` `/status` `/clear` `/compact [now] [focus]` `/resume` `/history` `/fork` `/tree` `/export` `/rewind` `/cost` `/usage` `/cwd` `/config` `/version` `/exit` `/personality` `/compare-personality` `/expand-skill` `/expand` |
+| Session | `/help` `/image` `/status` `/clear` `/compact [now] [focus]` `/auto-compact (<80>%)` `/resume` `/history` `/fork` `/tree` `/export` `/rewind` `/cost` `/usage` `/cwd` `/config` `/version` `/exit` `/personality` `/compare-personality` `/expand-skill` `/expand` |
 | Agent | `/goal` `/effort` `/thinking` `/route` `/btw` `/diff` `/mode` `/plan` `/instructions` `/init` `/templates` `/agents` `/learned` `/schedule` `/loop` `/bg` `/board` `/inbox` `/hooks` `/memory` `/brain` `/rag` `/tools` `/perm` `/workspace` |
 | Models & Providers | `/model` `/models` `/getmodel` `/context` `/probe-contexts` `/default` `/doctor` `/addmodel` `/providers` `/provider` `/switch-provider` `/fallback` `/apikey` `/login` `/logout` `/addprovider` `/llama` `/llama-start` `/llama-stop` `/llama-restart` `/hardware` |
 | Tools | `/browser` `/computer` `/web` `/github` `/media` `/backend` `/runtime` `/update-omni` `/omnibots` `/dashboard` |
@@ -665,9 +666,10 @@ box stays usable while the agent works:
   editing. Clicks are captured only while something is
   queued; Shift+drag still selects text, `OMNI_MOUSE=0` turns clicks off.
 - **Several /commands and /skills in one prompt:** `/brainstorming /python
-  make a game` loads both skills for one turn, and so does `make a game with
-  /brainstorming and /python`; leading commands (`/clear /model x …`) run in
-  order first. Each recognised name shows in blue.
+  make a game`, `/python /auto-compact 80 /compact make a game`, and `make a
+  game with /brainstorming and /compact` all run every `/command` in order,
+  load every `/skill`, and send the remaining prompt text for one turn. Each
+  recognised name shows in blue.
 - **`/btw <note>` while the agent works** goes straight into the running turn.
   The agent reads it at its next step and adjusts without stopping.
 - **Esc** interrupts the turn, including a running shell command. Arrow keys
@@ -758,8 +760,11 @@ memory first. In `agent/settings.json`:
 ```
 
 runs the summary on a cheaper model so it doesn't spend the main one's rate
-limit. `"compactAtTokens": 300000` under `compaction` moves the 160k mark
-(it never goes past 85% of the window). Local models use the plain tool list unless you set a model here, and
+limit. `/auto-compact 80` (or `/auto-compact 60` — just the percentage number,
+no `%` needed; `/auto-compact off` disables it) sets when auto-compaction fires
+as a percentage of the context window (`"autoCompactPercent"` under
+`compaction`). Without a percentage override, `"compactAtTokens": 300000` under
+`compaction` moves the 160k mark (it never goes past 85% of the window). Local models use the plain tool list unless you set a model here, and
 `"mode": "mechanical"` always does.
 
 Before that, once the conversation passes 48k tokens (or half the window on a

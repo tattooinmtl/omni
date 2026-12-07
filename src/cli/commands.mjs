@@ -20,7 +20,7 @@ import { runTool, tools, refreshAgentCatalog } from "../tools/index.mjs";
 import { offeredTools } from "../core/tool-deferral.mjs";
 import { listProfiles } from "../core/profiles.mjs";
 import { contextBreakdown, formatBreakdown } from "../core/context-breakdown.mjs";
-import { estimateTokens, getLastThinking, steeringMessage } from "../core/agent.mjs";
+import { autoCompactThreshold, estimateTokens, getLastThinking, steeringMessage } from "../core/agent.mjs";
 import {
   resolveProviderName, providers as memoryProviders, currentAtoms,
   extractAtomsFromMessages, explainAtomText, formatMemoryRecord,
@@ -225,6 +225,65 @@ export const COMMANDS = [
         `compacted conversation: ${before} → ${ctx.messages.length} message(s)` +
         (r.mode === "forge" ? `, summarized by ${r.summarizer}` : " (tool list only; set compaction.model in settings for a written summary on local models)")
       );
+    },
+  },
+  {
+    name: "auto-compact", aliases: ["autocompact"], usage: "/auto-compact (<80>%)", category: "Session",
+    summary: "set when auto-compaction runs as a % of context (e.g. /auto-compact 80 or 60, or off)",
+    handler: async (ctx, arg) => {
+      if (!ctx.settings) ctx.settings = {};
+      const raw = String(arg || "").trim().toLowerCase();
+      const win = ctx.model?.contextWindow || 0;
+      const fmtWin = (threshold, suffix = "") => (win ? ` (~${threshold.toLocaleString()} / ${win.toLocaleString()} tokens${suffix})` : "");
+      if (!raw) {
+        const comp = ctx.settings.compaction || {};
+        if (comp.enabled === false || comp.autoCompact === false) {
+          infoLine("auto-compact: off — turn it on with /auto-compact 80 (or 60)");
+          return;
+        }
+        const threshold = autoCompactThreshold(ctx.model, ctx.settings);
+        const custom = Number.isFinite(Number(comp.autoCompactPercent)) && Number(comp.autoCompactPercent) > 0;
+        const pct = custom ? Number(comp.autoCompactPercent) : (win ? Math.round((threshold / win) * 100) : 80);
+        infoLine(`auto-compact: on at ${pct}%${fmtWin(threshold, custom ? "" : ", default")} — pass a % number like /auto-compact 60 or 80, or /auto-compact off`);
+        return;
+      }
+      if (/^(off|0|false|no|disable|disabled)$/.test(raw)) {
+        ctx.settings.compaction = { ...(ctx.settings.compaction || {}), enabled: false };
+        delete ctx.settings.compaction.autoCompact;
+        if (ctx.settings.providers) await saveSettings(ctx.settings);
+        infoLine("auto-compact: off (saved)");
+        return;
+      }
+      if (/^(on|true|yes|enable|enabled)$/.test(raw)) {
+        ctx.settings.compaction = { ...(ctx.settings.compaction || {}), enabled: true };
+        delete ctx.settings.compaction.autoCompact;
+        if (ctx.settings.providers) await saveSettings(ctx.settings);
+        const threshold = autoCompactThreshold(ctx.model, ctx.settings);
+        const pct = ctx.settings.compaction.autoCompactPercent || (win ? Math.round((threshold / win) * 100) : 80);
+        infoLine(`auto-compact: on at ${pct}%${fmtWin(threshold)} (saved)`);
+        return;
+      }
+      if (/^(auto|default|reset)$/.test(raw)) {
+        ctx.settings.compaction = { ...(ctx.settings.compaction || {}), enabled: true };
+        delete ctx.settings.compaction.autoCompact;
+        delete ctx.settings.compaction.autoCompactPercent;
+        if (ctx.settings.providers) await saveSettings(ctx.settings);
+        const threshold = autoCompactThreshold(ctx.model, ctx.settings);
+        infoLine(`auto-compact reset to default${fmtWin(threshold)} (saved)`);
+        return;
+      }
+      const m = /^(\d+(?:\.\d+)?)%?$/.exec(raw);
+      const n = m ? Number(m[1]) : NaN;
+      if (!Number.isFinite(n) || n < 5 || n > 99) {
+        warnLine("usage: /auto-compact (<80>%) — pass a % number from 5 to 99 (e.g. /auto-compact 80 or /auto-compact 60), or off");
+        return;
+      }
+      const pct = Math.round(n * 10) / 10;
+      ctx.settings.compaction = { ...(ctx.settings.compaction || {}), enabled: true, autoCompactPercent: pct };
+      delete ctx.settings.compaction.autoCompact;
+      if (ctx.settings.providers) await saveSettings(ctx.settings);
+      const threshold = autoCompactThreshold(ctx.model, ctx.settings);
+      infoLine(`auto-compact set to ${pct}%${fmtWin(threshold)} (saved)`);
     },
   },
   {
@@ -1722,22 +1781,22 @@ export function recognizedSlashLength(ctx, line) {
 }
 
 // Every /name in the line that will actually run, as [start, end) spans, so
-// the box colours each skill blue and not only the first word. Mirrors
-// parseSlashLine: leading commands (with their arguments), then skills
-// anywhere after them; a template counts only as the first word.
+// the box colours each command and skill blue and not only the first word.
+// Mirrors parseSlashLine: commands and skills anywhere in the line; a template
+// counts only as the first word.
 export function recognizedSlashRanges(ctx, line) {
   const src = String(line || "");
   const tokens = [...src.matchAll(/\S+/g)].map((m) => ({ t: m[0], at: m.index }));
   const kindOf = (t) => (t.length > 1 && t.startsWith("/") ? slashKind(ctx, t) : "unknown");
   const span = (k) => [tokens[k].at, tokens[k].at + tokens[k].t.length];
-  if (tokens.length && kindOf(tokens[0].t) === "template") return [span(0)];
+  if (!tokens.length) return [];
+  if (kindOf(tokens[0].t) === "template") return [span(0)];
+  if (kindOf(tokens[0].t) === "command" && REST_OF_LINE_COMMANDS.has(tokens[0].t.slice(1).toLowerCase())) return [span(0)];
   const spans = [];
-  let i = 0;
-  while (i < tokens.length && kindOf(tokens[i].t) === "command") {
-    spans.push(span(i++));
-    while (i < tokens.length && kindOf(tokens[i].t) === "unknown") i++;
+  for (let i = 0; i < tokens.length; i++) {
+    const k = kindOf(tokens[i].t);
+    if (k === "command" || k === "skill") spans.push(span(i));
   }
-  for (; i < tokens.length; i++) if (kindOf(tokens[i].t) === "skill") spans.push(span(i));
   return spans;
 }
 
@@ -1759,20 +1818,17 @@ export function slashTokenAt(line, cursor) {
   return { start, end, word, prefix: s.slice(start + 1, cur) };
 }
 
-// Rows for the live "/" menu at the caret. The first word offers commands,
-// templates and skills. Later words offer skills, plus commands while every
-// /name before them is a command too (that is how "/clear /model x" chains).
+// Rows for the live "/" menu at the caret. Every "/" token offers commands and
+// skills (and templates when it is the first word), so you can mix several
+// /commands and /skills anywhere in the same prompt.
 export function slashMenuRows(ctx, line, cursor) {
   const tok = slashTokenAt(line, cursor);
   if (!tok) return [];
   const prefix = tok.prefix.toLowerCase();
   const before = String(line || "").slice(0, tok.start);
   const first = !before.trim();
-  const kindOf = (t) => (t.length > 1 && t.startsWith("/") ? slashKind(ctx, t) : "unknown");
-  const named = before.split(/\s+/).filter((t) => kindOf(t) !== "unknown");
-  const offerCommands = first || (named.length > 0 && named.every((t) => kindOf(t) === "command") && kindOf(before.trim().split(/\s+/)[0]) === "command");
   const taken = new Set(commandNames().map((n) => n.toLowerCase()));
-  const cmds = offerCommands ? commandMenu(prefix).map((r) => ({ usage: r.usage, summary: r.summary })) : [];
+  const cmds = commandMenu(prefix).map((r) => ({ usage: r.usage, summary: r.summary }));
   const templates = first
     ? [...(ctx?.templates?.values() || [])]
       .filter((t) => t.command.slice(1).startsWith(prefix) && !taken.has(t.command))
@@ -1819,54 +1875,130 @@ export async function dispatchCommand(ctx, cmdName, arg, parts) {
   }
 }
 
-// Split a prompt that names several /commands or /skills.
+// Split a prompt that names several /commands or /skills (or one after text).
 //
-//   /clear /model fake/two            → two commands, run in order
+//   /clear /model fake/two              → two commands, run in order
 //   /brainstorming /python a snake game → both skills loaded, one turn on the text
-//   /compact /review check auth.mjs   → /compact runs, then the review skill
+//   /compact /review check auth.mjs     → /compact runs, then the review skill
+//   /review /auto-compact 80 check auth → /auto-compact 80 runs, then /review on text
+//   /auto-compact 80 /yolo fix auth.mjs → both commands run, then one turn on text
 //
-// Leading /commands each take the words up to the next recognised /name.
-// After that, every recognised /skill anywhere in the text is loaded and taken
-// out of the text; other /words (paths like /tmp, unknown names) stay put.
+// Commands and skills may appear in any order. Each command takes only its own
+// argument tokens (never swallowing the user's prompt text after a 0-arg or
+// 1-arg command); every recognised /skill is loaded and stripped from the
+// prompt text; other /words (paths like /tmp, unknown names) stay put.
 // The task text keeps its own line breaks and indentation. Returns null when
 // the line is a single /name at its start, so the usual path handles it.
-export const REST_OF_LINE_COMMANDS = new Set(["loop", "bg", "background", "schedule", "board", "kanban"]);
+export const REST_OF_LINE_COMMANDS = new Set(["loop", "bg", "background", "schedule", "board", "kanban", "btw", "feedback", "bug"]);
+
+const ZERO_ARG_COMMANDS = new Set([
+  "help", "status", "clear", "fork", "tree", "cost", "usage", "cwd", "config",
+  "version", "exit", "compare-personality", "diff", "hooks", "init", "tools",
+  "profile", "providers", "login", "llama-stop", "packages", "connections", "bridge",
+]);
+
+const ONE_ARG_COMMANDS = new Set([
+  "image", "resume", "expand-skill", "expand", "model", "default", "doctor",
+  "logout", "install", "uninstall", "connect", "disconnect", "switch-provider",
+]);
+
+function commandArgTokenCount(canonical, avail) {
+  if (!avail.length || ZERO_ARG_COMMANDS.has(canonical) || canonical === "plan") return 0;
+  if (ONE_ARG_COMMANDS.has(canonical)) return 1;
+  const first = avail[0].t;
+  switch (canonical) {
+    case "auto-compact":
+      return /^(on|off|true|false|yes|no|enable|enabled|disable|disabled|auto|default|reset|\d+(?:\.\d+)?%?)$/i.test(first) ? 1 : 0;
+    case "compact":
+      return /^now$/i.test(first) ? 1 : 0;
+    case "yolo":
+      return /^(on|off|yes|no|1|0|true|false|stop)$/i.test(first) ? 1 : 0;
+    case "mode":
+      return normalizeMode(first) ? 1 : 0;
+    case "personality":
+      return /^(classic|lean)$/i.test(first) ? 1 : 0;
+    case "effort":
+      return /^(off|low|medium|high|xhigh)$/i.test(first) ? 1 : 0;
+    case "thinking":
+      return /^(on|off|last)$/i.test(first) ? 1 : 0;
+    case "route":
+      if (/^learn$/i.test(first) && avail[1] && /^--all$/i.test(avail[1].t)) return 2;
+      return /^(coding|assistant|auto|learn)$/i.test(first) ? 1 : 0;
+    case "context":
+      return /^(auto|detect|\d+(?:\.\d+)?[km]?)$/i.test(first) ? 1 : 0;
+    case "inbox":
+      return /^clear$/i.test(first) ? 1 : 0;
+    case "agents":
+    case "templates":
+      return /^reload$/i.test(first) ? 1 : 0;
+    case "omnibots":
+      return /^(start|status|stop)$/i.test(first) ? 1 : 0;
+    case "update-omni":
+      return /^check$/i.test(first) ? 1 : 0;
+    case "github":
+      return /^(prs|issues|runs|repos)$/i.test(first) ? 1 : 0;
+    case "workspace":
+      if (/^scope$/i.test(first) && avail[1] && /^(folder|system)$/i.test(avail[1].t)) return 2;
+      return /^(trust|untrust)$/i.test(first) ? 1 : 0;
+    default:
+      return avail.length;
+  }
+}
 
 export function parseSlashLine(ctx, line) {
   const src = String(line || "");
   const tokens = [...src.matchAll(/\S+/g)].map((m) => ({ t: m[0], at: m.index }));
+  if (!tokens.length) return null;
   const kindOf = (t) => (t.length > 1 && t.startsWith("/") ? slashKind(ctx, t) : "unknown");
   // These take the rest of the line as their prompt, slash commands and all:
   // "/loop 5m /inbox" is one /loop, not /loop then /inbox.
-  if (tokens.length && REST_OF_LINE_COMMANDS.has(tokens[0].t.slice(1).toLowerCase()) && kindOf(tokens[0].t) === "command") return null;
+  if (kindOf(tokens[0].t) === "command" && REST_OF_LINE_COMMANDS.has(tokens[0].t.slice(1).toLowerCase())) return null;
+
   const commands = [];
-  let i = 0;
-  while (i < tokens.length && kindOf(tokens[i].t) === "command") {
-    const head = tokens[i++].t;
-    const args = [];
-    while (i < tokens.length && kindOf(tokens[i].t) === "unknown") args.push(tokens[i++].t);
-    commands.push({ name: head.slice(1), arg: args.join(" "), parts: [head, ...args] });
-  }
   const skills = [];
+  const removed = [];
+  let firstAtZero = false;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const { t, at } = tokens[i];
+    const kind = kindOf(t);
+    if (kind === "command") {
+      if (i === 0) firstAtZero = true;
+      const canonical = findCommand(t.slice(1))?.name || t.slice(1).toLowerCase();
+      const avail = [];
+      let j = i + 1;
+      while (j < tokens.length && kindOf(tokens[j].t) === "unknown") avail.push(tokens[j++]);
+      const take = Math.min(avail.length, commandArgTokenCount(canonical, avail));
+      const argTokens = avail.slice(0, take).map((x) => x.t);
+      commands.push({ name: t.slice(1), arg: argTokens.join(" "), parts: [t, ...argTokens] });
+      const endTok = take > 0 ? avail[take - 1] : tokens[i];
+      let end = endTok.at + endTok.t.length;
+      if (src[end] === " ") end++;
+      removed.push([at, end]);
+      i += take;
+    } else if (kind === "skill") {
+      if (i === 0) firstAtZero = true;
+      const skill = ctx.skillByCommand.get(t);
+      if (skill && !skills.includes(skill)) skills.push(skill);
+      let end = at + t.length;
+      if (src[end] === " ") end++;
+      removed.push([at, end]);
+    }
+  }
+
+  const n = commands.length + skills.length;
+  // One command or skill typed first is handled by the usual single-item path;
+  // one named later in the text ("fix this /compact", "use /python here") or
+  // any combination of 2+ commands/skills runs here.
+  if (n === 0 || (n === 1 && firstAtZero)) return null;
+
   let text = "";
-  let pos = i < tokens.length ? tokens[i].at : src.length;
-  let skillFirst = false;
-  for (let k = i; k < tokens.length; k++) {
-    const { t, at } = tokens[k];
-    if (kindOf(t) !== "skill") continue;
-    const skill = ctx.skillByCommand.get(t);
-    if (!skills.includes(skill)) skills.push(skill);
-    if (k === 0) skillFirst = true;
-    text += src.slice(pos, at);
-    pos = at + t.length;
-    // Drop one space after the name so "a /x b" reads "a b", not "a  b".
-    if (src[pos] === " ") pos++;
+  let pos = 0;
+  for (const [a, b] of removed) {
+    text += src.slice(pos, a);
+    pos = b;
   }
   text = (text + src.slice(pos)).trim();
-  const n = commands.length + skills.length;
-  // One skill typed first is the usual "/skill args"; one named later in the
-  // text ("use /python for this") still loads.
-  if (n === 0 || (n === 1 && (commands.length || skillFirst))) return null;
   return { commands, skills, text };
 }
 

@@ -85,7 +85,7 @@ test("a very narrow terminal still produces one line per row", () => {
 test("at most MENU_MAX rows plus one hint line are drawn", () => {
   const lines = formatMenuRows(wideRows, { width: 100, selected: 0 });
   assert.equal(lines.length, MENU_MAX + 1);
-  assert.match(strip(lines.at(-1)), /select .* Enter run/);
+  assert.match(strip(lines.at(-1)), /select .* Enter\/Tab choose/);
 });
 
 test("the visible window scrolls with the selection", () => {

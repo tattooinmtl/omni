@@ -8,9 +8,39 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.59 — 2026-12-07
+
+- **Shipped:** this PR · — · TattooAI/slash-multi-autocompact · f4595ef6-d73d-4308-9f11-d1a0f6903b26
+- **`Enter` on the `/` menu chooses the `/command` or `/skill` instead of sending the prompt.**
+  While the live `/` menu is open (from `/`, arrow navigation, or prefix filtering
+  like `/co`), pressing `Enter` or `Tab` inserts the highlighted name plus a
+  trailing space and closes the menu without submitting, so you can keep typing
+  arguments or chain more `/` commands in the same prompt. Pressing `Enter`
+  with the menu closed submits the prompt.
+- **Multiple `/commands` and `/skills` anywhere in the same prompt.** The `/`
+  menu now offers built-in `/commands` as well as `/skills` on later `/` tokens
+  (including after a `/skill` or after prompt text). `parseSlashLine` runs
+  commands and loads skills in any order without 0-arg or 1-arg commands eating
+  the user's trailing prompt text, `recognizedSlashRanges` highlights each
+  recognised command and skill in blue, and prompts with multiple `/commands`
+  plus text (and no `/skill`) now run an agent turn on the remaining text
+  instead of dropping it.
+- **Re-added `/auto-compact (<80>%)` (alias `/autocompact`).** Pass a plain
+  percentage number with no `%` required (e.g. `/auto-compact 60` or
+  `/auto-compact 80`) to set when auto-compaction runs as a percentage of the
+  active model's context window (`settings.compaction.autoCompactPercent`,
+  saved to `settings.json`); `/auto-compact off` disables auto-compaction,
+  `/auto-compact reset` restores the default threshold, and a bare
+  `/auto-compact` prints the current setting. Also runs mid-turn.
+- Tests: `tests/slash-anywhere.test.mjs` and `tests/slash-menu.test.mjs` pin
+  `Enter`/`Tab` menu selection without submitting, `/commands` offered after
+  skills and text, mixed multi-command + skill + prompt parsing in any order,
+  blue highlighting, and `/auto-compact` (`60`, `80`, `off`, `reset`) threshold
+  calculation and persistence.
+
 ## 3.6.58 — 2026-12-01
 
-- **Shipped:** this PR · — · TattooAI/slash-commands-agent-blocking-1bd8d6 · faed9b8b-f91c-4646-8009-9a2a6e867ebb
+- **Shipped:** [#121](https://github.com/tattooinmtl/omni/pull/121) · a2aadae · TattooAI/slash-commands-agent-blocking-1bd8d6 · faed9b8b-f91c-4646-8009-9a2a6e867ebb
 - **/commands and /skills no longer wait for Omi to finish.** Typed while a
   turn runs, `/yolo`, `/mode`, a bare `/plan` and the read-only commands
   (`/status`, `/cost`, `/help`…) run right away, and `/python fix the parser`

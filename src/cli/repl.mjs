@@ -94,8 +94,8 @@ export function formatMenuRows(rows, { width = 80, selected = 0, max = MENU_MAX 
   });
 
   const hint = rows.length > max
-    ? `  ${sel + 1}/${rows.length} — ↑/↓ select · Tab pick · Enter run · keep typing to filter`
-    : "  ↑/↓ select · Tab pick · Enter run · keep typing to filter";
+    ? `  ${sel + 1}/${rows.length} — ↑/↓ select · Enter/Tab choose · keep typing to filter`
+    : "  ↑/↓ select · Enter/Tab choose · keep typing to filter";
   lines.push(c.dim(hint.slice(0, rowWidth)));
   return lines;
 }
@@ -121,7 +121,7 @@ export function wantBracketedPaste({ tty, env = process.env } = {}) {
 //
 // /mode and /yolo are here too: switching the permission mode mid-turn is
 // what Shift+Tab already does, and the turn's next tool call goes by it.
-export const INSTANT_WHILE_BUSY = new Set(["btw", "help", "status", "cost", "usage", "limits", "quota", "version", "about", "bg", "loop", "mode", "yolo"]);
+export const INSTANT_WHILE_BUSY = new Set(["btw", "help", "status", "cost", "usage", "limits", "quota", "version", "about", "bg", "loop", "mode", "yolo", "auto-compact", "autocompact"]);
 
 // Can `/name arg` run right now, mid-turn? /plan only when it just switches
 // the mode: "/plan <prompt>" starts a turn of its own, so it waits.
@@ -184,6 +184,27 @@ export function isSlashInput(ctx, text) {
 // arrow keys, Home/End and pastes also start with ESC and used to kill it.
 export function isInterruptKey(chunk) {
   return chunk === "\x1b" || chunk === "\x1b\x1b";
+}
+
+// Keys that choose the highlighted "/" menu row instead of submitting.
+export function isMenuAcceptKey(chunk) {
+  return chunk === "\t" || chunk === "\r" || chunk === "\n" || chunk === "\r\n";
+}
+
+// Replace the "/word" at the caret with the picked "/" menu entry (plus a
+// trailing space so you can keep typing or add another /command or /skill), or
+// null when no "/" menu entry applies at `cursor`.
+export function completeSlashAtCaret(ctx, line, cursor, { selected = 0, moved = false } = {}) {
+  const s = String(line || "");
+  const cur = cursor ?? s.length;
+  const tok = slashTokenAt(s, cur);
+  const rows = tok ? slashMenuRows(ctx, s, cur) : [];
+  const row = rows[Math.min(Math.max(0, selected), rows.length - 1)];
+  if (!tok || !row) return null;
+  const exactRow = !moved ? rows.find((r) => r.usage.split(/\s+/)[0].toLowerCase() === tok.word.toLowerCase()) : null;
+  const name = (exactRow || row).usage.split(/\s+/)[0];
+  const next = acceptSlashRow(s, tok, name);
+  return { line: next.line, cursor: next.cursor, name };
 }
 
 export async function startRepl(ctx, { resumeMode = false } = {}) {
@@ -336,7 +357,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
     getState: () => {
       const cols = process.stdout.columns || 80;
       const line = rl.line || "";
-      menuShown = !multiLine && queue.editing === null ? slashMenuRows(ctx, line, rl.cursor ?? line.length) : [];
+      menuShown = !multiLine && queue.editing === null ? buildMenuRows(line, rl.cursor ?? line.length) : [];
       if (menuSelected >= menuShown.length) menuSelected = Math.max(0, menuShown.length - 1);
       const note = footerNote;
       return {
@@ -436,10 +457,16 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
       // Shift+Tab cycles the permission mode, idle or mid-turn. Caught here,
       // before readline, which would also treat it as Tab and complete.
       if (s === "\x1b[Z") { announceMode(cyclePermissionMode()); return; }
-      // Tab on a "/word" (anywhere in the line) takes the highlighted name.
-      // Done here rather than in readline's completer, which pauses readline
-      // and would blink the whole box away.
-      if (s === "\t" && footer && !multiLine && queue.editing === null && !rl.paused && completeMenuWord()) { renderFooter(); return; }
+      // Enter or Tab on a "/word" (anywhere in the line) chooses the
+      // highlighted /command or /skill, inserts a space and closes the menu
+      // without sending the prompt, so you can chain more /commands or keep
+      // typing. Pressing Enter again (with the menu closed) sends.
+      const canCompleteMenu = !multiLine && queue.editing === null && !rl.paused && !filter.bracketed && !filter.pending && (footer || (promptActive && !ctx.currentAbort));
+      if (isMenuAcceptKey(s) && canCompleteMenu && completeMenuWord()) {
+        if (footer) renderFooter();
+        else { redrawInputLine(rl.line); renderMenu(); }
+        return;
+      }
       // readline raises Ctrl-C itself while it has the keyboard; when it's
       // paused (plain-mode generation) nobody would see it.
       if (rl.paused && ctx.currentAbort && s.includes("\x03")) { ctx.currentAbort.abort(); return; }
@@ -572,16 +599,17 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
     menuLastCursor = 0;
     menuSelected = 0;
     menuMoved = false;
+    menuDismissed = false;
   }
 
   // ── Live "/" command menu ────────────────────────────────────────────────
   // While the word at the caret starts with "/" (first word or any later one,
   // see slashTokenAt), a filtered list renders and narrows as you type ("/m"
   // shows every name starting with m; an empty "/" shows all of them).
-  // Up/Down move the highlight; Tab puts the highlighted name in place of the
-  // word and adds a space, so you can name another skill or keep typing;
-  // Enter does the same and sends. Only that word changes, never the rest of
-  // the prompt.
+  // Up/Down move the highlight; Enter or Tab puts the highlighted name in
+  // place of the word and adds a space (closing the menu without sending), so
+  // you can add another /command or /skill or keep typing; Enter with the menu
+  // closed sends the prompt.
   let menuLines = 0;      // plain mode: rows the menu occupies below the input
   let menuSelected = 0;   // index into the current menu rows, highlighted row
   let menuLastLine = "";  // rl.line as of the last non-arrow keystroke — see
@@ -593,34 +621,25 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
 
   let menuLastCursor = 0; // rl.cursor at that same moment
   let menuMoved = false;  // the highlight was moved with the arrows
+  let menuDismissed = false; // just completed a /word — keep menu closed until next edit
 
-  const buildMenuRows = (line, cursor) => slashMenuRows(ctx, line, cursor);
-
-  // The name Enter / Tab should use for the "/word" at the caret: the
-  // highlighted row, or the word itself when it is already a full name and
-  // you never moved the highlight (so "/python" stays /python even when
-  // "/python-coding" sorts first).
-  function pickedMenuName(line, cursor) {
-    const tok = slashTokenAt(line, cursor);
-    const rows = tok ? buildMenuRows(line, cursor) : [];
-    const row = rows[Math.min(menuSelected, rows.length - 1)];
-    if (!tok || !row) return null;
-    const exact = rows.some((r) => r.usage.split(/\s+/)[0].toLowerCase() === tok.word.toLowerCase());
-    return { tok, name: !menuMoved && exact ? tok.word : row.usage.split(/\s+/)[0] };
+  function buildMenuRows(line, cursor) {
+    return menuDismissed ? [] : slashMenuRows(ctx, line, cursor);
   }
 
-  // Tab with the menu open: put the picked name in the line, caret after it.
+  // Enter or Tab with the menu open: put the picked name in the line, caret after it.
   function completeMenuWord() {
+    if (menuDismissed) return false;
     const line = rl.line || "";
-    const pick = pickedMenuName(line, rl.cursor ?? line.length);
-    if (!pick) return false;
-    const next = acceptSlashRow(line, pick.tok, pick.name);
+    const next = completeSlashAtCaret(ctx, line, rl.cursor ?? line.length, { selected: menuSelected, moved: menuMoved });
+    if (!next) return false;
     rl.line = next.line;
     rl.cursor = next.cursor;
     menuLastLine = next.line;
     menuLastCursor = next.cursor;
     menuSelected = 0;
     menuMoved = false;
+    menuDismissed = true;
     return true;
   }
 
@@ -678,6 +697,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
     menuLines = 0;
     menuSelected = 0;
     menuMoved = false;
+    menuDismissed = false;
   }
 
   // Registered after readline's own listener on the same stream, so it runs
@@ -713,6 +733,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
           }
         }
         if (!(key && (key.name === "return" || key.name === "enter"))) {
+          menuDismissed = false;
           menuLastLine = rl.line || "";
           menuLastCursor = rl.cursor ?? menuLastLine.length;
           menuSelected = 0;
@@ -740,6 +761,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
         return;
       }
 
+      menuDismissed = false;
       menuLastLine = rl.line || "";
       menuLastCursor = rl.cursor ?? menuLastLine.length;
       menuSelected = 0;
@@ -923,8 +945,11 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
 
     const commandLine = fullLine.trim();
 
-    // Several /commands and /skills in one prompt: the commands run in order,
-    // then every skill named is loaded for one turn on the remaining text.
+    let agentText = fullLine;
+
+    // Several /commands and /skills in one prompt (or one after text): the
+    // commands run in order, then skills (if any) load, and any remaining
+    // prompt text goes to the agent for one turn.
     const multi = parseSlashLine(ctx, commandLine);
     if (multi) {
       for (const cmd of multi.commands) {
@@ -943,43 +968,45 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
         for (const skill of multi.skills) infoLine(skillLoadedLine(skill));
         await applySkills(multi.skills, multi.text, ctx.messages, ctx.session, { contextMode: ctx.contextMode });
         if (!reportMissingKey(ctx.model) && !activeModelBlockedByHealth(ctx)) await runAgentTurns();
-      }
-      return showPrompt();
-    }
-    // A prompt template expands into the text it stands for and then goes to
-    // the agent exactly like something you typed (hooks, plan mode, router).
-    let agentText = fullLine;
-    const kind = commandLine.startsWith("/") ? slashKind(ctx, commandLine) : "text";
-    if (kind === "template") {
-      const head = commandLine.split(/\s+/)[0];
-      const template = ctx.templates.get(head.toLowerCase());
-      agentText = expandTemplate(template, commandLine.slice(head.length));
-      infoLine(`▸ template ${template.command} (${template.scope})`);
-    } else if (commandLine.startsWith("/")) {
-      const parts = commandLine.split(/\s+/);
-      const cmdName = parts[0].slice(1);
-      const arg = parts.slice(1).join(" ");
-
-      // Skills run a turn with their instructions. A built-in of the same name
-      // wins (slashKind), so /omnibots hits the launcher, not the model.
-      if (slashKind(ctx, commandLine) === "skill") {
-        const skill = ctx.skillByCommand.get(parts[0]);
-        infoLine(skillLoadedLine(skill));
-        await applySkill(skill, arg, ctx.messages, ctx.session, { contextMode: ctx.contextMode });
-        await runAgentTurns();
         return showPrompt();
       }
+      if (!multi.text) return showPrompt();
+      agentText = multi.text;
+    } else {
+      // A prompt template expands into the text it stands for and then goes to
+      // the agent exactly like something you typed (hooks, plan mode, router).
+      const kind = commandLine.startsWith("/") ? slashKind(ctx, commandLine) : "text";
+      if (kind === "template") {
+        const head = commandLine.split(/\s+/)[0];
+        const template = ctx.templates.get(head.toLowerCase());
+        agentText = expandTemplate(template, commandLine.slice(head.length));
+        infoLine(`▸ template ${template.command} (${template.scope})`);
+      } else if (commandLine.startsWith("/")) {
+        const parts = commandLine.split(/\s+/);
+        const cmdName = parts[0].slice(1);
+        const arg = parts.slice(1).join(" ");
 
-      const result = await dispatchCommand(ctx, cmdName, arg, parts);
-      if (result?.closed) return;
-      if (result?.startTurn) {
-        if (result.prompt) {
-          ctx.messages.push({ role: "user", content: result.prompt });
-          await ctx.session.append({ type: "user", content: result.prompt });
+        // Skills run a turn with their instructions. A built-in of the same name
+        // wins (slashKind), so /omnibots hits the launcher, not the model.
+        if (slashKind(ctx, commandLine) === "skill") {
+          const skill = ctx.skillByCommand.get(parts[0]);
+          infoLine(skillLoadedLine(skill));
+          await applySkill(skill, arg, ctx.messages, ctx.session, { contextMode: ctx.contextMode });
+          await runAgentTurns();
+          return showPrompt();
         }
-        if (!reportMissingKey(ctx.model) && !activeModelBlockedByHealth(ctx)) await runAgentTurns();
+
+        const result = await dispatchCommand(ctx, cmdName, arg, parts);
+        if (result?.closed) return;
+        if (result?.startTurn) {
+          if (result.prompt) {
+            ctx.messages.push({ role: "user", content: result.prompt });
+            await ctx.session.append({ type: "user", content: result.prompt });
+          }
+          if (!reportMissingKey(ctx.model) && !activeModelBlockedByHealth(ctx)) await runAgentTurns();
+        }
+        return showPrompt();
       }
-      return showPrompt();
     }
 
     // Plain input → the agent, after any UserPromptSubmit hooks have had a say.
@@ -1060,6 +1087,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
     menuLastCursor = t.length;
     menuSelected = 0;
     menuMoved = false;
+    menuDismissed = false;
   }
 
   // A paste made while editing a queued prompt belongs to that prompt.
@@ -1200,17 +1228,6 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
       return;
     }
     promptActive = false;
-    // Enter takes whichever row is highlighted in the live "/" menu for the
-    // "/word" at the caret, not necessarily the literal text typed (typed
-    // "/mod", arrowed to "/model", Enter runs "/model"; untouched, the top
-    // match, or the word itself when it is already a full name). Only that
-    // word is swapped, wherever it is; the rest of the prompt stays. Worked
-    // out from the line itself, not from what was last drawn: keys that
-    // arrive in one chunk reach Enter before the menu is ever rendered.
-    if (!multiLine && input === menuLastLine) {
-      const pick = pickedMenuName(input, menuLastCursor);
-      if (pick) input = acceptSlashRow(input, pick.tok, pick.name, { space: false }).line;
-    }
     clearMenuAfterSubmit();
     menuLastLine = "";
     menuLastCursor = 0;
