@@ -826,9 +826,15 @@ export const DEFAULT_COMPACT_AT_TOKENS = 160000;
 export function autoCompactThreshold(model, settings) {
   const window = model?.contextWindow || 0;
   if (!window) return 0;
+  const comp = settings?.compaction || {};
+  if (comp.enabled === false || comp.autoCompact === false) return 0;
+  const pct = Number(comp.autoCompactPercent);
+  if (Number.isFinite(pct) && pct > 0 && pct < 100) {
+    return Math.max(1, Math.floor(window * (pct / 100)));
+  }
   const budget = Math.max(window - (model.maxTokens || 0), Math.floor(window * 0.5));
   const near = Math.floor(budget * 0.85);
-  const configured = Number(settings?.compaction?.compactAtTokens);
+  const configured = Number(comp.compactAtTokens);
   const cap = Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_COMPACT_AT_TOKENS;
   return Math.min(near, cap);
 }
@@ -837,6 +843,7 @@ async function maybeAutoCompact({ model, settings, messages, session, sessionGoa
   const window = model.contextWindow;
   if (!window) return false;
   const threshold = autoCompactThreshold(model, settings);
+  if (threshold <= 0) return false;
   const used = session.contextTokens || estimateTokens(messages);
   if (used < threshold) return false;
   const r = await forgeCompact(messages, {
