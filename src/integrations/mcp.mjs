@@ -29,6 +29,7 @@ import { HOME } from "../core/config.mjs";
 import { tools, impl } from "../tools/index.mjs";
 import { INSTALL_ROOT } from "../paths.mjs";
 import { atomicWriteFileSync } from "../core/atomic-write.mjs";
+import { killTree } from "../core/kill-tree.mjs";
 import { authHeaderFor, authHeaderSync, refreshSignIn } from "./mcp-auth.mjs";
 
 const CACHE_PATH = path.join(HOME, "mcp-cache.json");
@@ -645,22 +646,7 @@ async function openConnection(name) {
 // child and survives, so every idle timeout, /mcp reconnect and exit leaked a
 // running server. taskkill /T walks the tree.
 function killProc(proc) {
-  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
-  if (process.platform === "win32" && proc.pid) {
-    try {
-      const killer = spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
-      killer.on("error", () => { try { proc.kill(); } catch { /* already gone */ } });
-      killer.unref?.();
-      return;
-    } catch {
-      /* fall through to the plain kill below */
-    }
-  }
-  try {
-    proc.kill();
-  } catch {
-    /* already gone */
-  }
+  killTree(proc, { signal: "SIGTERM" });
 }
 
 // StreamableHTTP servers keep per-session state keyed by Mcp-Session-Id and

@@ -7,6 +7,7 @@
 
 import { syntheticUser } from "../core/synthetic.mjs";
 import fs from "node:fs";
+import { Checkpointer, clearAllCheckpoints, formatBytes } from "../core/checkpoints.mjs";
 import path from "node:path";
 import readline from "node:readline";
 import { spawnSync } from "node:child_process";
@@ -91,6 +92,52 @@ function pkgVersion() {
   } catch {
     return "?";
   }
+}
+
+
+// /rewind status | on | off | clear [all]
+async function rewindAdmin(ctx, sub, rest) {
+  const cp = ctx.checkpointer || (sub === "status" || sub === "clear" ? new Checkpointer({ limits: ctx.settings?.checkpoints }) : null);
+  if (!cp) { warnLine("checkpoints are off everywhere (settings.checkpoints is false)"); return; }
+  if (sub === "status") {
+    const s = await cp.status();
+    if (ctx.settings?.checkpoints === false) infoLine("checkpoints: off everywhere (settings.checkpoints is false)");
+    else infoLine(`checkpoints here: ${s.off ? s.off : `on${s.forced ? " (size limits overridden with /rewind on)" : ""}`}`);
+    infoLine(`this folder: ${s.count} checkpoint(s), ${formatBytes(s.bytes)} · all folders: ${formatBytes(s.totalBytes)}`);
+    const l = s.limits;
+    infoLine(`limits: ${l.maxFileMB} MB a file, ${formatBytes(l.maxWorkspaceMB * 1024 * 1024)} / ${l.maxFiles.toLocaleString("en-US")} files a folder, ${l.snapshotSeconds}s a snapshot, ${l.maxPerProject} kept for ${l.keepDays} days, ${formatBytes(l.maxTotalMB * 1024 * 1024)} in all (settings.checkpoints)`);
+    return;
+  }
+  if (sub === "on") {
+    cp.enable();
+    const off = cp.disabled;
+    if (off) warnLine(off); // drive root, home folder: never
+    else infoLine("checkpoints on for this folder (size limits overridden; /rewind off to stop)");
+    return;
+  }
+  if (sub === "off") {
+    cp.disable();
+    infoLine("checkpoints off for this folder until /rewind on");
+    return;
+  }
+  // clear
+  const everything = (rest[0] || "").toLowerCase() === "all";
+  const yes = rest.some((w) => /^(yes|-y|--yes)$/i.test(w));
+  const target = everything ? "every folder's checkpoints" : "this folder's checkpoints";
+  if (!yes) {
+    if (!ctx.canRaw) { infoLine(`this deletes ${target} for good: /rewind clear${everything ? " all" : ""} yes`); return; }
+    const ok = await runArrowPicker([{ id: "no", label: "No, keep them" }, { id: "yes", label: `Yes, delete ${target}` }], { ctx, title: `Delete ${target}? It can't be undone.` });
+    if (ok !== "yes") { infoLine("nothing deleted"); return; }
+  }
+  try {
+    if (everything) {
+      const r = await clearAllCheckpoints();
+      infoLine(`deleted ${r.removed} checkpoint store(s), ${formatBytes(r.freed)}${r.busy ? ` · ${r.busy} in use by another session, left alone` : ""}`);
+    } else {
+      const freed = await cp.clear();
+      infoLine(`deleted this folder's checkpoints, ${formatBytes(freed)}`);
+    }
+  } catch (e) { warnLine(e.message); }
 }
 
 export const COMMANDS = [
@@ -410,14 +457,22 @@ export const COMMANDS = [
     },
   },
   {
-    name: "rewind", aliases: ["undo"], usage: "/rewind [checkpoint #] [code|chat|both]", category: "Session",
+    name: "rewind", aliases: ["undo"], usage: "/rewind [checkpoint # [code|chat|both] | status | on | off | clear [all]]", category: "Session",
     summary: "put files (and/or the conversation) back the way they were before an earlier turn",
     handler: async (ctx, arg) => {
+      const words = arg.trim().split(/\s+/).filter(Boolean);
+      const sub = (words[0] || "").toLowerCase();
+      if (["status", "on", "off", "clear"].includes(sub)) return rewindAdmin(ctx, sub, words.slice(1));
       const cp = ctx.checkpointer;
       if (!cp) { warnLine("checkpoints are off (settings.checkpoints is false)"); return; }
       const all = cp.list({ limit: 40 }).filter((e) => e.kind !== "undo" || e.session === ctx.session?.file);
-      if (!all.length) { infoLine("no checkpoints yet: one is taken before each turn that changes something"); return; }
-      const [idArg, whatArg] = arg.trim().split(/\s+/);
+      if (!all.length) {
+        const off = cp.disabled;
+        if (off) warnLine(off);
+        else infoLine("no checkpoints yet: one is taken before each turn that changes something");
+        return;
+      }
+      const [idArg, whatArg] = words;
       let entry = null;
       if (idArg && /^#?\d+$/.test(idArg)) {
         entry = all.find((e) => e.id === Number(idArg.replace("#", "")));
@@ -432,7 +487,7 @@ export const COMMANDS = [
       } else {
         infoLine("checkpoints, newest first (each one is the state just before that prompt ran):");
         for (const e of all.slice(0, 15)) console.log(`  #${String(e.id).padEnd(4)} ${formatWhen(e.time)}  ${e.label || e.kind}`);
-        infoLine("/rewind <#> [code|chat|both] restores one");
+        infoLine("/rewind <#> [code|chat|both] restores one · /rewind status|on|off|clear");
         return;
       }
       const sameSession = entry.session && ctx.session?.file && path.resolve(entry.session).toLowerCase() === path.resolve(ctx.session.file).toLowerCase();
@@ -449,13 +504,19 @@ export const COMMANDS = [
 
       if (what === "both" || what === "code") {
         let changes;
-        try { changes = cp.changesSince(entry); } catch (e) { warnLine(e.message); return; }
+        try { changes = await cp.changesSince(entry); } catch (e) { warnLine(e.message); return; }
         if (!changes.length) infoLine("files: already as they were at that checkpoint");
         else {
-          const r = cp.restore(entry, { session: ctx.session?.file, messageIndex: ctx.messages.length });
+          let r;
+          try { r = await cp.restore(entry, { session: ctx.session?.file, messageIndex: ctx.messages.length }); }
+          catch (e) { warnLine(`files not restored: ${e.message}`); return; }
           infoLine(`files: restored ${r.restored.length}, removed ${r.removed.length} created since then`);
+          if (r.leftAlone.length) {
+            warnLine(`left alone (no backup of the current version): ${r.leftAlone.slice(0, 5).join(", ")}${r.leftAlone.length > 5 ? ` and ${r.leftAlone.length - 5} more` : ""}`);
+          }
           infoLine(`changed your mind? /rewind ${r.undo.id} code puts them back`);
         }
+        if (entry.skipped?.length) infoLine(`not in that checkpoint (over ${cp.limits.maxFileMB} MB): ${entry.skipped.slice(0, 3).join(", ")}${entry.skipped.length > 3 ? "…" : ""}`);
       }
       if (what === "both" || what === "chat") {
         if (Number.isInteger(entry.messageIndex) && entry.messageIndex > 0 && entry.messageIndex <= ctx.messages.length) {

@@ -994,7 +994,19 @@ export async function loadSettings() {
 
 // Persist settings back to settings.json (pretty-printed, UTF-8 no BOM).
 // Note: env-var key overrides always win on next load (see applyEnvKeyOverrides).
-export async function saveSettings(settings) {
+//
+// Saves run one at a time: they used to share a fixed temp name
+// (settings.json.tmp), so two at once raced on it, one rename failed with
+// ENOENT (swallowed by the caller) and that change was lost. Each save now
+// waits for the previous one and writes its own temp file.
+let settingsSaveChain = Promise.resolve();
+export function saveSettings(settings) {
+  const run = settingsSaveChain.then(() => writeSettingsFile(settings));
+  settingsSaveChain = run.catch(() => {});
+  return run;
+}
+
+async function writeSettingsFile(settings) {
   ensureHome();
   // Refuse to write when this session booted on defaults because the real
   // settings.json could not be parsed. Saving here would replace a file that
@@ -1084,9 +1096,23 @@ export async function saveSettings(settings) {
   }
   // Write-then-rename so a crash mid-write can never truncate settings.json
   // (which may hold API keys) to an empty file.
-  const tmp = SETTINGS_PATH + ".tmp";
-  await fs.promises.writeFile(tmp, JSON.stringify(clean, null, 2), { encoding: "utf8" });
-  await fs.promises.rename(tmp, SETTINGS_PATH);
+  // A unique temp name also keeps two Omni processes from colliding.
+  const tmp = `${SETTINGS_PATH}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    await fs.promises.writeFile(tmp, JSON.stringify(clean, null, 2), { encoding: "utf8" });
+    // Windows: an antivirus scan of the new file can make the rename fail
+    // for a moment.
+    for (let attempt = 0; ; attempt++) {
+      try { await fs.promises.rename(tmp, SETTINGS_PATH); break; }
+      catch (e) {
+        if (attempt >= 5 || !["EPERM", "EACCES", "EBUSY"].includes(e.code)) throw e;
+        await new Promise((r) => setTimeout(r, 20 * (attempt + 1)));
+      }
+    }
+  } catch (e) {
+    try { await fs.promises.unlink(tmp); } catch { /* already gone */ }
+    throw e;
+  }
 }
 
 export function resolveModel(settings, modelKey) {
