@@ -43,6 +43,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { killTree } from "./kill-tree.mjs";
 import { publishActivity } from "../local/activity-bus.mjs";
 import { TOOLS_HUB_ID } from "../local/graph-ids.mjs";
 
@@ -145,13 +146,6 @@ export function loadHooks({ installRoot, files = [], settingsHooks = [], cwd = p
   return { loaded, errors };
 }
 
-function killTree(child) {
-  if (!child?.pid) return;
-  try {
-    if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    else child.kill("SIGKILL");
-  } catch { /* already gone */ }
-}
 
 function runCommand(hook, payload) {
   return new Promise((resolve) => {

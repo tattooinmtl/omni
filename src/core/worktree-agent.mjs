@@ -21,19 +21,26 @@ import { spawn, spawnSync } from "node:child_process";
 import { HOME } from "./config.mjs";
 import { INSTALL_ROOT } from "../paths.mjs";
 import { findProjectRoot } from "./instructions.mjs";
+import { killTree } from "./kill-tree.mjs";
+import { gitBinary } from "./git-run.mjs";
+
+const GIT_TIMEOUT_MS = 120000;
 
 function git(cwd, args, { input, allowFail = false, identity = false } = {}) {
   const pre = ["-c", "core.quotepath=false"];
   // Commits need an identity; fall back to Omni's only when the repo has none.
   if (identity && !hasIdentity(cwd)) pre.push("-c", "user.name=Omni", "-c", "user.email=omni@localhost");
-  const r = spawnSync("git", [...pre, ...args], { cwd, encoding: "utf8", input, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  // The real git binary (not Windows' cmd\git.exe launcher), so the timeout
+  // stops git itself instead of leaving it running in the background.
+  const r = spawnSync(gitBinary(), [...pre, ...args], { cwd, encoding: "utf8", input, windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
+  if (r.error?.code === "ETIMEDOUT") throw new Error(`git ${args[0]} took over ${GIT_TIMEOUT_MS / 1000}s and was stopped`);
   if (r.error) throw new Error(r.error.code === "ENOENT" ? "git is not installed" : r.error.message);
   if (r.status !== 0 && !allowFail) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout || "").trim().split(/\r?\n/).slice(0, 3).join(" ")}`);
   return { ok: r.status === 0, out: r.stdout || "", err: r.stderr || "" };
 }
 
 function hasIdentity(cwd) {
-  const r = spawnSync("git", ["config", "user.email"], { cwd, encoding: "utf8", windowsHide: true });
+  const r = spawnSync(gitBinary(), ["config", "user.email"], { cwd, encoding: "utf8", windowsHide: true, timeout: 15000 });
   return r.status === 0 && Boolean((r.stdout || "").trim());
 }
 
@@ -78,12 +85,7 @@ export function runHeadlessAgent({ cwd, prompt, model = null, agent = null, mode
     child.stderr.on("data", (d) => { if (stderr.length < 200000) stderr += d; });
     child.stdin.on("error", () => {});
     child.stdin.end(String(prompt));
-    const onAbort = () => {
-      try {
-        if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-        else child.kill("SIGKILL");
-      } catch { /* already gone */ }
-    };
+    const onAbort = () => killTree(child);
     signal?.addEventListener?.("abort", onAbort, { once: true });
     child.on("error", (e) => resolve({ code: null, result: null, stderr: e.message }));
     child.on("close", (code) => {

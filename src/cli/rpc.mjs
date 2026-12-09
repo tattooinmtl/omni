@@ -29,7 +29,7 @@ import { runTurn, steeringMessage } from "../core/agent.mjs";
 import { turnMaxIterations, resolveModel } from "../core/config.mjs";
 import { submitPromptHooks } from "../core/hooks.mjs";
 import { getPermissionMode, setPermissionMode, modeLabel } from "../core/permission-mode.mjs";
-import { Checkpointer } from "../core/checkpoints.mjs";
+import { Checkpointer, sweepCheckpoints } from "../core/checkpoints.mjs";
 import { streamSessionEvents } from "./headless.mjs";
 import { dispatchCommand, slashKind, findCommand, parseSlashLine } from "./commands.mjs";
 import { applySkill, applySkills, evictEphemeralSkillMessages } from "./helpers.mjs";
@@ -53,7 +53,8 @@ export async function startRpc(ctx, { emit, input = process.stdin, onExit = () =
   ctx.confirmToolUse = (tool, summary) => ask({ type: "confirm", tool, summary: String(summary || "") });
   ctx.askUser = ({ question, options = [] }) => ask({ type: "question", question, options });
   ctx.askLine = (q) => ask({ type: "question", question: String(q).replace(/\x1b\[[0-9;]*m/g, "").trim(), options: [] });
-  ctx.checkpointer = ctx.settings.checkpoints === false ? null : new Checkpointer();
+  ctx.checkpointer = ctx.settings.checkpoints === false ? null : new Checkpointer({ limits: ctx.settings.checkpoints });
+  setTimeout(() => { sweepCheckpoints({ limits: ctx.settings.checkpoints }).catch(() => {}); }, 10000).unref?.();
 
   // Session records become events. /fork and /clear swap ctx.session, so
   // the wrap is checked before every turn.
@@ -97,9 +98,9 @@ export async function startRpc(ctx, { emit, input = process.stdin, onExit = () =
         confirmTool: ctx.confirmToolUse,
         contextMode: ctx.contextMode,
         takeSteering: () => ctx.steerQueue.splice(0),
-        beforeMutation: () => {
+        beforeMutation: async ({ signal } = {}) => {
           if (ctx.checkpointer && !ctx.checkpointer.disabled) {
-            try { ctx.checkpointer.snapshot(turnStart); } catch { /* checkpoints turn themselves off */ }
+            try { await ctx.checkpointer.snapshot({ ...turnStart, signal }); } catch { /* checkpoints turn themselves off */ }
           }
         },
       });

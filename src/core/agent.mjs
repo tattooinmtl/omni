@@ -1547,7 +1547,7 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
 
     if (beforeMutation && !mutationSeen && parsed.some((p) => p.permission.allowed && isMutatingCall(p.name, p.args))) {
       mutationSeen = true;
-      try { await beforeMutation(); } catch (e) { warnLine(`checkpoint skipped: ${e.message}`); }
+      try { await beforeMutation({ signal }); } catch (e) { warnLine(`checkpoint skipped: ${e.message}`); }
     }
 
     readOnlySteps = stepChangedSomething(parsed) ? 0 : readOnlySteps + 1;

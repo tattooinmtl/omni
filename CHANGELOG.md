@@ -8,9 +8,72 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.60 — 2026-12-09
+
+- **Shipped:** this PR · — · TattooAI/rewind-addition-app-audit-014a83 · b3fd77a0-e918-4f39-8eef-d05f06ac10e3
+- **`/rewind` checkpoints no longer fill the disk or freeze Omni.**
+  - **A timed-out git is actually stopped.** On Windows `git` is usually
+    `Git\cmd\git.exe`, a launcher. The old 30 s timeout killed only the
+    launcher, and the real git kept writing into the checkpoint store for
+    minutes. Omni now runs the real git binary and, on timeout or Esc, kills
+    the whole process tree and waits for it to exit.
+  - **Snapshots no longer block Omni.** Git runs async, so Esc, Ctrl+C, the
+    spinner and streaming keep working while a checkpoint is taken. A
+    snapshot has one 20 s budget, and Esc cancels it.
+  - **Folders are checked before git touches them.** Model, disk-image,
+    archive and media files are never snapshotted (`*.gguf`,
+    `*.safetensors`, `*.zip`, `*.mp4`…), and neither are engine caches
+    (`.godot/`, `.import/`, `Library/`…). A single file over 50 MB is
+    skipped. A folder over 1 GB or 30,000 files gets no checkpoints, and
+    says so once. Drive roots, the home folder and Omni's own data folder
+    are always refused.
+  - **"Off" sticks.** A folder that's too big or too slow is remembered
+    (`disabled.json`) for 7 days, so new sessions don't retry it and leak
+    again.
+  - **A failed snapshot leaves nothing behind.** Locks and half-written
+    objects are deleted, and a store with no recorded checkpoint is deleted
+    whole. One such store held 1 GB.
+  - **Old checkpoints are actually freed.** Each checkpoint now has its own
+    ref and no parent, so pruning works. Each folder keeps 30 checkpoints
+    for 14 days, and all stores together stay under 3 GB. A background
+    sweep 10 s after start (at most every 6 h) applies these limits,
+    converts pre-3.6.60 stores, packs loose objects, and deletes temp files
+    left by killed writes. It says how much it cleared.
+  - **`/rewind` never overwrites a file it has no backup of.** A file that
+    grew past the limit since the checkpoint is left alone and reported.
+  - **Two sessions in one folder don't collide.** A store lock makes the
+    second one wait, then skip that turn's checkpoint, instead of turning
+    checkpoints off.
+  - **Store folders no longer start with `--`**, which `ls`, `du` and `rm`
+    read as options. Old stores are renamed when their folder is next used.
+  - **New: `/rewind status`, `/rewind on` and `/rewind off` for this folder,
+    and `/rewind clear [all]`.** `/rewind on` also overrides the size limits.
+    The limits are settings: `settings.checkpoints.{maxFileMB, maxWorkspaceMB,
+    maxFiles, snapshotSeconds, maxPerProject, keepDays, maxTotalMB}`.
+    `"checkpoints": false` still turns them off everywhere.
+- **Settings saves no longer get lost.** Every save used the same temp file
+  (`settings.json.tmp`), so concurrent saves raced, one failed silently, and
+  that change (a key, a model list) was dropped. Saves now run one at a time,
+  each through its own temp file.
+- **Sub-agent worktree git calls are bounded.** They use the real git binary
+  with a 120 s timeout, so a `git worktree add` on a huge repo can no longer
+  freeze Omni indefinitely.
+- **One process-tree killer.** The five slightly different copies (hooks,
+  shell tool, MCP servers, sub-agents) are now `core/kill-tree.mjs`.
+- Tests: `tests/checkpoints.test.mjs` (29). Process-tree kill on timeout with
+  a launcher child, the event loop keeps running during git, cancel leaves no
+  store, excludes and the per-file limit, restore never overwrites a file
+  without a backup, the folder size and file-count limits persist across
+  sessions, `/rewind on` overrides them, refused folders, Omni's data folder
+  is never snapshotted into itself, store lock and stale-lock takeover,
+  retention frees pruned commits, pre-3.6.60 store migration, sweep of debris,
+  stale stores and the total cap, the temp-file sweep, and
+  `/rewind off|on|status|clear`. `tests/settings-save.test.mjs`: 25
+  concurrent saves all land (fails on the old code).
+
 ## 3.6.59 — 2026-12-07
 
-- **Shipped:** this PR · — · TattooAI/slash-multi-autocompact · f4595ef6-d73d-4308-9f11-d1a0f6903b26
+- **Shipped:** #122 · 2e33d33 · TattooAI/slash-multi-autocompact · f4595ef6-d73d-4308-9f11-d1a0f6903b26
 - **`Enter` on the `/` menu chooses the `/command` or `/skill` instead of sending the prompt.**
   While the live `/` menu is open (from `/`, arrow navigation, or prefix filtering
   like `/co`), pressing `Enter` or `Tab` inserts the highlighted name plus a

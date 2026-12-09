@@ -17,6 +17,7 @@ import { HOME, loadSettings, saveSettings, resolveModel, Session } from "../core
 import { chooseSubagentModel, recordOutcome, TASK_KINDS } from "../core/model-choice.mjs";
 import { getWorkspaceScope } from "../core/workspace.mjs";
 import { atomicWriteFileSync } from "../core/atomic-write.mjs";
+import { killTree } from "../core/kill-tree.mjs";
 import {
   activeProviderFromDisk, layeredProvider, currentAtoms, formatMemoryRecord, explainAtomText,
 } from "../core/memory-provider.mjs";
@@ -348,15 +349,7 @@ export function commandRisk(command) {
 // alone leaves cargo/rustc/node running — and a leftover cargo holds the
 // target/ lock, so the next build blocks on it.
 function killProcessTree(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  try {
-    if (process.platform === "win32") {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true })
-        .on("error", () => { try { child.kill(); } catch { /* gone */ } });
-    } else {
-      try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
-    }
-  } catch { /* already gone */ }
+  killTree(child);
 }
 
 // Windows PowerShell 5.1 turns every stderr line of a native program into an

@@ -39,7 +39,7 @@ import { expandTemplate } from "../core/templates.mjs";
 import { shouldOfferLearning, learnPrompt } from "../core/skill-learn.mjs";
 import { unreadCount } from "../core/scheduler.mjs";
 import { getPermissionMode, cyclePermissionMode, modeLabel } from "../core/permission-mode.mjs";
-import { Checkpointer } from "../core/checkpoints.mjs";
+import { Checkpointer, sweepCheckpoints, formatBytes } from "../core/checkpoints.mjs";
 import { updateNotice, refreshUpdateCacheInBackground } from "../integrations/update-check.mjs";
 import { PasteFilter, pasteInsertion, expandPastes, PASTE_START, PASTE_END } from "./paste.mjs";
 import { createFooter, stripAnsi } from "./footer.mjs";
@@ -802,18 +802,35 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
   }
 
   // Snapshot the workspace before a turn first changes something (/rewind).
-  // Off with settings.checkpoints:false; after one failure (no git, a huge
-  // folder) it stays off for the session and says so once.
-  ctx.checkpointer = ctx.settings.checkpoints === false ? null : new Checkpointer();
-  function takeCheckpoint(turnStart) {
+  // Off with settings.checkpoints:false. A folder that's too big or too slow
+  // is turned off (and stays off across sessions, core/checkpoints.mjs); the
+  // reason is said once. Async: Esc still works while git runs.
+  ctx.checkpointer = ctx.settings.checkpoints === false ? null : new Checkpointer({ limits: ctx.settings.checkpoints });
+  let checkpointOffSaid = false;
+  async function takeCheckpoint(turnStart, { signal } = {}) {
     const cp = ctx.checkpointer;
-    if (!cp || cp.disabled) return;
+    if (!cp) return;
+    const off = cp.disabled;
+    if (off) {
+      if (!checkpointOffSaid) { checkpointOffSaid = true; warnLine(off); }
+      return;
+    }
     try {
-      cp.snapshot({ ...turnStart, session: ctx.session.file });
+      await cp.snapshot({ ...turnStart, session: ctx.session.file, signal });
     } catch (e) {
-      warnLine(`checkpoints off for this session: ${e.message}`);
+      if (!cp.disabled) { warnLine(`checkpoint skipped: ${e.message}`); return; }
+      if (!checkpointOffSaid) { checkpointOffSaid = true; warnLine(e.message); }
     }
   }
+  // Old checkpoints, failed-snapshot debris and stale temp files: cleaned in
+  // the background shortly after start, never in the way of the prompt.
+  // Runs even with checkpoints off, so turning them off still frees the disk.
+  const sweepTimer = setTimeout(() => {
+    sweepCheckpoints({ limits: ctx.settings.checkpoints }).then((r) => {
+      if (r.freedBytes > 50 * 1024 * 1024) noteLine(`cleared ${formatBytes(r.freedBytes)} of old checkpoints`);
+    }).catch(() => {});
+  }, 10000);
+  sweepTimer.unref?.();
 
   // Run one agent turn, then keep going while goal mode queues continuations.
   async function runAgentTurns() {
@@ -851,7 +868,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
         showThinking: ctx.settings.showThinking,
         contextMode: ctx.contextMode,
         takeSteering: () => ctx.steerQueue.splice(0),
-        beforeMutation: () => takeCheckpoint(turnStart),
+        beforeMutation: (opts) => takeCheckpoint(turnStart, opts),
       });
       const aborted = ctx.currentAbort.signal.aborted;
       endedAborted = aborted;
