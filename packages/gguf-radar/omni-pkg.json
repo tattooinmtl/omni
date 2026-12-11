@@ -1,0 +1,7 @@
+{
+  "name": "gguf-radar",
+  "version": "0.1.8",
+  "type": "extension",
+  "entry": "gguf-scan.js",
+  "description": "GGUF scanner (GGUF Radar 0.1.8, MIT): /gguf-scan and the gguf_scan tool check model files for hidden malware and poisoned chat templates. Reads in place with a memory cap; needs Python 3.10+ with numpy and jinja2."
+}

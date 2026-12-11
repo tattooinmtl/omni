@@ -94,3 +94,6 @@ rea-main/
 
 # Written by the installer when a setup finishes (see /update-omni).
 .setup-version
+
+# GGUF Radar source kept locally; Omni uses its copy in packages/gguf-radar/py
+gguf-radar-main/
