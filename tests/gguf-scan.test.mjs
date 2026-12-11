@@ -144,6 +144,39 @@ await ok("sanitize: a failed or stopped run deletes its .partial; success rename
   useReal();
 });
 
+await ok("the AI can sanitize only with the user's yes, after the space check; no one to ask = refused", async () => {
+  const src = path.join(work, "ai-in.gguf");
+  fs.writeFileSync(src, tinyGguf());
+  useFake(fakeRunner("aisan", `fs.writeFileSync(job.output, "clean"); console.log(JSON.stringify({ ok: true, result: {}, peakMB: 20 }));`));
+  const tool = g.default.impl.gguf_scan;
+  const out = (n) => path.join(work, `ai-out${n}.gguf`);
+  let r = await tool({ action: "sanitize", target: src, output: out(1) }, {});
+  assert.match(r, /refused/);
+  assert.equal(fs.existsSync(out(1)), false);
+  let asked = null;
+  r = await tool({ action: "sanitize", target: src, output: out(2) }, { confirmTool: async (_t, detail) => { asked = detail; return "no"; } });
+  assert.match(r, /did not approve/);
+  assert.match(asked, /writes a full .* copy .* needs .* free on/, "the question shows the size and the free space");
+  assert.equal(fs.existsSync(out(2)), false);
+  r = await tool({ action: "sanitize", target: src, output: out(3) }, { confirmTool: async () => "yes", sessionKind: "sub" });
+  assert.match(r, /refused/, "a sub-agent can't ask for a copy");
+  r = await tool({ action: "sanitize", target: src, output: out(4) }, { confirmTool: async () => "yes" });
+  assert.match(r, /cleaned copy written/);
+  assert.equal(fs.readFileSync(out(4), "utf8"), "clean");
+  assert.match(g.sanitizePlan(src, out(5)).text, /needs .* free on/);
+  assert.throws(() => g.sanitizePlan(src, out(4)), /already exists/);
+  useReal();
+});
+
+await ok("a template-only finding comes with the false-positive note, in the chat and for the AI", () => {
+  const r = { label: "m.gguf", verdict: "SUSPICIOUS", files: [{ target: "m.gguf", verdict: "SUSPICIOUS", template_findings: [{ severity: "HIGH", category: "conditional_logic_bomb", description: "tests for 'audio_out'" }] }] };
+  assert.equal(g.templateOnly(r), true);
+  assert.match(g.FALSE_POSITIVE_NOTE, /audio, microphone/);
+  assert.ok(g.advicePrompt({ results: [r] }).includes(g.FALSE_POSITIVE_NOTE));
+  const appended = { ...r, files: [{ ...r.files[0], overlay_bytes: 70000 }] };
+  assert.equal(g.templateOnly(appended), false, "appended data is not a template-only finding");
+});
+
 await ok("a .partial left by a crashed Omni is deleted at the next start; a live one is kept", () => {
   const dead = path.join(work, "dead.gguf.partial");
   const live = path.join(work, "live.gguf.partial");

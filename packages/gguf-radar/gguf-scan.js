@@ -170,6 +170,15 @@ function fmtBytes(n) {
 
 // ---- summaries ---------------------------------------------------------------
 
+// Said with every result that isn't CLEAN because of the chat template:
+// template checks flag normal features of many models.
+export const FALSE_POSITIVE_NOTE = "Chat-template findings are often false positives. Multimodal models (audio, microphone, images, like the small Omni models) and tool-calling templates test the message text for words such as audio_out or tool names, which looks like a hidden trigger. Appended data, hidden bytes or zero-scale content are stronger signs.";
+
+export function templateOnly(r) {
+  const files = (r.files || []).filter((f) => f.verdict !== "CLEAN");
+  return files.length > 0 && files.every((f) => !f.error && !f.overlay_bytes && !f.slack_nonzero_bytes && !f.zero_scale_content?.length && !f.dead_block_payloads && (f.template_findings || []).some((t) => t.severity !== "INFO"));
+}
+
 function findingsOf(f) {
   const lines = [];
   if (f.error) lines.push(`could not be read: ${f.error}`);
@@ -321,7 +330,10 @@ export async function scan(target, { settings, memoryMB, signal, onProgress = ()
   return { results, peakMB, python: py.exe };
 }
 
-export async function sanitize(input, output, { settings, memoryMB, signal, pythonOverride = null } = {}) {
+// Sanitize writes a full copy of the model. Before anything is written: the
+// input must exist, the output must be new, and its drive must have the
+// model's size + 10% free. Throws with the reason; returns the plan.
+export function sanitizePlan(input, output) {
   const inAbs = path.resolve(String(input || "").replace(/^["']|["']$/g, ""));
   let st;
   try { st = fs.statSync(inAbs); } catch { throw new Error(`${inAbs} doesn't exist`); }
@@ -330,11 +342,17 @@ export async function sanitize(input, output, { settings, memoryMB, signal, pyth
   if (outAbs.toLowerCase() === inAbs.toLowerCase()) throw new Error("the output must be a new file, not the input");
   if (fs.existsSync(outAbs)) throw new Error(`${outAbs} already exists: pick another name with -o`);
   const need = Math.ceil(st.size * 1.1);
-  try {
-    const fsInfo = fs.statfsSync(path.dirname(outAbs));
-    const free = Number(fsInfo.bavail) * Number(fsInfo.bsize);
-    if (free < need) throw new Error(`not enough free space for the cleaned copy: needs ${fmtBytes(need)}, ${fmtBytes(free)} free on that drive`);
-  } catch (e) { if (/free space/.test(e.message)) throw e; }
+  let free = null;
+  try { const s = fs.statfsSync(path.dirname(outAbs)); free = Number(s.bavail) * Number(s.bsize); } catch { /* unknown */ }
+  if (free === null) throw new Error(`can't check the free space on ${path.parse(outAbs).root || "that drive"}: not writing a ${fmtBytes(st.size)} copy blind`);
+  const text = `writes a full ${fmtBytes(st.size)} copy to ${outAbs} · needs ${fmtBytes(need)}, ${fmtBytes(free)} free on ${path.parse(outAbs).root || "that drive"}`;
+  if (free < need) throw new Error(`not enough free space for the cleaned copy: ${text}`);
+  return { inAbs, outAbs, size: st.size, need, free, text };
+}
+
+export async function sanitize(input, output, { settings, memoryMB, signal, pythonOverride = null } = {}) {
+  const { inAbs, outAbs, size } = sanitizePlan(input, output);
+  const st = { size };
   const py = pythonOverride || _test.python ? { exe: pythonOverride || _test.python } : findPython(settings.python);
   if (!py.exe) return { envError: py };
   const partial = outAbs + ".partial";
@@ -371,9 +389,10 @@ export function advicePrompt(scanOut) {
     "",
     "Explain to the user, in plain words, what this means and what to do. Steps:",
     "1. Use web_search on the specific model: its name, basename or source repo above, and the key finding terms (for example a trigger word the template tests). Search by model name or repo only, never by a local path.",
-    "2. Say whether this looks like a known, normal feature of this model or its chat template (a likely false positive), or like tampering. Name the sources you found.",
-    "3. Give clear next steps: keep using it; re-download it from the official source (name it); `/gguf-scan compare <file> --base <owner/repo>` to compare its chat template with the original; `/gguf-scan sanitize <file>` to write a cleaned copy (removes appended data and hidden bytes, leaves the weights unchanged); or delete it.",
-    "Do not load or run the model, and do not change or delete any file yourself.",
+    `2. Say whether this looks like a known, normal feature of this model or its chat template (a likely false positive), or like tampering. Name the sources you found. Keep in mind: ${FALSE_POSITIVE_NOTE}`,
+    "   In your answer, tell the user plainly that template findings like this are often false positives, and why that does or doesn't apply here.",
+    "3. Give clear next steps: keep using it; re-download it from the official source (name it); `/gguf-scan compare <file> --base <owner/repo>` to compare its chat template with the original; `/gguf-scan sanitize <file>` to write a cleaned copy (removes appended data and hidden bytes, leaves the weights unchanged; it writes a full copy, so say how much disk space it needs); or delete it.",
+    "Do not load or run the model, and do not change or delete any file yourself. Sanitize only if the user asks for it (gguf_scan action sanitize, which asks the user first).",
   ].join("\n");
 }
 
@@ -430,6 +449,8 @@ async function command(ctx, arg) {
   const esc = escSignal();
   try {
     if (o.sub === "sanitize") {
+      const plan = sanitizePlan(o.target, o.out);
+      infoLine(`space check OK: ${plan.text}`);
       infoLine(`writing a cleaned copy of ${path.basename(o.target)} · Esc to stop`);
       const r = await sanitize(o.target, o.out, { settings, memoryMB: mem.mb, signal: esc.signal });
       if (r.envError) return envErrorLines(r.envError);
@@ -463,6 +484,8 @@ async function command(ctx, arg) {
       else for (const l of text.split("\n")) (r.verdict === "ERROR" ? errorLine : warnLine)(l);
     }
     if (out.empty) infoLine("nothing to scan in that folder");
+    if (out.results.some((r) => r.verdict !== "CLEAN" && templateOnly(r))) infoLine(`note: ${FALSE_POSITIVE_NOTE}`);
+    if (out.results.some((r) => r.verdict !== "CLEAN" && !r.stopped && r.kind !== "memory")) infoLine("the AI will now look up this model online and explain what to do");
     infoLine(cleanupLine(out.peakMB));
     const bad = out.results.filter((r) => r.verdict !== "CLEAN" && !r.stopped && r.kind !== "memory");
     for (const r of out.results.filter((x) => x.kind === "memory")) infoLine(`raise the cap for this file: /gguf-scan "${r.label}" --mem ${Math.min(mem.mb * 2, DEFAULTS.userMaxMemoryMB)}`);
@@ -473,8 +496,27 @@ async function command(ctx, arg) {
   }
 }
 
+// The AI may sanitize only when the user asked for it, and only after the
+// user says yes to the exact copy (size, place, free space). No way to ask:
+// refused.
+async function toolSanitize(args, ctx, settings) {
+  if (typeof ctx?.confirmTool !== "function") return "sanitize refused: it writes a full copy of the model and needs the user's yes, and there is no one to ask. Tell the user to run /gguf-scan sanitize <file> themselves.";
+  if (ctx?.sessionKind && ctx.sessionKind !== "main") return "sanitize refused: only the main conversation may ask the user to write a model copy.";
+  let plan;
+  try { plan = sanitizePlan(args.target, args.output); } catch (e) { return `sanitize not started: ${e.message}`; }
+  const answer = String((await ctx.confirmTool("gguf sanitize", `${path.basename(plan.inAbs)}: ${plan.text}`)) || "").trim().toLowerCase();
+  if (!["y", "yes"].includes(answer)) return "sanitize not started: the user did not approve writing the copy.";
+  const mem = resolveMemory({ requested: args.maxMemoryMB, settings, by: "ai", reason: args.memoryReason });
+  const r = await sanitize(plan.inAbs, plan.outAbs, { settings, memoryMB: mem.mb, signal: ctx?.signal });
+  if (r.envError) return `GGUF scan can't run: ${r.envError.error}. Ask the user to install: ${installHelp(r.envError)}`;
+  if (r.error) return `sanitize failed: ${r.error} · ${r.left} partial file(s) left`;
+  const x = r.result || {};
+  return `cleaned copy written: ${r.output} · removed ${fmtBytes(x.eof_overlay_bytes_removed || 0)} appended data, ${x.slack_nonzero_bytes_wiped || 0} hidden bytes, ${x.duplicate_keys_removed || 0} duplicate keys · template: ${x.template_action || "kept"} · weights unchanged · ${cleanupLine(r.peakMB)}`;
+}
+
 async function toolScan(args = {}, ctx = {}) {
   const settings = settingsFrom(null);
+  if (args.action === "sanitize") return toolSanitize(args, ctx, settings);
   const mem = resolveMemory({ requested: args.maxMemoryMB, settings, by: "ai", reason: args.memoryReason });
   const out = await scan(args.target, { settings, memoryMB: mem.mb, signal: ctx?.signal });
   if (out.envError) return `GGUF scan can't run: ${out.envError.error}. Ask the user to install: ${installHelp(out.envError)}`;
@@ -483,6 +525,7 @@ async function toolScan(args = {}, ctx = {}) {
   for (const r of out.results) lines.push(r.verdict === "CLEAN" ? `CLEAN  ${path.basename(String(r.label))}` : summarize(r));
   lines.push(cleanupLine(out.peakMB));
   const bad = out.results.filter((r) => r.verdict !== "CLEAN" && !r.stopped);
+  if (bad.some(templateOnly)) lines.push(`note: ${FALSE_POSITIVE_NOTE}`);
   if (bad.length) lines.push("", advicePrompt({ results: bad }).split("\n").slice(-5).join("\n"), ...bad.filter((r) => r.identity).map((r) => `model ${path.basename(String(r.label))}: ${JSON.stringify(r.identity)}`));
   return lines.join("\n");
 }
@@ -496,11 +539,13 @@ export default {
     type: "function",
     function: {
       name: "gguf_scan",
-      description: "Scan GGUF model files for hidden malware and poisoned chat templates (GGUF Radar). Read-only: no copy, nothing written. Target: a .gguf file, a folder, or a Hugging Face repo (owner/name). Returns CLEAN/SUSPICIOUS/MALICIOUS/ERROR with findings. For a result that isn't CLEAN, web_search the model by name to explain it.",
+      description: "Scan GGUF model files for hidden malware and poisoned chat templates (GGUF Radar). Scan is read-only: no copy, nothing written. Target: a .gguf file, a folder, or a Hugging Face repo (owner/name). Returns CLEAN/SUSPICIOUS/MALICIOUS/ERROR with findings. For a result that isn't CLEAN, web_search the model by name to explain it. action sanitize writes a full cleaned copy: use it only when the user asked for one; it checks disk space and asks the user first.",
       parameters: {
         type: "object",
         properties: {
-          target: { type: "string", description: "Path to a .gguf file or folder, or owner/repo on Hugging Face." },
+          action: { type: "string", enum: ["scan", "sanitize"], description: "scan (default). sanitize: only when the user asked for a cleaned copy." },
+          target: { type: "string", description: "Path to a .gguf file or folder, or owner/repo on Hugging Face. For sanitize: the .gguf file." },
+          output: { type: "string", description: "sanitize only: where to write the cleaned copy (default <name>.sanitized.gguf next to it)." },
           maxMemoryMB: { type: "number", description: `Memory cap for this scan. Default ${DEFAULTS.maxMemoryMB}; at most ${DEFAULTS.aiMaxMemoryMB}. Raise only when you know this scan needs more (not for file size: the scan streams).` },
           memoryReason: { type: "string", description: "Required when raising maxMemoryMB: why, shown to the user." },
         },
