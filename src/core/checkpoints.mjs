@@ -46,6 +46,10 @@ export const DEFAULT_EXCLUDES = [
   "*.zip", "*.7z", "*.rar", "*.tar", "*.gz", "*.tgz", "*.xz", "*.bz2",
   "*.mp4", "*.mkv", "*.mov", "*.avi", "*.webm", "*.wav", "*.flac", "*.blend1",
   ".ollama/", ".lmstudio/", ".godot/", ".import/", ".gradle/", "Library/", "Temp/",
+  // Half-written downloads and model rewrites (model.gguf.partial doesn't
+  // match *.gguf), other weight formats, and Ollama blobs in a custom folder.
+  "*.part", "*.partial", "*.incomplete", "*.download", "*.crdownload", "*.llamafile", "*.ggml",
+  "**/blobs/sha256-*",
 ];
 
 export const DEFAULT_LIMITS = {
@@ -426,20 +430,68 @@ export class Checkpointer {
     const maxFile = this.limits.maxFileMB * MB;
     let bytes = 0;
     const big = [];
+    // keep: what may be staged (exactly these paths, nothing found later);
+    // gone: tracked paths no longer on disk.
+    const keep = [];
+    const gone = [];
     let i = 0;
     const worker = async () => {
       while (i < paths.length) {
         const rel = paths[i++];
         let st;
-        try { st = await fsp.lstat(path.join(this.cwd, rel)); } catch { continue; }
-        if (!st.isFile()) continue;
-        if (st.size > maxFile) big.push({ path: rel, size: st.size });
-        else bytes += st.size;
+        try { st = await fsp.lstat(path.join(this.cwd, rel)); } catch { gone.push(rel); continue; }
+        if (st.isFile() && st.size > maxFile) { big.push({ path: rel, size: st.size }); continue; }
+        if (st.isFile()) bytes += st.size;
+        keep.push(rel);
       }
     };
     await Promise.all(Array.from({ length: 32 }, worker));
     if (Date.now() > deadline) throw errorCode("ETIMEDOUT", "out of time");
-    return { files: paths.length, bytes, big };
+    return { files: paths.length, bytes, big, keep, gone };
+  }
+
+  // Stage exactly the paths the size check passed. A file created after the
+  // check (a download starting) isn't in the list, so it isn't hashed; a path
+  // deleted since is dropped from the index instead of failing the add.
+  async addChecked(keep, gone, { deadline, signal }) {
+    let list = keep;
+    const drop = [...gone];
+    for (let attempt = 0; ; attempt++) {
+      const present = [];
+      for (const rel of list) (fs.existsSync(path.join(this.cwd, rel)) ? present : drop).push(rel);
+      if (drop.length) {
+        await this.git(["update-index", "--force-remove", "-z", "--stdin"], { input: drop.join("\0") + "\0", deadline, signal });
+        drop.length = 0;
+      }
+      if (!present.length) return [];
+      // Exit 1 = some files couldn't be read (open in another program): the
+      // rest is staged, which beats no checkpoint.
+      try {
+        await this.git(["--literal-pathspecs", "add", "-A", "--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: present.join("\0") + "\0", deadline, signal, allow: [0, 1] });
+        return present;
+      } catch (e) {
+        // A path vanished between the check above and git reading it: retry once.
+        if (attempt || e.code !== "EGIT" || !/did not match/.test(e.message)) throw e;
+        list = present;
+      }
+    }
+  }
+
+  // Files that grew past maxFileMB while being staged: take them back out of
+  // the index so the checkpoint never holds them.
+  async dropGrown(staged, { deadline, signal }) {
+    const maxFile = this.limits.maxFileMB * MB;
+    const grown = [];
+    let i = 0;
+    const worker = async () => {
+      while (i < staged.length) {
+        const rel = staged[i++];
+        try { const st = await fsp.lstat(path.join(this.cwd, rel)); if (st.isFile() && st.size > maxFile) grown.push(rel); } catch { /* gone: staged as it was */ }
+      }
+    };
+    await Promise.all(Array.from({ length: 32 }, worker));
+    if (grown.length) await this.git(["update-index", "--force-remove", "-z", "--stdin"], { input: grown.join("\0") + "\0", deadline, signal });
+    return grown;
   }
 
   // Stage the work tree into the shadow index and return its tree id.
@@ -463,9 +515,8 @@ export class Checkpointer {
     if (stale.length) {
       await this.git(["update-index", "--force-remove", "-z", "--stdin"], { input: stale.join("\0") + "\0", deadline, signal });
     }
-    // Exit 1 = some files couldn't be read (open in another program): the
-    // rest is staged, which beats no checkpoint.
-    await this.git(["add", "-A", "--ignore-errors", "."], { deadline, signal, allow: [0, 1] });
+    const staged = await this.addChecked(s.keep, s.gone, { deadline, signal });
+    for (const rel of await this.dropGrown(staged, { deadline, signal })) skipped.push(rel);
     const tree = (await this.git(["write-tree"], { deadline, signal })).trim();
     return { tree, skipped, files: s.files, bytes: s.bytes };
   }

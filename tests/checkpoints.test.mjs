@@ -240,6 +240,40 @@ await ok("model files and files over maxFileMB aren't snapshotted; the rest stil
   assert.deepEqual(e.skipped, ["assets/huge.bin2"]);
 });
 
+await ok("half-written downloads (model.gguf.partial, .part, .crdownload…) aren't snapshotted", async () => {
+  const dir = newWork("partial");
+  write("code.js", "x", dir);
+  for (const f of ["out/model.gguf.partial", "dl/model.gguf.part", "dl/x.crdownload", "dl/y.download", "dl/z.incomplete", "m/a.llamafile", "m/b.ggml", "store/blobs/sha256-abc"]) write(f, "data", dir);
+  const c = new Checkpointer({ cwd: dir, home });
+  const e = await c.snapshot({ label: "t" });
+  assert.deepEqual(lsTree(c, e.tree), ["code.js"]);
+});
+
+await ok("files that appear, grow or vanish between the size check and staging can't slip in", async () => {
+  const dir = newWork("race");
+  write("code.js", "x", dir);
+  write("grows.dat", "small", dir);
+  write("old.txt", "tracked", dir);
+  const c = new Checkpointer({ cwd: dir, home, limits: { maxFileMB: 0.001 } }); // ~1 KB
+  await c.snapshot({ label: "first" });
+  const scan = c.scan.bind(c);
+  c.scan = async (opts) => {
+    const s = await scan(opts);
+    write("late/download.bin2", "z".repeat(5000), dir); // created after the check
+    write("grows.dat", "G".repeat(5000), dir);           // grew past the limit after the check
+    write("new-small.js", "y", dir);                     // created after the check too
+    fs.rmSync(path.join(dir, "code.js"));                // deleted after the check
+    return s;
+  };
+  const e = await c.snapshot({ label: "second" });
+  const files = lsTree(c, e.tree);
+  assert.ok(!files.includes("late/download.bin2"), "a file created after the check must not be staged");
+  assert.ok(!files.includes("grows.dat"), "a file that grew past the limit must not be in the checkpoint");
+  assert.ok(e.skipped.includes("grows.dat"));
+  assert.ok(!files.includes("code.js"), "a file deleted after the check is dropped, not an error");
+  assert.ok(files.includes("old.txt"));
+});
+
 await ok("/rewind never overwrites a file that has no backup (grew past the limit since)", async () => {
   const dir = newWork("grow");
   write("data.dat", "small", dir);
