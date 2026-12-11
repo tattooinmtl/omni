@@ -8,6 +8,17 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.62 — 2026-12-11
+
+- **Shipped:** this PR · — · TattooAI/gguf-scan · dc00a9f8-7c41-4335-8082-e296e051f2ec
+- **New: `/gguf-scan` checks model files for hidden malware and poisoned chat templates**, using GGUF Radar 0.1.8 (MIT, copied unchanged into `packages/gguf-radar/py`). Needs Python 3.10+ with numpy and jinja2; says how to install them when they're missing.
+  - `/gguf-scan <file | folder | owner/repo> [--mem MB]`. The agent gets the same as the deferred `gguf_scan` tool.
+  - **A scan never copies the model.** It reads the file in place, 16 MB at a time, and writes nothing. Measured: 16.6 GB in about 4 min with a 160 MB peak; 2.4 GB peaks at 96 MB.
+  - **Memory is capped**: 512 MB by default (`settings.ggufScan.maxMemoryMB`). Each file runs in its own Python process, which stops itself past the cap; its memory goes back when it exits. The user can raise the cap with `--mem`. The AI may raise it only with a stated reason, up to 2 GB. Esc or a time limit stops the whole process tree.
+  - **OK is said plainly. Anything else goes to the AI**, which web-searches the model by name or repo (never a local path) and explains what to do. Template-only findings come with a note that they're often false positives (audio, microphone, image and tool-calling templates).
+  - **Sanitize writes a full cleaned copy, so it is gated.** `/gguf-scan sanitize <file> [-o out]` runs only when the user types it. The agent may run it only with the user's yes to the exact copy (size, place, free space); sub-agents are refused. The free space (model size + 10%) is checked before anything is written. The copy is written as `.partial` and renamed on success; a failed or stopped one is deleted, and a leftover from a crash is deleted at the next start.
+  - Reports are kept only for results that aren't CLEAN, in `<HOME>/reports/gguf`, for 30 days. Hugging Face is contacted only for a repo the user names, without the user's token.
+
 ## 3.6.61 — 2026-12-11
 
 - **Shipped:** this PR · — · TattooAI/rewind-partial-files · dc00a9f8-7c41-4335-8082-e296e051f2ec
