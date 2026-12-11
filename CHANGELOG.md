@@ -8,6 +8,21 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.61 — 2026-12-11
+
+- **Shipped:** this PR · — · TattooAI/rewind-partial-files · dc00a9f8-7c41-4335-8082-e296e051f2ec
+- **`/rewind` can't pick up a download or model rewrite in progress.**
+  - **Half-written files are never snapshotted.** `model.gguf.partial`
+    didn't match `*.gguf`, so a model being downloaded or sanitized could
+    be hashed into the store. Now excluded: `*.part`, `*.partial`,
+    `*.incomplete`, `*.download`, `*.crdownload`, `*.llamafile`,
+    `*.ggml` and Ollama blobs in a custom folder (`blobs/sha256-*`).
+  - **Only files that passed the size check are staged.** The snapshot
+    used `git add -A .`, so a file created or grown between the size check
+    and the add was hashed anyway. It now stages exactly the checked paths,
+    drops paths deleted in between, and takes any file that grew past
+    `maxFileMB` back out of the checkpoint (listed as skipped).
+
 ## 3.6.60 — 2026-12-09
 
 - **Shipped:** this PR · — · TattooAI/rewind-addition-app-audit-014a83 · b3fd77a0-e918-4f39-8eef-d05f06ac10e3
