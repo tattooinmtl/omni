@@ -16,7 +16,8 @@
     "extensions/git-ops.js",
     "extensions/github.js",
     "extensions/http-request.js",
-    "extensions/omnibots-launcher.js"
+    "extensions/omnibots-launcher.js",
+    "packages/gguf-radar/gguf-scan.js"
   ],
   "skills": [
     "skills/code-review",
