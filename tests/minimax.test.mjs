@@ -176,6 +176,40 @@ await test("MiniMax-M3.1-Flash still ships", () => {
   assert.equal(resolveModel(DEFAULT_SETTINGS, "minimax.io/m3.1-flash").id, "MiniMax-M3.1-Flash");
 });
 
+console.log("\nMiniMax-M4 effort:");
+
+const { buildChatBody } = await import(u("core/provider.mjs"));
+const hi = [{ role: "user", content: "hi" }];
+
+// MiniMax's chat endpoint runs at reasoning_effort "max" unless told
+// otherwise, and minimax.io sent nothing, so M4 always ran at max.
+await test("M4 sends reasoning_effort medium, whatever the global /effort", () => {
+  for (const tier of ["xhigh", "low", undefined]) {
+    const m = resolveModel({ ...DEFAULT_SETTINGS, reasoning: tier }, "minimax.io/m4");
+    assert.equal(m.reasoning, "medium", `global ${tier}`);
+    assert.equal(buildChatBody({ model: m, messages: hi }).reasoning_effort, "medium", `global ${tier}`);
+  }
+});
+
+await test("M3 and M3.1 Flash still send no effort (MiniMax keeps its default)", () => {
+  for (const key of ["minimax.io/m3", "minimax.io/m3.1-flash"]) {
+    const body = buildChatBody({ model: resolveModel({ ...DEFAULT_SETTINGS, reasoning: "xhigh" }, key), messages: hi });
+    assert.equal(body.reasoning_effort, undefined, key);
+  }
+});
+
+await test("a model without its own effort still follows /effort", () => {
+  const settings = { ...DEFAULT_SETTINGS, reasoning: "high" };
+  assert.equal(resolveModel(settings, "openai/o4-mini").reasoning, "high");
+  assert.equal(buildChatBody({ model: resolveModel(settings, "openai/o4-mini"), messages: hi }).reasoning_effort, "high");
+});
+
+await test("reasoning: false on the M4 entry turns its effort field off", () => {
+  // A pinned tier is the model's choice; reasoning:false on the entry is the only off switch.
+  const s = { ...DEFAULT_SETTINGS, models: { ...DEFAULT_SETTINGS.models, "minimax.io/m4": { ...DEFAULT_SETTINGS.models["minimax.io/m4"], reasoning: false } } };
+  assert.equal(buildChatBody({ model: resolveModel(s, "minimax.io/m4"), messages: hi }).reasoning_effort, undefined);
+});
+
 await test("pre-M3 ids are retired, M3 and later are not", () => {
   for (const id of ["MiniMax-M2", "MiniMax-M2.1", "MiniMax-M2.1-highspeed", "MiniMax-M2.5", "MiniMax-M2.7-highspeed", "minimax-m1"]) {
     assert.equal(isRetiredMiniMaxId(id), true, id);

@@ -341,6 +341,8 @@ export const DEFAULT_SETTINGS = {
       contextWindow: 1000000,
       vision: true,
       maxToolIterations: MINIMAX_MAX_TOOL_ITERATIONS,
+      reasoning: "medium",
+      reasoningParam: "reasoning_effort",
     },
     // The released M3.1 Flash, the one /v1/models advertises. It replaces
     // MiniMax-M3.1-Flash-Preview. Verified against
@@ -1154,7 +1156,14 @@ export function resolveModel(settings, modelKey) {
     providerName: m.provider,
     providerLabel: provider.label || m.provider,
     chatTemplate: provider.chatTemplate || null,
-    reasoning: m.reasoning === false ? "off" : (settings.reasoning || "medium"),
+    // A model entry may pin its own effort (`reasoning: "medium"`), which wins
+    // over the global /effort; `true` or unset just follows /effort.
+    reasoning: m.reasoning === false ? "off"
+      : typeof m.reasoning === "string" && m.reasoning ? m.reasoning
+      : (settings.reasoning || "medium"),
+    // And the request field that carries it, when this model takes one its
+    // provider doesn't (MiniMax-M4's reasoning_effort). Unset = the provider's.
+    reasoningParam: m.reasoningParam,
     nativeTools: m.nativeTools !== false && provider.nativeTools !== false,
     // Whether this model can actually see images. Separate from nativeTools:
     // tool-calling support says nothing about vision, and conflating the two
