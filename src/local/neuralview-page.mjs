@@ -107,6 +107,7 @@ export const PAGE = `<!DOCTYPE html>
     canvas.style.width = W + "px"; canvas.style.height = H + "px";
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     brainCache.key = "";
+    if (typeof layout === "function" && nodes.length) layout();
   }
 
   // ---- 3D orbit camera ------------------------------------------------
@@ -346,7 +347,7 @@ export const PAGE = `<!DOCTYPE html>
       var pid = stack.pop(), p = byId.get(pid), ch = kids.get(pid) || [];
       if (!p || !ch.length) continue;
       var out = pid === COORD ? null : [p.tx, p.ty, p.tz], ol = out ? Math.hypot(out[0], out[1], out[2]) || 1 : 1;
-      var shell = pid === COORD ? 300 : 46 + 9 * Math.sqrt(ch.length);
+      var shell = pid === COORD ? 230 : 46 + 9 * Math.sqrt(ch.length);
       for (var k = 0; k < ch.length; k++) {
         var n = byId.get(ch[k]), d = fib(k, ch.length);
         if (out) { d = [d[0] + 1.3 * out[0] / ol, d[1] + 1.3 * out[1] / ol, d[2] + 1.3 * out[2] / ol]; var dl = Math.hypot(d[0], d[1], d[2]) || 1; d = [d[0] / dl, d[1] / dl, d[2] / dl]; }
@@ -356,7 +357,13 @@ export const PAGE = `<!DOCTYPE html>
       }
     }
     if (root && !root.placed) root.placed = true;
+    // Frame it: back far enough that the 90th-percentile node fits the
+    // window (one far-flung node must not shrink everything to a speck).
+    var radii = nodes.map(function (n) { return Math.hypot(n.tx, n.ty, n.tz); }).sort(function (a, b) { return a - b; });
+    var r90 = radii.length ? radii[Math.floor(radii.length * 0.9)] : 300;
+    frameDist = Math.max(420, Math.min(4000, (r90 + 90) * FOCAL / (0.55 * Math.min(W, H - 40))));
   }
+  var frameDist = 1100;
   var layoutDirty = false;
   function relayoutSoon() { layoutDirty = true; }
 
@@ -501,7 +508,7 @@ export const PAGE = `<!DOCTYPE html>
   // ---- draw -----------------------------------------------------------
   function draw(now) {
     if (layoutDirty) { layoutDirty = false; layout(); }
-    if (!userMoved && !REDUCED) cam.yaw += 0.0012;
+    if (!userMoved) { cam.dist += (frameDist - cam.dist) * 0.05; if (!REDUCED) cam.yaw += 0.0012; }
     for (var m = 0; m < nodes.length; m++) {
       var nn = nodes[m];
       nn.x += (nn.tx - nn.x) * 0.08; nn.y += (nn.ty - nn.y) * 0.08; nn.z += (nn.tz - nn.z) * 0.08;
