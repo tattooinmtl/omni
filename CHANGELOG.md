@@ -8,6 +8,16 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.66 — 2026-12-12
+
+- **Shipped:** this PR · — · TattooAI/minimax-m4-cache · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **MiniMax-M4 is the MiniMax default, at medium effort.**
+  - `minimax.io/m4` ships: MiniMax-M4, 1M context, 131072 output (MiniMax's recommended cap; its maximum is 262144), image input, 200 tool calls per prompt. A setting that pointed at a retired MiniMax model now moves to M4. A copy `/getmodel` saved earlier as `minimax.io/MiniMax-M4` (8192 output) folds into the shipped entry, keeping its health record.
+  - M4 always sends `reasoning_effort: "medium"`, whatever the global `/effort` says. Before, minimax.io sent no effort at all, so MiniMax ran M4 at its default, `max`. M3 and M3.1 Flash are unchanged: they still send none. A model entry can now pin its own effort (`reasoning: "medium"`) and the request field that carries it (`reasoningParam`), and a failover switch carries both.
+  - Fixed along the way: a retired id saved under a shipped key other than the default (now `m3.1-flash`) deleted that shipped model. It now stays.
+- **MiniMax gets each reply's reasoning back.** MiniMax's tool-use guide says the reasoning "must be kept in the message history and passed back to the model in the next request"; Omni stripped it. It is now sent back wherever a reply has it, and a reply without reasoning is sent as it is (`echoReasoning: "if-present"`, unlike Reflection's strict `true`). MiniMax caches automatically by matching the start of each request and takes no `cache_control` markers, so this, plus 3.6.65's in-place skill bodies, is its cache fix. Not yet measured live: the account's token plan was at its limit (429).
+- Tests: `tests/minimax.test.mjs` (M4 default, fold, effort pinned, M3/M3.1 unchanged, shipped key kept), `tests/reasoning-stream.test.mjs` (MiniMax echo, blank reasoning dropped, never refused).
+
 ## 3.6.65 — 2026-12-11
 
 - **Shipped:** this PR · — · TattooAI/cache-fixes · dc00a9f8-7c41-4335-8082-e296e051f2ec
