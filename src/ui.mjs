@@ -1,6 +1,7 @@
 // Minimal ANSI color + output helpers (no npm dependencies).
 
 import { statusItemsText } from "./core/ext-registry.mjs";
+import { cacheSummaryLines } from "./core/cache-stats.mjs";
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
 
@@ -603,4 +604,5 @@ export function costLine(session) {
     `tokens: ${fmt(cost.totalTokens)} total ` +
     `(prompt: ${fmt(cost.promptTokens)}, completion: ${fmt(cost.completionTokens)})`
   );
+  for (const line of cacheSummaryLines(session.cacheStats)) infoLine(line);
 }
