@@ -187,23 +187,53 @@ export function applyReasoningEcho(messages = [], provider) {
 // everywhere. So on the wire every system message is folded, in order, into
 // one leading system message. The in-memory list is left untouched (the
 // REPL still evicts ephemeral skill messages by identity).
+//
+// Skill bodies ("# Skill: …") are the exception: one sits where it was added,
+// as a user turn. Hoisting it rewrote the top of the request, so loading a
+// skill, and evicting it after the turn, each threw away the provider's
+// prompt cache for the whole conversation. In place, the cached prefix before
+// it still matches. It joins a neighbouring user turn, so roles still
+// alternate for chat templates that insist on it.
+const SKILL_BODY = /^#\s*Skill:/;
+const asParts = (c) => (Array.isArray(c) ? c : [{ type: "text", text: String(c ?? "") }]);
+function joinUser(a, b) {
+  const content = typeof a.content === "string" && typeof b.content === "string"
+    ? `${a.content}\n\n${b.content}`
+    : [...asParts(a.content), ...asParts(b.content)];
+  return { ...a, content };
+}
 export function hoistSystemMessages(messages = []) {
   const systemParts = [];
   const rest = [];
-  for (const m of messages) {
+  const inPlace = new Set();   // skill bodies kept in place, as user turns
+  for (const [i, m] of messages.entries()) {
     if (m && m.role === "system") {
       const text = typeof m.content === "string"
         ? m.content
         : Array.isArray(m.content)
           ? m.content.map((p) => (typeof p === "string" ? p : p?.text || "")).join("")
           : String(m.content ?? "");
-      if (text) systemParts.push(text);
+      if (text && i > 0 && SKILL_BODY.test(text)) {
+        const turn = { role: "user", content: text };
+        inPlace.add(turn);
+        rest.push(turn);
+      } else if (text) systemParts.push(text);
     } else {
       rest.push(m);
     }
   }
-  if (systemParts.length <= 1 && (messages[0]?.role === "system" || !systemParts.length)) return messages;
-  return [{ role: "system", content: systemParts.join("\n\n") }, ...rest];
+  if (!inPlace.size && systemParts.length <= 1 && (messages[0]?.role === "system" || !systemParts.length)) return messages;
+  // Join each in-place skill turn with the user turn next to it.
+  const merged = [];
+  for (const m of rest) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.role === "user" && m?.role === "user" && (inPlace.has(m) || inPlace.has(prev))) {
+      const joined = joinUser(prev, m);
+      if (inPlace.has(prev) || inPlace.has(m)) inPlace.add(joined);
+      merged[merged.length - 1] = joined;
+    } else merged.push(m);
+  }
+  return systemParts.length ? [{ role: "system", content: systemParts.join("\n\n") }, ...merged] : merged;
 }
 
 export function buildChatBody({ model, messages, tools }) {

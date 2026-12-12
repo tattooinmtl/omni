@@ -68,7 +68,31 @@ await test("the /rust → invoke_skill sequence produces a valid request", async
   const body = buildChatBody({ model, messages, tools: [] });
   assertValidWire(body.messages);
   assert.equal(body.messages.filter((m) => m.role === "system").length, 1);
-  assert.match(body.messages[0].content, /base prompt[\s\S]*RUST SKILL BODY/);
+  // The skill body stays in the conversation (not in the top system prompt),
+  // so the cached prefix survives; roles still alternate.
+  assert.equal(body.messages[0].content, "base prompt");
+  assert.deepEqual(body.messages.map((m) => m.role), ["system", "user", "assistant", "tool"]);
+  assert.match(body.messages[1].content, /RUST SKILL BODY[\s\S]*The user typed \/rust-coding/);
+});
+
+await test("loading a skill leaves everything before it byte-identical (prompt cache kept)", async () => {
+  const messages = [
+    { role: "system", content: "base prompt" },
+    { role: "user", content: "build a game" },
+    { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "read_file", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "c1", content: "file text" },
+  ];
+  const before = buildChatBody({ model, messages, tools: [] }).messages;
+  tools.setSessionCtx({ skills: [{ ...skill, dir: "C:\\omni\\skills\\rust" }], messages });
+  messages.push({ role: "assistant", content: "", tool_calls: [{ id: "c2", type: "function", function: { name: "invoke_skill", arguments: "{}" } }] });
+  const result = tools.impl.invoke_skill({ command: "/rust-coding" });
+  messages.push({ role: "tool", tool_call_id: "c2", content: result });
+  const after = buildChatBody({ model, messages, tools: [] }).messages;
+  assertValidWire(after);
+  assert.deepEqual(after.slice(0, before.length), before, "the earlier request must be a prefix of the new one");
+  const skillTurn = after[before.length];
+  assert.equal(skillTurn.role, "user");
+  assert.match(skillTurn.content, /^# Skill: rust-coding\nSkill folder: C:\/omni\/skills\/rust \(relative paths/);
 });
 
 await test("invoke_skill's message is still ephemeral and still evicted after the turn", () => {

@@ -154,7 +154,11 @@ await ok("Anthropic: a whole turn — tool_use streamed in pieces, the result se
   assert.equal(first.model, "claude-test-1");
   assert.equal(first.max_tokens, 512);
   assert.equal(first.stream, true);
-  assert.match(first.system, /^You are a test agent\./);
+  assert.match(first.system[0].text, /^You are a test agent\./);
+  // Prompt caching: a marker on the system prompt and on the conversation's last block.
+  assert.deepEqual(first.system[0].cache_control, { type: "ephemeral" });
+  assert.deepEqual(second.messages.at(-1).content.at(-1).cache_control, { type: "ephemeral" });
+  assert.equal(second.messages.flatMap((m) => m.content).filter((b) => b.cache_control).length, 1, "only the last block of the conversation is marked");
   assert.ok(first.messages.every((m) => m.role !== "system"));
   assert.ok(first.tools.some((t) => t.name === "read_file" && t.input_schema?.type === "object"));
   // The second request carries the call and its result, in Anthropic's shape.

@@ -24,7 +24,7 @@ import {
 import { buildIndex as ragBuild, searchIndex as ragSearch } from "../integrations/rag.mjs";
 import { rankChunks } from "../core/bm25.mjs";
 import { loadScannedSkills } from "../core/skill-index.mjs";
-import { markEphemeralSkill as markSkillEphemeral } from "../cli/helpers.mjs";
+import { markEphemeralSkill as markSkillEphemeral, skillHeading } from "../cli/helpers.mjs";
 import { lspRequest, lspRenamePlan } from "../integrations/lsp.mjs";
 import { loadInstructions } from "../core/instructions.mjs";
 import { looksLikeSecretFile } from "../core/secret-files.mjs";
@@ -1791,7 +1791,7 @@ export const impl = {
     // system message between a tool_call and its result, which OpenAI-
     // compatible APIs reject (MiniMax: "400 invalid params (2013)"). Slot it
     // in just before that assistant turn instead.
-    const sysMsg = { role: "system", content: `# Skill: ${skill.name}\n${skill.body}` };
+    const sysMsg = { role: "system", content: `${skillHeading(skill)}\n${skill.body}` };
     markSkillEphemeral(sysMsg);
     const msgs = ctx.messages;
     const last = msgs[msgs.length - 1];
