@@ -8,6 +8,14 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.64 — 2026-12-11
+
+- **Shipped:** this PR · — · TattooAI/skills-dedupe · dc00a9f8-7c41-4335-8082-e296e051f2ec
+- **Each skill command now has a single version.** Before, 31 commands had two or three copies, and only one of them could answer.
+  - Removed 24 byte-identical copies, keeping one of each. The 15 top-level `skills/*-coding` copies are gone; `skills/languages/` holds them. `design/` keeps brandkit, design-taste-frontend, high-end-visual-design and redesign-existing-projects; `tooling/extend-omni` stays. code-review, project-doctor, html-game-builder and vs-project-starter keep their top-level copy, which `omni.config.json` names.
+  - Where two versions had different content, the richer one stays. `superpowers/` keeps writing-plans, systematic-debugging, test-driven-development, requesting-code-review and subagent-driven-development, which come with their reviewer prompts and technique files; the `software-development/` copies are removed. The top-level find-skills stays, and `tooling/extend-nimagent` is removed (written for another harness).
+  - The codebase starters no longer clash with the language skills: they answer `/rust-starter`, `/go-starter`, `/cpp-starter` and so on, while `/rust`, `/go` and the rest stay with `skills/languages/`.
+
 ## 3.6.63 — 2026-12-11
 
 - **Shipped:** this PR · — · TattooAI/cache-metrics · dc00a9f8-7c41-4335-8082-e296e051f2ec

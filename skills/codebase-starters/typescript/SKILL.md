@@ -1,5 +1,6 @@
 ---
 name: typescript
+command: /typescript-starter
 description: >-
   Production TypeScript 5.x codebase starter, strict mode, ESM, Node/Browser target, Zod, Vitest, ESLint TypeScript, and harness verification.
 ---

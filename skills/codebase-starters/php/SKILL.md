@@ -1,5 +1,6 @@
 ---
 name: php
+command: /php-starter
 description: >-
   Production PHP 8.3+ codebase starter, Composer, PSR-12, Laravel/Symfony patterns, PHPUnit, PHPStan level 8+, OPcache, and harness verification.
 ---

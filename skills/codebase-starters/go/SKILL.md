@@ -1,5 +1,6 @@
 ---
 name: go
+command: /go-starter
 description: >-
   Production Go 1.22+ codebase starter, Go Modules, Goroutines, Channels, Context propagation, golangci-lint, go test, and harness verification for Go engineering.
 ---
