@@ -18,6 +18,11 @@ import { providerKeyEnvVar } from "./env-keys.mjs";
 import { opencodeKeyFor } from "./opencode-auth.mjs";
 import { getLastProvider, setLastProvider } from "./last-provider.mjs";
 import { isConversationRecord } from "./session-export.mjs";
+import { cacheTokens } from "./cache-stats.mjs";
+
+function emptyCacheStats() {
+  return { calls: 0, reportedCalls: 0, promptTokens: 0, cachedTokens: 0, writtenTokens: 0, last: null, breaks: {} };
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INSTALL_ROOT = path.resolve(__dirname, "..", "..");
@@ -1469,6 +1474,7 @@ export class Session {
     this.file = path.join(dir, `${new Date(ms).toISOString().replace(/[:.]/g, "-")}.jsonl`);
     this.kind = kind;
     this._cost = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+    this._cache = emptyCacheStats();
     this._contextTokens = 0; // tokens in the CURRENT conversation (last request)
     this.append({ type: "session_start", cwd: process.cwd(), time: new Date().toISOString(), kind });
     // Live-layer session + project nodes for /neuralview — one per launch
@@ -1557,14 +1563,39 @@ export class Session {
     this._cost.totalTokens += usage.total_tokens || 0;
     const ctx = (usage.prompt_tokens || 0) + (usage.completion_tokens || 0);
     if (ctx > 0) this._contextTokens = ctx;
+    // Prompt-cache hits (core/cache-stats.mjs). Only calls whose provider
+    // reports a cache figure count toward the hit rate.
+    const c = this._cache || (this._cache = emptyCacheStats());
+    const { cached, written, reported } = cacheTokens(usage);
+    c.calls++;
+    if (reported) {
+      c.reportedCalls++;
+      c.promptTokens += usage.prompt_tokens || 0;
+      c.cachedTokens += cached;
+      c.writtenTokens += written;
+      c.last = { prompt: usage.prompt_tokens || 0, cached };
+    }
+  }
+
+  // A step whose request didn't extend the previous one (cache-stats.mjs
+  // cacheBreak): counted by kind for /cost.
+  noteCacheBreak(kind) {
+    const c = this._cache || (this._cache = emptyCacheStats());
+    c.breaks[kind] = (c.breaks[kind] || 0) + 1;
   }
 
   get cost() {
     return { ...this._cost };
   }
 
+  get cacheStats() {
+    const c = this._cache || emptyCacheStats();
+    return { ...c, breaks: { ...c.breaks }, last: c.last ? { ...c.last } : null };
+  }
+
   resetCost() {
     this._cost = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+    this._cache = emptyCacheStats();
     this._contextTokens = 0;
   }
 

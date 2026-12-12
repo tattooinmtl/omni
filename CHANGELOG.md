@@ -8,6 +8,14 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.63 — 2026-12-11
+
+- **Shipped:** this PR · — · TattooAI/cache-metrics · dc00a9f8-7c41-4335-8082-e296e051f2ec
+- **`/cost` and `/context` now show prompt-cache hits, and why the cache was missed.** Measurement only: nothing Omni sends to the model changed.
+  - The cache hit rate for the session and for the last call, read from every provider's usage shape: OpenAI-format `cached_tokens`, DeepSeek `prompt_cache_hit_tokens`, and Anthropic `cache_read_input_tokens` / `cache_creation_input_tokens` (the Anthropic reader used to fold these into the prompt total and drop the split). A provider that reports nothing says so instead of showing 0%.
+  - **Cache breaks by cause.** Each request is fingerprinted and compared with the previous one. The first changed part names the cause: system prompt changed, skill added, tool loaded, old output trimmed, compaction, or a pause long enough for the cache to expire. `metrics.jsonl` records `cachedTokens`, `cacheWriteTokens` and `cacheBreak` per step.
+  - This is step P0 of the token and cache plan: the numbers each later change is checked against.
+
 ## 3.6.62 — 2026-12-11
 
 - **Shipped:** this PR · — · TattooAI/gguf-scan · dc00a9f8-7c41-4335-8082-e296e051f2ec

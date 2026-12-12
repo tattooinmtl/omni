@@ -24,6 +24,7 @@ import { extractAtomsFromMessages, captureToolActivity } from "./memory-provider
 import { atomicWriteFileSync } from "./atomic-write.mjs";
 import { syntheticUser, recordFor } from "./synthetic.mjs";
 import { evictOldImages, imageLabel, toolResultContent } from "./image-context.mjs";
+import { fingerprint, cacheBreak, cacheMetrics } from "./cache-stats.mjs";
 import { UNTRUSTED_RULE } from "./untrusted.mjs";
 import { syncBackendGuidance } from "./shell-backend.mjs";
 import { classifyFailure, triggerOf, fallbackConfig, buildChain, nextHop, hopLabel, hopMatchesModel, accountOf, rotateReadyAccount, coolDown, cooldownOf, clearCooldown, fmtWait } from "./failover.mjs";
@@ -1227,6 +1228,7 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
     let streamedContent = false;
     let routerResult = { thinkStarted: false, answerStarted: false };
     let tokenCount = 0;
+    let stepCacheBreak = null; // why this request couldn't reuse the last one's cache (cache-stats.mjs)
     // Fresh per attempt: splits live tokens into think/answer streams and
     // renders each (collapsed reasoning by default; see showThinking above).
     const router = createTurnStreamRouter(showThinking);
@@ -1319,6 +1321,16 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
           if (hook.context && providerMessages[0]?.role === "system" && typeof providerMessages[0].content === "string") {
             providerMessages = [{ ...providerMessages[0], content: `${providerMessages[0].content}\n\n${hook.context}` }, ...providerMessages.slice(1)];
           }
+        }
+        // Prompt-cache bookkeeping: does this request extend the previous one?
+        // Measurement only; what is sent is unchanged.
+        if (session) {
+          try {
+            const fp = fingerprint(providerMessages, hopTextTools ? null : hopTools);
+            stepCacheBreak = cacheBreak(session._cacheFingerprint, fp);
+            session._cacheFingerprint = fp;
+            if (stepCacheBreak) session.noteCacheBreak?.(stepCacheBreak.kind);
+          } catch { /* bookkeeping must never stop a step */ }
         }
         resp = await chatStreamWithRetry({
           model: hopModel,
@@ -1459,6 +1471,7 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
       totalTokens: usage.total_tokens ?? (pt + ct),
       toolCallCount: calls.length,
       compactionsRun,
+      ...cacheMetrics(usage, stepCacheBreak),
     });
 
     // Content already streamed above; only print here if nothing was streamed

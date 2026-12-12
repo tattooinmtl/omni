@@ -21,6 +21,7 @@ import { runTool, tools, refreshAgentCatalog } from "../tools/index.mjs";
 import { offeredTools } from "../core/tool-deferral.mjs";
 import { listProfiles } from "../core/profiles.mjs";
 import { contextBreakdown, formatBreakdown } from "../core/context-breakdown.mjs";
+import { cacheSummaryLines } from "../core/cache-stats.mjs";
 import { autoCompactThreshold, estimateTokens, getLastThinking, steeringMessage } from "../core/agent.mjs";
 import {
   resolveProviderName, providers as memoryProviders, currentAtoms,
@@ -1222,6 +1223,7 @@ export const COMMANDS = [
         const b = contextBreakdown(ctx.messages || [], { toolDefs: offered });
         console.log("");
         for (const line of formatBreakdown(b, { window: ctx.model.contextWindow, reported: ctx.session.contextTokens || 0 })) infoLine(line);
+        for (const line of cacheSummaryLines(ctx.session.cacheStats)) infoLine(line);
         console.log("");
         infoLine("set a size with /context 200k (or 131072, 1m); /context auto re-detects from the provider; /compact frees space");
         return;
