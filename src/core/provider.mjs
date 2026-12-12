@@ -175,8 +175,16 @@ export function applyReasoningEcho(messages = [], provider) {
     }
     return messages;
   }
+  // `echoReasoning: "if-present"`: send the reasoning back where a reply has
+  // it, and never refuse a reply that doesn't. MiniMax asks for this ("must
+  // be kept in the message history and passed back to the model in the next
+  // request", its tool-use guide), and its automatic prompt cache matches the
+  // start of the request: each step then begins with exactly what the model
+  // produced, rather than the same replies with their reasoning cut out.
+  const keep = provider?.echoReasoning === "if-present";
   return messages.map((m) => {
     if (!m || m.role !== "assistant" || m.reasoning_content === undefined) return m;
+    if (keep && String(m.reasoning_content).trim()) return m;
     const { reasoning_content, ...rest } = m;
     return rest;
   });

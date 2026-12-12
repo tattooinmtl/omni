@@ -190,6 +190,11 @@ export const DEFAULT_SETTINGS = {
       // via a `thinking` field, not the simple reasoning_effort string this
       // app's /effort sends — "none" skips sending a param it wouldn't understand.
       reasoningParam: "none",
+      // Each reply's reasoning goes back with it, as MiniMax's tool-use guide
+      // requires; it also keeps the start of every request identical to the
+      // last, which is what MiniMax's automatic prompt cache matches on (it
+      // takes no cache_control markers). See applyReasoningEcho.
+      echoReasoning: "if-present",
       // Setting the cap on the provider means every minimax.io model gets it
       // (see MINIMAX_MAX_TOOL_ITERATIONS).
       maxToolIterations: MINIMAX_MAX_TOOL_ITERATIONS,
