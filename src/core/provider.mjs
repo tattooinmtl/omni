@@ -42,7 +42,10 @@ function applyReasoning(body, model) {
   const tier = String(model.reasoning || "").toLowerCase();
   if (!tier || tier === "off") return;
   const effort = tier === "extra" || tier === "xhigh" ? "high" : tier;
-  const param = model.provider.reasoningParam === undefined ? "reasoning_effort" : model.provider.reasoningParam;
+  // The model's own field wins (MiniMax-M4 takes reasoning_effort while the
+  // rest of minimax.io sends none), then the provider's, then the standard one.
+  const own = model.reasoningParam ?? model.provider.reasoningParam;
+  const param = own === undefined ? "reasoning_effort" : own;
   if (!param || param === "none") return;
   body[param] = effort;
 }
@@ -172,8 +175,16 @@ export function applyReasoningEcho(messages = [], provider) {
     }
     return messages;
   }
+  // `echoReasoning: "if-present"`: send the reasoning back where a reply has
+  // it, and never refuse a reply that doesn't. MiniMax asks for this ("must
+  // be kept in the message history and passed back to the model in the next
+  // request", its tool-use guide), and its automatic prompt cache matches the
+  // start of the request: each step then begins with exactly what the model
+  // produced, rather than the same replies with their reasoning cut out.
+  const keep = provider?.echoReasoning === "if-present";
   return messages.map((m) => {
     if (!m || m.role !== "assistant" || m.reasoning_content === undefined) return m;
+    if (keep && String(m.reasoning_content).trim()) return m;
     const { reasoning_content, ...rest } = m;
     return rest;
   });
