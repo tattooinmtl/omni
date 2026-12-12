@@ -1,5 +1,6 @@
 ---
 name: cobol
+command: /cobol-starter
 description: >-
   Enterprise COBOL 2014/2023 codebase starter, GnuCOBOL (cobc), Fixed/Free format standards, Division structuring, Copybooks, File I/O (Indexed/VSAM), and harness verification.
 ---

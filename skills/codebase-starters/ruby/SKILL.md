@@ -1,5 +1,6 @@
 ---
 name: ruby
+command: /ruby-starter
 description: >-
   Production Ruby 3.3+ codebase starter, Bundler, RuboCop, RSpec, Rails/Sinatra patterns, YJIT performance optimization, and harness verification for Ruby engineering.
 ---

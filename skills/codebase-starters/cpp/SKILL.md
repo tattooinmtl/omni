@@ -1,5 +1,6 @@
 ---
 name: cpp
+command: /cpp-starter
 description: >-
   Production C++20/C++23 codebase starter, modern CMake, RAII, Smart Pointers, Sanitizers (ASan/TSan), Clang-Tidy, GoogleTest, and harness controls for C++.
 ---
