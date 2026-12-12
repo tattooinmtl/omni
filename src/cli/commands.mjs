@@ -37,7 +37,7 @@ import { bridgeStatus } from "../integrations/bridge.mjs";
 import { connectionsCommand, connectCommand, disconnectCommand } from "./services-cmd.mjs";
 import { SERVICES_DIR, displayPath } from "../integrations/services.mjs";
 import { PERSONAS } from "../integrations/router.mjs";
-import { maskKey, restoreSessionMessages, getFullSkillBody } from "./helpers.mjs";
+import { maskKey, restoreSessionMessages, getFullSkillBody, skillHeading } from "./helpers.mjs";
 import { writeProjectContextMode, readMetrics, toolBodyPath } from "../core/context-mode.mjs";
 import {
   setEffortTier, fetchModelsForProvider, doctorModel, switchModel,
@@ -678,9 +678,10 @@ export const COMMANDS = [
       if (!body) {
         const skill = ctx.skillByCommand.get(name.startsWith("/") ? name : ("/" + name)) || ctx.skills?.find((s) => s.name === name);
         if (!skill) { warnLine(`no skill "${name}" was invoked yet this session — run it first (/${name}) or check /help.`); return; }
-        ctx.messages.push({ role: "system", content: `# Skill: ${skill.name} (fully expanded on request)\n${skill.body}` });
+        ctx.messages.push({ role: "system", content: `${skillHeading(skill, "fully expanded on request")}\n${skill.body}` });
       } else {
-        ctx.messages.push({ role: "system", content: `# Skill: ${name} (fully expanded on request)\n${body}` });
+        const known = ctx.skills?.find((s) => String(s.name).toLowerCase() === name.toLowerCase());
+        ctx.messages.push({ role: "system", content: `${skillHeading({ name, dir: known?.dir }, "fully expanded on request")}\n${body}` });
       }
       infoLine(`expanded skill "${name}" — full body is now in the system context for the next turn.`);
     },

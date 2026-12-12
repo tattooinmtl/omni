@@ -40,6 +40,15 @@ export function getFullSkillBody(name) {
   return fullSkillBodies.get(String(name || "").toLowerCase()) || null;
 }
 
+// The heading every skill body is sent under. It names the skill's folder, so
+// links in the body (references/x.md, scripts/y.sh) can be opened: they are
+// relative to that folder, which the model otherwise never sees.
+export function skillHeading(skill, note = "") {
+  const head = `# Skill: ${skill?.name}${note ? ` (${note})` : ""}`;
+  const dir = skill?.dir ? String(skill.dir).replace(/\\/g, "/") : "";
+  return dir ? `${head}\nSkill folder: ${dir} (relative paths in this skill, like references/… or scripts/…, are inside this folder)` : head;
+}
+
 // Mask a secret for display: nvapi-1…WxYz
 export function maskKey(k) {
   if (!k) return "(none)";
@@ -160,12 +169,12 @@ export async function applySkill(skill, arg, msgs, sess, opts = {}) {
     // fragment reads coherently, not shuffled by score.
     kept.sort((a, b) => chunks.indexOf(a) - chunks.indexOf(b));
     systemContent =
-      `# Skill: ${skill.name} (lean-distilled ${kept.length}/${chunks.length} sections)\n` +
+      `${skillHeading(skill, `lean-distilled ${kept.length}/${chunks.length} sections`)}\n` +
       (note ? note + "\n" : "") +
       kept.join("\n\n") +
       `\n\n[Full skill available — reply "/expand-skill ${skill.name}" to load it in full.]`;
   } else {
-    systemContent = `# Skill: ${skill.name}\n${skill.body}`;
+    systemContent = `${skillHeading(skill)}\n${skill.body}`;
   }
   const skillMsg = { role: "system", content: systemContent };
   markEphemeralSkill(skillMsg);
