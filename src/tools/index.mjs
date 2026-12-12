@@ -36,6 +36,7 @@ import { saveLearnedSkill, recordSkillUse } from "../core/skill-learn.mjs";
 import { registerExtensionCommand, registerStatusItem, clearExtension } from "../core/ext-registry.mjs";
 import { createAgentWorktree, runHeadlessAgent, commitAgentWork, branchDiff, mergeAgentBranch, removeAgentWorktree } from "../core/worktree-agent.mjs";
 import { publishActivity } from "../local/activity-bus.mjs";
+import { recordPlan, withPlan, syncTodos } from "../core/brain/store.mjs";
 import { SESSIONS_HUB_ID } from "../local/graph-ids.mjs";
 import { currentBackend, remoteInvocation, forgetContainer } from "../core/shell-backend.mjs";
 import { runOpencode, formatRun, DEFAULT_TIMEOUT_MS as OPENCODE_TIMEOUT_MS } from "../integrations/opencode.mjs";
@@ -2691,9 +2692,14 @@ export const impl = {
     // Omni touch: the approved plan becomes the project's todo list, which
     // goal mode and the REPORT step already work through.
     const steps = planSteps(plan);
-    for (const title of steps) {
-      try { projectTodo({ action: "add", title }); } catch { /* a todo store problem must not undo the approval */ }
-    }
+    // The brain keeps the whole plan (nothing else does) and links each
+    // step's todo to it. Both never throw.
+    const planId = recordPlan(plan);
+    withPlan(planId, () => {
+      for (const title of steps) {
+        try { projectTodo({ action: "add", title }); } catch { /* a todo store problem must not undo the approval */ }
+      }
+    });
     return `The user approved the plan. Mode is now ${modeLabel(next)}.` +
       (steps.length ? ` Its ${steps.length} step(s) were added to project_todo; mark each one in_progress and done as you go.` : "") +
       " Implement it now, start to finish.";
@@ -3753,6 +3759,7 @@ function writeTodos(todos, nextSeq = null) {
   const payload = { todos };
   if (nextSeq != null) payload.nextSeq = nextSeq;
   atomicWriteFileSync(file, JSON.stringify(payload, null, 2) + "\n");
+  syncTodos(todos); // the brain mirrors the list: only changed todos are written (never throws)
 }
 
 function formatTodos(todos) {

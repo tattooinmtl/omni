@@ -8,9 +8,22 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.68 — 2026-12-12
+
+- **Shipped:** this PR · — · TattooAI/omni-brain-store · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **Omni has its own brain.** Phase 1 of 3 of the brain and neural-view revamp, modeled on DariusAI's brain. It is a graph of what Omni knows and has done, kept in `~/.omni/brain/`. It needs no server and no login, and works on Termux too.
+  - **Sessions:** every session is a node under its project, with its ID and resume code. A sub-agent or self-review session hangs under the session that started it.
+  - **Memories:** every memory, from `memory_save` and from the automatic fact extractor, under either memory provider, is linked to the session it was learned in.
+  - **Summaries:** every compaction digest (`/compact`, auto-compaction and lean mode's mechanical one) is linked to its session. The same digest twice in one session is one node.
+  - **Plans and todos:** an approved plan is kept whole, which nothing did before (only its step titles became todos). Each step's todo links to it. Every todo is mirrored, and a status change from `project_todo` updates its node. A todo added outside a plan links to the session.
+  - **Live events:** every write, link and search is announced on the activity bus (`brain_write`, `brain_link`, `brain_read`), ready for the neural view in phase 2.
+  - **Storage:** two append-only files, `nodes.jsonl` and `edges.jsonl`. Nothing is rewritten, so a sub-agent in another process can write at the same time. A reader only parses what was added since its last look, and a half-written line waits until it's complete. The brain is a record, never a dependency: a write that fails is dropped without breaking the turn.
+- **`/brain` leads with Omni's brain.** `/brain` shows its counts first. `/brain search <words>` searches it, plus omni.brains when that's connected. `/brain nodes [category]` lists the newest nodes, and `/brain show <id>` prints one with its links. omni.brains (`/brain connect` and the rest) stays as an optional sync.
+- Tests: `tests/brain-store.test.mjs` (nodes, links, append-only reads across processes, half-written and broken lines, session linking, plan steps, todo changes, search, live events, helpers never throw), `tests/brain-hooks.test.mjs` (each writer through its real code path, and the `/brain` output).
+
 ## 3.6.67 — 2026-12-12
 
-- **Shipped:** this PR · — · TattooAI/m4-tier-effort-status · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **Shipped:** [#130](https://github.com/tattooinmtl/omni/pull/130) · 132b5f7 · TattooAI/m4-tier-effort-status · 36c7b60f-f3f2-46da-91ac-a70584811ec7
 - **Fixes from a review of 3.6.66.**
   - **MiniMax-M4 ranks "strong" when Omni picks a model for a sub-agent.** Omni guesses a model's strength from its name. That guess knows `m3` but not `m4`, so the new flagship ranked "balanced", below M3. The M4 entry now says `tier: "strong"`.
   - **`/status` shows the effort actually sent.** With M4 it read `effort: xhigh` (the global `/effort`) while M4 ran at its own medium. It now reads `medium (set by minimax.io/m4; /effort is xhigh)`. `/effort` with no argument names the model's own effort, and `/effort <tier>` adds that M4 keeps its own and the new tier applies to other models. Models that follow `/effort` show exactly what they did before.

@@ -1,6 +1,13 @@
-// /brain — use and control omni.brains (the shared memory brain) from Omni.
+// /brain — Omni's own brain (core/brain/store.mjs: sessions, memories,
+// summaries, plans and todos, linked) and the optional omni.brains sync.
 //
-//   /brain                       status: server, sign-in, version, page count
+//   /brain                       Omni's brain counts, then omni.brains status
+//   /brain search <words>        Omni's brain first, then omni.brains if connected
+//   /brain nodes [category]      Omni's newest nodes (project|session|memory|summary|plan|todo)
+//   /brain show <id>             one node of Omni's brain, with its links
+//
+// omni.brains (optional sync):
+//   /brain status                status: server, sign-in, version, page count
 //   /brain connect [path] [--url <url>] [--home <dir>]
 //                                start the brain server if needed, save it as
 //                                the "omnibrains" service and sign Omni in
@@ -8,7 +15,6 @@
 //   /brain view                  open the brain's 3D Neural view
 //   /brain dashboard             open the brain's dashboard
 //   /brain disconnect            remove the service and Omni's sign-in
-//   /brain search <words>        keyword + hybrid search, top hits
 //   /brain ask <question>        hybrid query (concepts, people, projects)
 //   /brain recall <entity> [question]
 //                                facts saved about an entity
@@ -28,9 +34,10 @@ import {
   BRAIN_SERVER, PROVENANCE, brainConfigured, brainStatusRow, brainTool, connectBrain, disconnectBrain,
   ensureBrainServer, brainBaseUrl, brainHealthy, dashboardUrl, rowsOf,
 } from "../integrations/omnibrains.mjs";
+import { stats as brainStats, searchBrain, listNodes, getNode, edgesOf, CATEGORIES } from "../core/brain/store.mjs";
 
 export const BRAIN_USAGE =
-  "/brain [status|connect [path] [--url u] [--home dir]|start|view|dashboard|disconnect|search <q>|ask <q>|recall <entity> [q]|remember <entity>: <fact>|forget <id>|get <slug>|pages [prefix]|links <slug>|help]";
+  "/brain [status|search <q>|nodes [category]|show <id>|connect [path] [--url u] [--home dir]|start|view|dashboard|disconnect|ask <q>|recall <entity> [q]|remember <entity>: <fact>|forget <id>|get <slug>|pages [prefix]|links <slug>|help]";
 
 const out = (s = "") => console.log(s);
 const dim = (s) => c.gray(String(s));
@@ -90,7 +97,37 @@ function printHits(rows, { empty }) {
   }
 }
 
+// ---- Omni's own brain ----------------------------------------------------------
+
+const PLURAL = { project: "projects", session: "sessions", memory: "memories", summary: "summaries", plan: "plans", todo: "todos" };
+
+export function omniBrainLine() {
+  const s = brainStats();
+  const parts = CATEGORIES.filter((k) => s.byCategory[k]).map((k) => `${s.byCategory[k]} ${s.byCategory[k] === 1 ? k : PLURAL[k]}`);
+  return `Omni brain: ${s.nodes} nodes, ${s.edges} links${parts.length ? ` — ${parts.join(" · ")}` : ""} (${s.dir})`;
+}
+
+function printNode(n) {
+  const status = n.meta?.status ? ` [${n.meta.status}]` : "";
+  out(`  ${cy(n.id)}  ${clip(n.label, 60)}${status} ${dim(`${n.category} ${String(n.updated || "").slice(0, 16).replace("T", " ")}`)}`);
+}
+
+function showNode(id) {
+  const n = getNode(id);
+  if (!n) { errorLine(`no node "${id}" in Omni's brain — /brain nodes lists them`); return; }
+  infoLine(`${n.id} · ${n.category} · ${n.label}`);
+  const meta = Object.entries(n.meta || {}).filter(([, v]) => v !== "" && v != null).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`);
+  if (meta.length) out(dim(`  ${meta.join("  ")}`));
+  if (n.body && n.body !== n.label) out(clip(n.body, 4000));
+  for (const e of edgesOf(id)) {
+    const other = e.source === id ? e.target : e.source;
+    const label = getNode(other)?.label || "";
+    out(`  ${e.source === id ? "→" : "←"} ${e.kind} ${cy(other)} ${dim(clip(label, 50))}`);
+  }
+}
+
 async function status() {
+  infoLine(omniBrainLine());
   const base = brainBaseUrl();
   const up = await brainHealthy(base);
   if (!brainConfigured()) {
@@ -169,8 +206,30 @@ export async function brainCommand(_ctx, arg = "") {
 
       case "search": {
         if (!rest) { errorLine("usage: /brain search <words>"); return; }
+        const own = searchBrain(rest, { limit: 10 });
+        infoLine(own.length ? `Omni brain: ${own.length} match${own.length === 1 ? "" : "es"}` : `Omni brain: nothing matches "${rest}"`);
+        for (const n of own) printNode(n);
+        // omni.brains is an optional sync: searched too when it's connected.
+        if (!brainConfigured()) return;
+        infoLine("omni.brains:");
         const { json } = await brainTool("search", { query: rest, limit: 10 });
         printHits(rowsOf(json), { empty: `no pages match "${rest}"` });
+        return;
+      }
+
+      case "nodes": {
+        const category = rest.toLowerCase() || null;
+        if (category && !CATEGORIES.includes(category)) { errorLine(`usage: /brain nodes [${CATEGORIES.join("|")}]`); return; }
+        const nodes = listNodes({ category, limit: 30 });
+        if (!nodes.length) { infoLine(category ? `Omni's brain has no ${category} nodes yet` : "Omni's brain is empty so far"); return; }
+        for (const n of nodes) printNode(n);
+        return;
+      }
+
+      case "show":
+      case "node": {
+        if (!rest) { errorLine("usage: /brain show <id>   (ids come from /brain nodes or /brain search)"); return; }
+        showNode(rest);
         return;
       }
 

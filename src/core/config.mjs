@@ -19,6 +19,7 @@ import { opencodeKeyFor } from "./opencode-auth.mjs";
 import { getLastProvider, setLastProvider } from "./last-provider.mjs";
 import { isConversationRecord } from "./session-export.mjs";
 import { cacheTokens } from "./cache-stats.mjs";
+import { recordSession } from "./brain/store.mjs";
 
 function emptyCacheStats() {
   return { calls: 0, reportedCalls: 0, promptTokens: 0, cachedTokens: 0, writtenTokens: 0, last: null, breaks: {} };
@@ -1534,6 +1535,13 @@ export class Session {
       this._liveSessionId = sessionId;
       this._liveProjectId = projectId;
     } catch { /* live-graph publish is decorative — never block startup */ }
+    // The brain keeps the session, under its project, so memories, summaries
+    // and plans made in it link back to it. recordSession never throws.
+    recordSession({
+      id: "session-" + path.basename(this.file, ".jsonl"),
+      code: this.code, file: this.file, kind, cwd: process.cwd(),
+      projectId: "project-" + cwdSlug(), projectLabel: path.basename(process.cwd()) || process.cwd(),
+    });
   }
 
   // The code to come back to this conversation with: omni --resume <code>.
