@@ -40,7 +40,7 @@ import { PERSONAS } from "../integrations/router.mjs";
 import { maskKey, restoreSessionMessages, getFullSkillBody, skillHeading } from "./helpers.mjs";
 import { writeProjectContextMode, readMetrics, toolBodyPath } from "../core/context-mode.mjs";
 import {
-  setEffortTier, fetchModelsForProvider, doctorModel, switchModel,
+  setEffortTier, effortLine, fetchModelsForProvider, doctorModel, switchModel,
   pickModelWithArrows, pickProviderWithArrows, modelHealthLabel, printProviderPresets, installProviderPreset,
   addProviderInteractive, connectInteractive, disconnectInteractive,
   resolveProviderAlias, PROVIDER_PRESETS, switchToProvider, autoFetchModels,
@@ -210,7 +210,7 @@ export const COMMANDS = [
     handler: async (ctx) => {
       infoLine(`model:    ${ctx.model.key} (${ctx.model.providerLabel})`);
       infoLine(`context:  ${(ctx.session.contextTokens || 0).toLocaleString()} / ${ctx.model.contextWindow.toLocaleString()} tokens (${formatContextSize(ctx.model.contextWindow)} window, source: ${ctx.model.contextWindowSource})`);
-      infoLine(`effort:   ${ctx.settings.reasoning || "medium"}`);
+      infoLine(`effort:   ${effortLine(ctx)}`);
       infoLine(`persona:  ${ctx.activePersona?.id || "(default)"}${ctx.routePinned ? " [pinned]" : ""}`);
       infoLine(`goal:     ${goalStatusLine(ctx)}`);
       const perms = Object.entries(ctx.settings.permissions || {});
