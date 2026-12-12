@@ -8,6 +8,15 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.65 — 2026-12-11
+
+- **Shipped:** this PR · — · TattooAI/cache-fixes · dc00a9f8-7c41-4335-8082-e296e051f2ec
+- **Fewer prompt-cache misses, with the same information sent.** Step P1 of the token and cache plan.
+  - **Claude (`api: "anthropic"`) gets prompt caching.** No cache markers were sent before, so every Claude call paid full price for the whole request. Now there are two explicit `cache_control` markers. The one on the system prompt also covers the tools, which come first. The one on the conversation's last block lets each step read the previous step's cache. Explicit markers rather than the top-level field, which hosts without automatic caching refuse.
+  - **Loading a skill no longer throws away the cache.** A skill body used to be moved into the top system prompt on the wire, so loading it, and evicting it after the turn, each changed the start of the request: two full misses for the whole conversation. It now stays where it was added, as a user turn joined to its neighbour so roles still alternate. Everything before it stays byte-identical. In memory it is still a system message, so post-turn eviction, `/expand-skill` and the MiniMax ordering fix work as before.
+  - **Skills name their folder.** Every skill body now starts with `Skill folder: <dir>`, so links in it, such as `references/…` or `scripts/…`, can be opened. Before, the model never saw where a skill lived, so the R3F skills' reference files, and any other skill's, were unreachable.
+  - Not changed on purpose: `load_tools`, and the mode and backend notes. Each costs one miss when it happens, and `/cost` now counts those misses, so they change only if the numbers show it matters.
+
 ## 3.6.64 — 2026-12-11
 
 - **Shipped:** this PR · — · TattooAI/skills-dedupe · dc00a9f8-7c41-4335-8082-e296e051f2ec
