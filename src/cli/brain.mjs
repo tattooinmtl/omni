@@ -5,6 +5,8 @@
 //   /brain search <words>        Omni's brain first, then omni.brains if connected
 //   /brain nodes [category]      Omni's newest nodes (project|session|memory|summary|plan|todo)
 //   /brain show <id>             one node of Omni's brain, with its links
+//   /brain view                  open Omni's brain as a live 3D neural view
+//   /brain view stop             close that view's local server
 //
 // omni.brains (optional sync):
 //   /brain status                status: server, sign-in, version, page count
@@ -12,7 +14,7 @@
 //                                start the brain server if needed, save it as
 //                                the "omnibrains" service and sign Omni in
 //   /brain start                 start the brain server (localhost:3131)
-//   /brain view                  open the brain's 3D Neural view
+//   /brain view sync             open omni.brains' own 3D Neural view
 //   /brain dashboard             open the brain's dashboard
 //   /brain disconnect            remove the service and Omni's sign-in
 //   /brain ask <question>        hybrid query (concepts, people, projects)
@@ -34,10 +36,11 @@ import {
   BRAIN_SERVER, PROVENANCE, brainConfigured, brainStatusRow, brainTool, connectBrain, disconnectBrain,
   ensureBrainServer, brainBaseUrl, brainHealthy, dashboardUrl, rowsOf,
 } from "../integrations/omnibrains.mjs";
+import { startNeuralView, stopNeuralView } from "../local/neuralview-server.mjs";
 import { stats as brainStats, searchBrain, listNodes, getNode, edgesOf, CATEGORIES } from "../core/brain/store.mjs";
 
 export const BRAIN_USAGE =
-  "/brain [status|search <q>|nodes [category]|show <id>|connect [path] [--url u] [--home dir]|start|view|dashboard|disconnect|ask <q>|recall <entity> [q]|remember <entity>: <fact>|forget <id>|get <slug>|pages [prefix]|links <slug>|help]";
+  "/brain [status|search <q>|nodes [category]|show <id>|connect [path] [--url u] [--home dir]|start|view [sync|stop]|dashboard|disconnect|ask <q>|recall <entity> [q]|remember <entity>: <fact>|forget <id>|get <slug>|pages [prefix]|links <slug>|help]";
 
 const out = (s = "") => console.log(s);
 const dim = (s) => c.gray(String(s));
@@ -144,7 +147,7 @@ async function status() {
     return;
   }
   const row = brainStatusRow();
-  infoLine(`server ${base} · service "${BRAIN_SERVER}" · ${row?.state ?? "unknown"} · 3D view: /brain view`);
+  infoLine(`server ${base} · service "${BRAIN_SERVER}" · ${row?.state ?? "unknown"} · 3D view: /brain view sync`);
 }
 
 async function openPage(page, label) {
@@ -179,7 +182,7 @@ export async function brainCommand(_ctx, arg = "") {
         const r = await connectBrain({ bin, home, url, log: (m) => infoLine(m) });
         if (r.started) infoLine(`started the brain server at ${r.base}`);
         infoLine(`connected omni.brains ${r.identity.json?.version ?? ""} (${r.identity.json?.page_count ?? "?"} pages) at ${r.base} — saved to ${r.file}`);
-        infoLine("the model can now use the brain through the mcp tool (server \"omnibrains\"); /brain view opens the 3D Neural view");
+        infoLine("the model can now use the brain through the mcp tool (server \"omnibrains\"); /brain view sync opens its 3D Neural view");
         return;
       }
 
@@ -191,8 +194,19 @@ export async function brainCommand(_ctx, arg = "") {
 
       case "view":
       case "3d":
-      case "neural":
-        return await openPage("neural", "the Neural view");
+      case "neural": {
+        const what = rest.toLowerCase();
+        if (what === "sync") return await openPage("neural", "the omni.brains Neural view");
+        if (what === "stop") {
+          infoLine(stopNeuralView() ? "closed the neural view" : "the neural view isn't open");
+          return;
+        }
+        const v = await startNeuralView();
+        infoLine(`opening Omni's brain: ${v.url}`);
+        infoLine("local to this computer; it closes when Omni does");
+        if (!process.env.OMNI_NO_BROWSER) openInBrowser(v.url);
+        return;
+      }
 
       case "dashboard":
       case "admin":

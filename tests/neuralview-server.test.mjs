@@ -173,6 +173,29 @@ await test("stop closes it and drops the key", async () => {
   nv.stopNeuralView();
 });
 
+console.log("\n/brain view:");
+
+await test("/brain view starts the local view and prints its link; /brain view stop closes it", async () => {
+  process.env.OMNI_NO_BROWSER = "1";
+  const { brainCommand } = await import(u("cli/brain.mjs"));
+  const out = [];
+  const orig = console.log;
+  console.log = (...a) => out.push(a.join(" "));
+  try {
+    await brainCommand({}, "view");
+    const st2 = nv.neuralViewStatus();
+    assert.equal(st2.running, true);
+    assert.ok(out.join("\n").includes(st2.url), "the link with its key is printed");
+    out.length = 0;
+    await brainCommand({}, "view stop");
+    assert.equal(nv.neuralViewStatus().running, false);
+    assert.match(out.join("\n"), /closed the neural view/);
+  } finally {
+    console.log = orig;
+    nv.stopNeuralView();
+  }
+});
+
 fs.rmSync(home, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
