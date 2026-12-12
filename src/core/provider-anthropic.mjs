@@ -101,7 +101,14 @@ export function buildAnthropicBody({ model, messages, tools, nativeTools = true 
     stream: true,
     temperature: 0.2,
   };
-  if (system) body.system = system;
+  // Prompt caching, with explicit markers (the top-level field is refused by
+  // hosts without automatic caching). The one on the system prompt caches the
+  // tools and system, which come first; the one on the last block caches the
+  // conversation so far, which the next step reads back. Two of the 4 allowed.
+  const CACHE = { type: "ephemeral" };
+  if (system) body.system = [{ type: "text", text: system, cache_control: CACHE }];
+  const lastBlock = wire.at(-1)?.content?.at(-1);
+  if (lastBlock) lastBlock.cache_control = CACHE;
   if (nativeTools && tools?.length) {
     body.tools = toAnthropicTools(tools);
     body.tool_choice = { type: "auto" };
