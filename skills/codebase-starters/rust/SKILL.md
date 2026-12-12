@@ -1,5 +1,6 @@
 ---
 name: rust
+command: /rust-starter
 description: >-
   Production Rust 2021 edition codebase starter, Cargo workspace, Tokio async, Serde, Clippy, cargo-test, safety guarantees, and harness verification for Rust systems programming.
 ---

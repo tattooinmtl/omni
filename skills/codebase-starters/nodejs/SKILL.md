@@ -1,5 +1,6 @@
 ---
 name: nodejs
+command: /nodejs-starter
 description: >-
   Production Node.js 20/22 LTS server starter, ES modules, Express/Fastify, async handling, pino logging, Vitest/Jest, and harness verification for Node.js backend engineering.
 ---

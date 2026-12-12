@@ -1,5 +1,6 @@
 ---
 name: csharp
+command: /csharp-starter
 description: >-
   Production C# / .NET 8+ codebase starter, ASP.NET Core, Entity Framework Core, Async/Await, LINQ, xUnit, Roslyn analyzers, and harness controls for C#.
 ---

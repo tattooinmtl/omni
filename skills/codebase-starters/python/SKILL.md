@@ -1,5 +1,6 @@
 ---
 name: python
+command: /python-starter
 description: >-
   Production codebase starter, best practices, package management (uv/poetry/pip), async IO, typing, testing (pytest), and harness lifecycle hooks for Python 3.12+.
 ---
