@@ -8,9 +8,33 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.69 — 2026-12-12
+
+- **Shipped:** this PR · — · TattooAI/omni-neural-view · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **`/brain view` shows Omni's brain live in 3D.** This is phase 2 of 3, ported from DariusAI's neural view.
+  - **The brain:** a real brain mesh sits at the centre and turns as you drag. Electricity crawls over it while Omni thinks.
+  - **The network:** a hub for each kind of brain node (memories, summaries, plans, todos, sessions, projects) and for each tool route (Files, Tools, Chat memory, Code graph, Knowledge). Omni's brain nodes and the tool calls of the current run branch out from them.
+  - **Energy flows both ways:**
+    - a tool call pulses out from the brain to its route and back when it finishes (green if it worked, red if it failed);
+    - a brain write runs out from the brain to the new node;
+    - a brain search runs from each recalled node back to the brain;
+    - a new link pulses along itself;
+    - a node that's in use glows and its wires crackle.
+  - **The page:** the sparking brain icon heads it. Clicking a node shows its text, a search box dims everything else, and the camera frames the graph until you move it.
+- **Local and locked down.** The page is one self-contained file: no libraries, fonts or CDN. Its server, brought back from the one 3.6.9 removed, starts only when you run `/brain view` and closes with Omni.
+  - It listens on 127.0.0.1 only and refuses any Host that isn't localhost, which blocks DNS rebinding.
+  - It sends a strict Content-Security-Policy.
+  - New: every request needs a random key made fresh at each start. Only the link `/brain view` prints works.
+  - The event stream carries only the events the page draws. Memory text stays in the process, and node bodies are fetched only when you click a node.
+- **`/brain view stop`** closes the view. **`/brain view sync`** opens omni.brains' own Neural view, which `/brain view` used to open.
+- **The status line has the brain too.** It shows 🧠 at rest and 🧠⚡ while Omni thinks, and the ⚡ flashes each time Omni reads or writes its brain. `OMNI_BRAIN_ICON=ascii` shows `[B ]` and `[B*]` instead; `OMNI_BRAIN_ICON=0` hides it.
+- Tests:
+  - `tests/neuralview-server.test.mjs`: key and Host checks, CSP, no remote resources, the graph built from the brain and live nodes, node detail, the live stream and its replay (memory text not streamed), start and stop, `/brain view`.
+  - `tests/brain-pulse.test.mjs`: the status-line brain at rest, while thinking, on a brain read or write, and in ASCII and hidden modes; it fits the terminal width.
+
 ## 3.6.68 — 2026-12-12
 
-- **Shipped:** this PR · — · TattooAI/omni-brain-store · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **Shipped:** [#131](https://github.com/tattooinmtl/omni/pull/131) · c3993ad · TattooAI/omni-brain-store · 36c7b60f-f3f2-46da-91ac-a70584811ec7
 - **Omni has its own brain.** Phase 1 of 3 of the brain and neural-view revamp, modeled on DariusAI's brain. It is a graph of what Omni knows and has done, kept in `~/.omni/brain/`. It needs no server and no login, and works on Termux too.
   - **Sessions:** every session is a node under its project, with its ID and resume code. A sub-agent or self-review session hangs under the session that started it.
   - **Memories:** every memory, from `memory_save` and from the automatic fact extractor, under either memory provider, is linked to the session it was learned in.
