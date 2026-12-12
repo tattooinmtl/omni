@@ -136,5 +136,44 @@ await test("a todo added on its own links to the session", async () => {
   assert.ok(linksTo(sessionId, "added in").includes(node.id));
 });
 
+console.log("\n/brain shows Omni's brain:");
+
+const { brainCommand } = await import(u("cli/brain.mjs"));
+async function captured(fn) {
+  const lines = [];
+  const real = console.log;
+  console.log = (...a) => lines.push(a.join(" "));
+  try { await fn(); } finally { console.log = real; }
+  return lines.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+await test("/brain leads with Omni's brain counts, then omni.brains as optional", async () => {
+  const out = await captured(() => brainCommand({}, ""));
+  assert.match(out, /Omni brain: \d+ nodes, \d+ links — 1 project · 2 sessions · \d+ memories · 2 summaries · 1 plan · 4 todos/);
+  assert.match(out, /isn't connected/, "the omni.brains status still follows");
+});
+
+await test("/brain search finds Omni's nodes without omni.brains connected", async () => {
+  const out = await captured(() => brainCommand({}, "search fastcomet"));
+  assert.match(out, /Omni brain: 1 match/);
+  assert.match(out, /memory-\S+\s+Deploys go to fastcomet by scp/);
+  assert.doesNotMatch(out, /omni\.brains:/, "not searched when it isn't connected");
+});
+
+await test("/brain nodes lists a category, newest first, with a todo's status", async () => {
+  const out = await captured(() => brainCommand({}, "nodes todo"));
+  assert.match(out, /Write the store \[done\]/);
+  assert.match(await captured(() => brainCommand({}, "nodes galaxy")), /usage: \/brain nodes/);
+});
+
+await test("/brain show prints a node's text and its links both ways", async () => {
+  const plan = brain.listNodes({ category: "plan", limit: 1 })[0];
+  const out = await captured(() => brainCommand({}, `show ${plan.id}`));
+  assert.match(out, /1\. Write the store/);
+  assert.match(out, new RegExp(`→ planned in ${sessionId}`));
+  assert.match(out, /← step of todo-/);
+  assert.match(await captured(() => brainCommand({}, "show nope")), /no node "nope"/);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
