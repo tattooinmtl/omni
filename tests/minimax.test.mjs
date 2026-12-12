@@ -204,6 +204,41 @@ await test("a model without its own effort still follows /effort", () => {
   assert.equal(buildChatBody({ model: resolveModel(settings, "openai/o4-mini"), messages: hi }).reasoning_effort, "high");
 });
 
+// /status said "effort: xhigh" while M4 ran at medium, and /effort said
+// "effort set to high" though M4 ignored it.
+const { effortLine, pinnedEffort, printEffortChoices } = await import(u("cli/models.mjs"));
+const ctxOn = (key, reasoning = "xhigh") => {
+  const settings = { ...DEFAULT_SETTINGS, reasoning };
+  return { settings, model: resolveModel(settings, key) };
+};
+function captured(fn) {
+  const lines = [];
+  const real = console.log;
+  console.log = (...a) => lines.push(a.join(" "));
+  try { fn(); } finally { console.log = real; }
+  return lines.join("\n");
+}
+
+await test("/status shows the effort M4 actually sends, and why", () => {
+  const ctx = ctxOn("minimax.io/m4");
+  assert.equal(pinnedEffort(ctx), "medium");
+  assert.equal(effortLine(ctx), "medium (set by minimax.io/m4; /effort is xhigh)");
+});
+
+await test("/status is unchanged for a model that follows /effort", () => {
+  for (const key of ["minimax.io/m3.1-flash", "openai/o4-mini"]) {
+    const ctx = ctxOn(key, "high");
+    assert.equal(pinnedEffort(ctx), null, key);
+    assert.equal(effortLine(ctx), "high", key);
+  }
+});
+
+await test("/effort with no argument names M4's own effort", () => {
+  const out = captured(() => printEffortChoices(ctxOn("minimax.io/m4")));
+  assert.match(out, /effort: xhigh \(minimax\.io\/m4 uses its own: medium\)/);
+  assert.doesNotMatch(captured(() => printEffortChoices(ctxOn("minimax.io/m3"))), /uses its own/);
+});
+
 await test("reasoning: false on the M4 entry turns its effort field off", () => {
   // A pinned tier is the model's choice; reasoning:false on the entry is the only off switch.
   const s = { ...DEFAULT_SETTINGS, models: { ...DEFAULT_SETTINGS.models, "minimax.io/m4": { ...DEFAULT_SETTINGS.models["minimax.io/m4"], reasoning: false } } };

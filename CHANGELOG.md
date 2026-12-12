@@ -8,9 +8,18 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.67 — 2026-12-12
+
+- **Shipped:** this PR · — · TattooAI/m4-tier-effort-status · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **Fixes from a review of 3.6.66.**
+  - **MiniMax-M4 ranks "strong" when Omni picks a model for a sub-agent.** Omni guesses a model's strength from its name. That guess knows `m3` but not `m4`, so the new flagship ranked "balanced", below M3. The M4 entry now says `tier: "strong"`.
+  - **`/status` shows the effort actually sent.** With M4 it read `effort: xhigh` (the global `/effort`) while M4 ran at its own medium. It now reads `medium (set by minimax.io/m4; /effort is xhigh)`. `/effort` with no argument names the model's own effort, and `/effort <tier>` adds that M4 keeps its own and the new tier applies to other models. Models that follow `/effort` show exactly what they did before.
+- **Changelog traces filled in.** Twelve entries still read "this PR": 3.6.0, 3.6.1, 3.6.4, 3.6.6, 3.6.9 and 3.6.60 to 3.6.66. Each now names its PR (#62, #63, #66, #68, #71, #123 to #129) and merge commit, looked up on GitHub by branch.
+- Tests: `tests/model-choice.test.mjs` (M4 strong, while its name alone says balanced), `tests/minimax.test.mjs` (`/status` line with and without a pinned effort, `/effort` listing).
+
 ## 3.6.66 — 2026-12-12
 
-- **Shipped:** this PR · — · TattooAI/minimax-m4-cache · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **Shipped:** [#129](https://github.com/tattooinmtl/omni/pull/129) · 6946c0c · TattooAI/minimax-m4-cache · 36c7b60f-f3f2-46da-91ac-a70584811ec7
 - **MiniMax-M4 is the MiniMax default, at medium effort.**
   - `minimax.io/m4` ships: MiniMax-M4, 1M context, 131072 output (MiniMax's recommended cap; its maximum is 262144), image input, 200 tool calls per prompt. A setting that pointed at a retired MiniMax model now moves to M4. A copy `/getmodel` saved earlier as `minimax.io/MiniMax-M4` (8192 output) folds into the shipped entry, keeping its health record.
   - M4 always sends `reasoning_effort: "medium"`, whatever the global `/effort` says. Before, minimax.io sent no effort at all, so MiniMax ran M4 at its default, `max`. M3 and M3.1 Flash are unchanged: they still send none. A model entry can now pin its own effort (`reasoning: "medium"`) and the request field that carries it (`reasoningParam`), and a failover switch carries both.
@@ -20,7 +29,7 @@ entries were rebuilt from git history).
 
 ## 3.6.65 — 2026-12-11
 
-- **Shipped:** this PR · — · TattooAI/cache-fixes · dc00a9f8-7c41-4335-8082-e296e051f2ec
+- **Shipped:** [#128](https://github.com/tattooinmtl/omni/pull/128) · 554699b · TattooAI/cache-fixes · dc00a9f8-7c41-4335-8082-e296e051f2ec
 - **Fewer prompt-cache misses, with the same information sent.** Step P1 of the token and cache plan.
   - **Claude (`api: "anthropic"`) gets prompt caching.** No cache markers were sent before, so every Claude call paid full price for the whole request. Now there are two explicit `cache_control` markers. The one on the system prompt also covers the tools, which come first. The one on the conversation's last block lets each step read the previous step's cache. Explicit markers rather than the top-level field, which hosts without automatic caching refuse.
   - **Loading a skill no longer throws away the cache.** A skill body used to be moved into the top system prompt on the wire, so loading it, and evicting it after the turn, each changed the start of the request: two full misses for the whole conversation. It now stays where it was added, as a user turn joined to its neighbour so roles still alternate. Everything before it stays byte-identical. In memory it is still a system message, so post-turn eviction, `/expand-skill` and the MiniMax ordering fix work as before.
@@ -29,7 +38,7 @@ entries were rebuilt from git history).
 
 ## 3.6.64 — 2026-12-11
 
-- **Shipped:** this PR · — · TattooAI/skills-dedupe · dc00a9f8-7c41-4335-8082-e296e051f2ec
+- **Shipped:** [#127](https://github.com/tattooinmtl/omni/pull/127) · 6a1b0b5 · TattooAI/skills-dedupe · dc00a9f8-7c41-4335-8082-e296e051f2ec
 - **Each skill command now has a single version.** Before, 31 commands had two or three copies, and only one of them could answer.
   - Removed 24 byte-identical copies, keeping one of each. The 15 top-level `skills/*-coding` copies are gone; `skills/languages/` holds them. `design/` keeps brandkit, design-taste-frontend, high-end-visual-design and redesign-existing-projects; `tooling/extend-omni` stays. code-review, project-doctor, html-game-builder and vs-project-starter keep their top-level copy, which `omni.config.json` names.
   - Where two versions had different content, the richer one stays. `superpowers/` keeps writing-plans, systematic-debugging, test-driven-development, requesting-code-review and subagent-driven-development, which come with their reviewer prompts and technique files; the `software-development/` copies are removed. The top-level find-skills stays, and `tooling/extend-nimagent` is removed (written for another harness).
@@ -37,7 +46,7 @@ entries were rebuilt from git history).
 
 ## 3.6.63 — 2026-12-11
 
-- **Shipped:** this PR · — · TattooAI/cache-metrics · dc00a9f8-7c41-4335-8082-e296e051f2ec
+- **Shipped:** [#126](https://github.com/tattooinmtl/omni/pull/126) · 760fcd9 · TattooAI/cache-metrics · dc00a9f8-7c41-4335-8082-e296e051f2ec
 - **`/cost` and `/context` now show prompt-cache hits, and why the cache was missed.** Measurement only: nothing Omni sends to the model changed.
   - The cache hit rate for the session and for the last call, read from every provider's usage shape: OpenAI-format `cached_tokens`, DeepSeek `prompt_cache_hit_tokens`, and Anthropic `cache_read_input_tokens` / `cache_creation_input_tokens` (the Anthropic reader used to fold these into the prompt total and drop the split). A provider that reports nothing says so instead of showing 0%.
   - **Cache breaks by cause.** Each request is fingerprinted and compared with the previous one. The first changed part names the cause: system prompt changed, skill added, tool loaded, old output trimmed, compaction, or a pause long enough for the cache to expire. `metrics.jsonl` records `cachedTokens`, `cacheWriteTokens` and `cacheBreak` per step.
@@ -45,7 +54,7 @@ entries were rebuilt from git history).
 
 ## 3.6.62 — 2026-12-11
 
-- **Shipped:** this PR · — · TattooAI/gguf-scan · dc00a9f8-7c41-4335-8082-e296e051f2ec
+- **Shipped:** [#125](https://github.com/tattooinmtl/omni/pull/125) · 5a4896c · TattooAI/gguf-scan · dc00a9f8-7c41-4335-8082-e296e051f2ec
 - **New: `/gguf-scan` checks model files for hidden malware and poisoned chat templates**, using GGUF Radar 0.1.8 (MIT, copied unchanged into `packages/gguf-radar/py`). Needs Python 3.10+ with numpy and jinja2; says how to install them when they're missing.
   - `/gguf-scan <file | folder | owner/repo> [--mem MB]`. The agent gets the same as the deferred `gguf_scan` tool.
   - **A scan never copies the model.** It reads the file in place, 16 MB at a time, and writes nothing. Measured: 16.6 GB in about 4 min with a 160 MB peak; 2.4 GB peaks at 96 MB.
@@ -56,7 +65,7 @@ entries were rebuilt from git history).
 
 ## 3.6.61 — 2026-12-11
 
-- **Shipped:** this PR · — · TattooAI/rewind-partial-files · dc00a9f8-7c41-4335-8082-e296e051f2ec
+- **Shipped:** [#124](https://github.com/tattooinmtl/omni/pull/124) · 5ed8c27 · TattooAI/rewind-partial-files · dc00a9f8-7c41-4335-8082-e296e051f2ec
 - **`/rewind` can't pick up a download or model rewrite in progress.**
   - **Half-written files are never snapshotted.** `model.gguf.partial`
     didn't match `*.gguf`, so a model being downloaded or sanitized could
@@ -71,7 +80,7 @@ entries were rebuilt from git history).
 
 ## 3.6.60 — 2026-12-09
 
-- **Shipped:** this PR · — · TattooAI/rewind-addition-app-audit-014a83 · b3fd77a0-e918-4f39-8eef-d05f06ac10e3
+- **Shipped:** [#123](https://github.com/tattooinmtl/omni/pull/123) · a6d1534 · TattooAI/rewind-addition-app-audit-014a83 · b3fd77a0-e918-4f39-8eef-d05f06ac10e3
 - **`/rewind` checkpoints no longer fill the disk or freeze Omni.**
   - **A timed-out git is actually stopped.** On Windows `git` is usually
     `Git\cmd\git.exe`, a launcher. The old 30 s timeout killed only the
@@ -1699,7 +1708,7 @@ entries were rebuilt from git history).
 
 ## 3.6.9 — 2026-11-11
 
-- **Shipped:** this PR · TattooAI/brain-shared-server · session b8e3e066-edb3-4371-a58f-26a208d750ef
+- **Shipped:** [#71](https://github.com/tattooinmtl/omni/pull/71) · a04fb19 · TattooAI/brain-shared-server · session b8e3e066-edb3-4371-a58f-26a208d750ef
 - **One brain server, one login.** omni.brains's database can be open in only
   one process, so Omi no longer starts its own brain: `/brain connect` starts
   the shared `omni-brains serve --http` on localhost:3131 in the background if
@@ -1772,7 +1781,7 @@ entries were rebuilt from git history).
 
 ## 3.6.6 — 2026-11-08
 
-- **Shipped:** this PR · TattooAI/defer-tool-schemas · session bf959f63-0a14-426e-842f-0ac2356a247e
+- **Shipped:** [#68](https://github.com/tattooinmtl/omni/pull/68) · 240a2cf · TattooAI/defer-tool-schemas · session bf959f63-0a14-426e-842f-0ac2356a247e
 - **Tool definitions: ~14k → ~5k tokens per step.** Every step sent the
   definition of every tool, 93 of them with the bundled extensions. Now only
   the everyday set is sent (reading, searching, editing, running commands
@@ -1827,7 +1836,7 @@ entries were rebuilt from git history).
 
 ## 3.6.4 — 2026-11-08
 
-- **Shipped:** this PR · TattooAI/agents-merge-when-green · session 00ebccd9-1036-45bd-aa4e-54a41ef9f368
+- **Shipped:** [#66](https://github.com/tattooinmtl/omni/pull/66) · e9e111a · TattooAI/agents-merge-when-green · session 00ebccd9-1036-45bd-aa4e-54a41ef9f368
 - **Agents merge as soon as the local suite is green.** AGENTS.md no longer
   says to wait for the GitHub checks before merging: a green `npm test` is
   the gate, and a check that fails afterwards gets a follow-up PR. Agents
@@ -1893,7 +1902,7 @@ entries were rebuilt from git history).
 
 ## 3.6.1 — 2026-11-08
 
-- **Shipped:** this PR · TattooAI/minimax-api-quota-728a6e · session `9547b884-008e-4d34-92af-d17b9a211432`
+- **Shipped:** [#63](https://github.com/tattooinmtl/omni/pull/63) · b60672b · TattooAI/minimax-api-quota-728a6e · session `9547b884-008e-4d34-92af-d17b9a211432`
 - **`self_review` reviews on the model you are running, not `defaultModel`.**
   Startup picks the last provider that worked over `defaultModel`, so a
   MiniMax session whose `defaultModel` was `xkiro/mistral-medium-3.5` sent
@@ -1936,7 +1945,7 @@ entries were rebuilt from git history).
 
 ## 3.6.0 — 2026-11-08
 
-- **Shipped:** this PR · TattooAI/usage-command · session `37c22332-7590-40eb-80d2-a1ff354ab4be`
+- **Shipped:** [#62](https://github.com/tattooinmtl/omni/pull/62) · 11825df · TattooAI/usage-command · session `37c22332-7590-40eb-80d2-a1ff354ab4be`
 - **New: `/usage`** (also `/limits`, `/quota`) asks the active provider what
   it knows about your key, and runs right away even while the agent works.
   - **Balance and spending**, where the provider publishes them for an

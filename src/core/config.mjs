@@ -348,6 +348,9 @@ export const DEFAULT_SETTINGS = {
       maxToolIterations: MINIMAX_MAX_TOOL_ITERATIONS,
       reasoning: "medium",
       reasoningParam: "reasoning_effort",
+      // The flagship. Its name says nothing to model-choice's name guess
+      // (which knows m3 as strong), so it ranked "balanced", below M3.
+      tier: "strong",
     },
     // The released M3.1 Flash, the one /v1/models advertises. It replaces
     // MiniMax-M3.1-Flash-Preview. Verified against
