@@ -15,6 +15,7 @@ import { syncLocalPromptGuidance } from "./local-prompt.mjs";
 import { hasNewImages, pickVisionModel } from "./vision-fallback.mjs";
 import { extractSessionContext } from "./session-context.mjs";
 import { publishActivity } from "../local/activity-bus.mjs";
+import { recordSummary } from "./brain/store.mjs";
 import {
   CHAT_MEMORY_ID, CODEGRAPH_ID, OKF_ROOT_ID,
   TOOLS_HUB_ID, FILES_HUB_ID, SESSIONS_HUB_ID, COORDINATOR_ID,
@@ -663,7 +664,9 @@ export function estimateTokens(messages) {
 export function compactMessages(messages, { keepTail = 8, sessionGoal = null } = {}) {
   const plan = planCompaction(messages, keepTail);
   if (!plan) return false;
-  messages.splice(plan.first, plan.cut - plan.first, syntheticUser(mechanicalDigest(plan.dropped, { sessionGoal })));
+  const digest = mechanicalDigest(plan.dropped, { sessionGoal });
+  messages.splice(plan.first, plan.cut - plan.first, syntheticUser(digest));
+  recordSummary({ text: digest, mode: "mechanical", dropped: plan.cut - plan.first }); // the brain keeps it (never throws)
   return true;
 }
 

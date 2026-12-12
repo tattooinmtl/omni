@@ -38,6 +38,7 @@ import { atomicWriteFileSync } from "./atomic-write.mjs";
 import { publishActivity } from "../local/activity-bus.mjs";
 import { projectSlug } from "./context-mode.mjs";
 import { syntheticInfo, isTyped } from "./synthetic.mjs";
+import { recordMemory } from "./brain/store.mjs";
 
 // Project scope for atoms. Atoms created after this rollout tag themselves
 // with { project: <slug> }; older atoms have no scope and remain visible
@@ -324,6 +325,7 @@ export const layeredProvider = {
     }
     appendJsonl(atomsFile(), atom);
     publishActivity({ kind: "memory_atom", action: "created", id: atom.id, atomType: atom.type, weight: atom.confidence, text: atom.text.slice(0, 100) });
+    recordMemory(atom, { provider: "layered-okf" }); // the brain keeps it too (never throws)
     return atom;
   },
 
@@ -414,6 +416,7 @@ const legacyProvider = {
     if (project) rec.project = project;
     appendJsonl(legacyMemoryFile(), rec);
     publishActivity({ kind: "legacy_memory", action: "created", id: rec.id, text: rec.text.slice(0, 100) });
+    recordMemory(rec, { provider: "legacy-jsonl" }); // the brain keeps it too (never throws)
     return rec;
   },
 

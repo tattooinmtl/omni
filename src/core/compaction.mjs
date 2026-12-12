@@ -21,6 +21,7 @@ import { stripThink } from "./toolcalls.mjs";
 import { isLocalModel } from "./okfnav.mjs";
 import { runHooks } from "./hooks.mjs";
 import { extractAtomsFromMessages } from "./memory-provider.mjs";
+import { recordSummary } from "./brain/store.mjs";
 
 export const COMPACTED_MARKER = "[CONTEXT COMPACTED]";
 const MAX_TRANSCRIPT_CHARS = 48000;
@@ -203,5 +204,7 @@ export async function forgeCompact(messages, {
   }
 
   messages.splice(plan.first, plan.cut - plan.first, syntheticUser(digest));
+  // The brain keeps the summary, linked to its session (never throws).
+  recordSummary({ text: digest, mode, summarizer: mode === "forge" ? summarizer.key : null, dropped: plan.cut - plan.first });
   return { done: true, mode, summarizer: mode === "forge" ? summarizer.key : null, dropped: plan.cut - plan.first, error, hookErrors: hook.errors };
 }
