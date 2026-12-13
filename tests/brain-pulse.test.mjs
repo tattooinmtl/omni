@@ -24,7 +24,6 @@ const { publishActivity } = await import(u("local/activity-bus.mjs"));
 const pulse = await import(u("cli/brain-pulse.mjs"));
 const brain = await import(u("core/brain/store.mjs"));
 const { stripAnsi } = await import(u("cli/footer.mjs"));
-const { statusBarText } = await import(u("ui.mjs"));
 
 console.log("\nthe status line's brain:");
 
@@ -80,17 +79,34 @@ await test("OMNI_BRAIN_ICON=ascii and =0", () => {
   assert.deepEqual(pulse.brainBadge(Date.now(), "0"), { text: "", width: 0 });
 });
 
-await test("badge plus status bar still fit the terminal width", () => {
+await test("the brain sits in front of Omi's face on the activity line", () => {
   pulse.resetBrainPulseForTests();
-  const cols = 80, b = pulse.brainBadge(Date.now(), "");
-  const bar = stripAnsi(statusBarText({ id: "MiniMax-M4", providerLabel: "minimax.io", contextWindow: 1000000 }, { contextTokens: 1234 }, cols - 1 - b.width));
-  // On screen: the badge takes b.width columns (each emoji draws two wide).
-  assert.equal(Array.from(b.text).length + 1, b.width, "one emoji at rest");
-  assert.ok(b.width + Array.from(bar).length <= cols - 1, "fits on one row");
+  const idle = "  (•‿•)ᕗ  Omi ready · / for commands";
+  assert.equal(stripAnsi(pulse.withBrain(idle, 80, pulse.brainBadge(Date.now(), ""))), " 🧠   (•‿•)ᕗ  Omi ready · / for commands");
   publishActivity({ kind: "thinking", phase: "start" });
-  const hot = pulse.brainBadge(Date.now(), "");
-  assert.equal(Array.from(hot.text).length + 2, hot.width, "two emoji while sparking");
+  assert.match(pulse.withBrain("  (•‿•)⌨  Omi: on it…", 80, pulse.brainBadge(Date.now(), "")), /^ 🧠⚡ \(•‿•\)⌨/);
   publishActivity({ kind: "thinking", phase: "stop" });
+  assert.equal(pulse.withBrain(idle, 80, pulse.brainBadge(Date.now(), "0")), idle, "hidden: the line is untouched");
+});
+
+await test("a long activity line still fits one row with the brain in front", () => {
+  pulse.resetBrainPulseForTests();
+  const cols = 60;
+  const long = "  (•‿•)⌨  " + "x".repeat(200);
+  for (const on of [false, true]) {
+    publishActivity({ kind: "thinking", phase: on ? "start" : "stop" });
+    const b = pulse.brainBadge(Date.now(), "");
+    const line = pulse.withBrain(long, cols, b);
+    const emoji = on ? 2 : 1;                       // each draws one column wider than it counts
+    assert.ok(Array.from(stripAnsi(line)).length + emoji <= cols - 1, `fits at ${cols} columns (sparking: ${on})`);
+  }
+  publishActivity({ kind: "thinking", phase: "stop" });
+});
+
+await test("the ctx status line no longer carries the brain", () => {
+  const repl = fs.readFileSync(path.join(here, "..", "src", "cli", "repl.mjs"), "utf8");
+  assert.match(repl, /statusText: statusBarText\(ctx\.model, ctx\.session, cols - 1\)/);
+  assert.match(repl, /activity: withBrain\(activityText \|\| idleActivity\(\), cols\)/);
 });
 
 fs.rmSync(home, { recursive: true, force: true });
