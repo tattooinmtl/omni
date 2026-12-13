@@ -100,6 +100,11 @@ await test("a node becomes omni/<category>/<id> with its title, tags, ids and te
   assert.match(p.content, /^---\ntitle: "Prefers tabs"\ntype: note\ntags: \[omni, omni-memory, style\]\nomni_id: "memory-tabs"\nomni_category: memory\n/);
   assert.match(p.content, /\n# Prefers tabs\n\nThe user prefers tabs over spaces\.\n$/);
   assert.equal(sync.slugFor({ id: "todo-project-C--Users-x-T001", category: "todo" }), "omni/todo/todo-project-c-users-x-t001");
+  const long = "todo-project-" + "a".repeat(130);
+  const a = sync.slugFor({ id: long + "-T001", category: "todo" }), b = sync.slugFor({ id: long + "-T002", category: "todo" });
+  assert.notEqual(a, b, "two long ids that start the same way get their own pages");
+  assert.ok(a.length - "omni/todo/".length <= 120, "a long id's slug stays within 120 characters");
+  assert.equal(a, sync.slugFor({ id: long + "-T001", category: "todo" }), "the same id always gets the same page");
   assert.match(sync.pageFor({ id: "plan-x", category: "plan", label: 'say "hi": now', body: "" }).content, /title: "say \\"hi\\": now"/, "titles are quoted safely");
 });
 
