@@ -8,9 +8,26 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.75 — 2026-12-13
+
+- **Shipped:** this PR · — · TattooAI/restore-pre-token-loop · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **The agent loop, the provider requests and the token handling are back to how they were in 3.6.62.** Since the token-saving work, every model the user tried stopped after its thinking and did nothing. The work is taken back out whole. Nothing else is reverted: the brain, `/gguf-scan`, the browser fix and the rest stay.
+  - **3.6.63 removed:** prompt-cache bookkeeping in the loop, and the cache lines in `/cost` and `/context` (`src/core/cache-stats.mjs` is gone).
+  - **3.6.65 removed:**
+    - Claude `cache_control` markers.
+    - Skill bodies stay in place as user turns (they are folded into the top system prompt again, as before).
+    - The `Skill folder:` line.
+  - **3.6.66–3.6.67 removed:**
+    - The per-model `reasoningParam`.
+    - `echoReasoning: "if-present"` (MiniMax's reasoning is stripped again).
+    - The M4 default, the effort pinning and the tier/effort status.
+  - `src/core/provider.mjs`, `provider-anthropic.mjs`, `src/cli/helpers.mjs`, `models.mjs` and `src/ui.mjs` are now byte-for-byte 3.6.62. `agent.mjs` differs from 3.6.62 only by the brain's digest record, which sends nothing to the model.
+  - Settings already saved by those versions (`minimax.io` `echoReasoning: "if-present"`, `minimax.io/m4` `reasoningParam`, the default model) are left as they are. The 3.6.62 code ignores the first two.
+- Tests: the suites for the removed work (`cache-stats`, the M4, echo and in-place skill checks) are back to their 3.6.62 form.
+
 ## 3.6.74 — 2026-12-13
 
-- **Shipped:** this PR · — · TattooAI/audit-minor-fixes · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **Shipped:** [#137](https://github.com/tattooinmtl/omni/pull/137) · 87d4e58 · TattooAI/audit-minor-fixes · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
 - **Minor fixes from the audit of 3.6.62–3.6.71.**
   - **A worktree sub-agent hangs under the session that started it in the brain.** It runs as its own `omni` process, which didn't know its parent, so it showed up as an unlinked session. The parent now passes its session id in `OMNI_PARENT_SESSION`, and the child's session gets a "spawned" link from it. The child still keeps its own memories under its own session.
   - **Two long brain ids no longer share one omni.brains page.** Sync cut every id to 120 characters, so long todo ids that start the same way landed on the same page. An id over 120 characters now keeps its first 107 plus a 12-character hash of the whole id. Shorter ids keep their page names. A long id already synced gets a new page once; the old page stays.

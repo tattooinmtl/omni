@@ -101,14 +101,7 @@ export function buildAnthropicBody({ model, messages, tools, nativeTools = true 
     stream: true,
     temperature: 0.2,
   };
-  // Prompt caching, with explicit markers (the top-level field is refused by
-  // hosts without automatic caching). The one on the system prompt caches the
-  // tools and system, which come first; the one on the last block caches the
-  // conversation so far, which the next step reads back. Two of the 4 allowed.
-  const CACHE = { type: "ephemeral" };
-  if (system) body.system = [{ type: "text", text: system, cache_control: CACHE }];
-  const lastBlock = wire.at(-1)?.content?.at(-1);
-  if (lastBlock) lastBlock.cache_control = CACHE;
+  if (system) body.system = system;
   if (nativeTools && tools?.length) {
     body.tools = toAnthropicTools(tools);
     body.tool_choice = { type: "auto" };
@@ -160,10 +153,6 @@ export async function readAnthropicStream(res, onToken) {
       const u = data.message?.usage || {};
       usage.prompt_tokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
       usage.completion_tokens = u.output_tokens || 0;
-      // prompt_tokens stays the whole input (as with OpenAI-format APIs); the
-      // cache split is kept for /cost (core/cache-stats.mjs).
-      usage.cache_read_input_tokens = u.cache_read_input_tokens || 0;
-      usage.cache_creation_input_tokens = u.cache_creation_input_tokens || 0;
     } else if (type === "content_block_start") {
       const b = data.content_block || {};
       blocks.set(data.index, { type: b.type, id: b.id, name: b.name, json: "" });

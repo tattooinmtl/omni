@@ -21,7 +21,6 @@ import { runTool, tools, refreshAgentCatalog } from "../tools/index.mjs";
 import { offeredTools } from "../core/tool-deferral.mjs";
 import { listProfiles } from "../core/profiles.mjs";
 import { contextBreakdown, formatBreakdown } from "../core/context-breakdown.mjs";
-import { cacheSummaryLines } from "../core/cache-stats.mjs";
 import { autoCompactThreshold, estimateTokens, getLastThinking, steeringMessage } from "../core/agent.mjs";
 import {
   resolveProviderName, providers as memoryProviders, currentAtoms,
@@ -37,10 +36,10 @@ import { bridgeStatus } from "../integrations/bridge.mjs";
 import { connectionsCommand, connectCommand, disconnectCommand } from "./services-cmd.mjs";
 import { SERVICES_DIR, displayPath } from "../integrations/services.mjs";
 import { PERSONAS } from "../integrations/router.mjs";
-import { maskKey, restoreSessionMessages, getFullSkillBody, skillHeading } from "./helpers.mjs";
+import { maskKey, restoreSessionMessages, getFullSkillBody } from "./helpers.mjs";
 import { writeProjectContextMode, readMetrics, toolBodyPath } from "../core/context-mode.mjs";
 import {
-  setEffortTier, effortLine, fetchModelsForProvider, doctorModel, switchModel,
+  setEffortTier, fetchModelsForProvider, doctorModel, switchModel,
   pickModelWithArrows, pickProviderWithArrows, modelHealthLabel, printProviderPresets, installProviderPreset,
   addProviderInteractive, connectInteractive, disconnectInteractive,
   resolveProviderAlias, PROVIDER_PRESETS, switchToProvider, autoFetchModels,
@@ -210,7 +209,7 @@ export const COMMANDS = [
     handler: async (ctx) => {
       infoLine(`model:    ${ctx.model.key} (${ctx.model.providerLabel})`);
       infoLine(`context:  ${(ctx.session.contextTokens || 0).toLocaleString()} / ${ctx.model.contextWindow.toLocaleString()} tokens (${formatContextSize(ctx.model.contextWindow)} window, source: ${ctx.model.contextWindowSource})`);
-      infoLine(`effort:   ${effortLine(ctx)}`);
+      infoLine(`effort:   ${ctx.settings.reasoning || "medium"}`);
       infoLine(`persona:  ${ctx.activePersona?.id || "(default)"}${ctx.routePinned ? " [pinned]" : ""}`);
       infoLine(`goal:     ${goalStatusLine(ctx)}`);
       const perms = Object.entries(ctx.settings.permissions || {});
@@ -678,10 +677,9 @@ export const COMMANDS = [
       if (!body) {
         const skill = ctx.skillByCommand.get(name.startsWith("/") ? name : ("/" + name)) || ctx.skills?.find((s) => s.name === name);
         if (!skill) { warnLine(`no skill "${name}" was invoked yet this session — run it first (/${name}) or check /help.`); return; }
-        ctx.messages.push({ role: "system", content: `${skillHeading(skill, "fully expanded on request")}\n${skill.body}` });
+        ctx.messages.push({ role: "system", content: `# Skill: ${skill.name} (fully expanded on request)\n${skill.body}` });
       } else {
-        const known = ctx.skills?.find((s) => String(s.name).toLowerCase() === name.toLowerCase());
-        ctx.messages.push({ role: "system", content: `${skillHeading({ name, dir: known?.dir }, "fully expanded on request")}\n${body}` });
+        ctx.messages.push({ role: "system", content: `# Skill: ${name} (fully expanded on request)\n${body}` });
       }
       infoLine(`expanded skill "${name}" — full body is now in the system context for the next turn.`);
     },
@@ -1224,7 +1222,6 @@ export const COMMANDS = [
         const b = contextBreakdown(ctx.messages || [], { toolDefs: offered });
         console.log("");
         for (const line of formatBreakdown(b, { window: ctx.model.contextWindow, reported: ctx.session.contextTokens || 0 })) infoLine(line);
-        for (const line of cacheSummaryLines(ctx.session.cacheStats)) infoLine(line);
         console.log("");
         infoLine("set a size with /context 200k (or 131072, 1m); /context auto re-detects from the provider; /compact frees space");
         return;
