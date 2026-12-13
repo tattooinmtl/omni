@@ -134,6 +134,20 @@ await test("a sub-agent or review session hangs under the current one and doesn'
   assert.deepEqual(spawned, ["session-rev", "session-sub"]);
 });
 
+await test("a sub-agent in its own process links to the parent named in OMNI_PARENT_SESSION", () => {
+  fresh();
+  process.env.OMNI_PARENT_SESSION = "session-parent";
+  try {
+    brain.recordSession({ id: "session-child", kind: "subagent", projectId: "project-p" });
+  } finally { delete process.env.OMNI_PARENT_SESSION; }
+  assert.equal(brain.currentSession().sessionId, "session-child");
+  const spawned = brain.edgesOf("session-parent").filter((e) => e.kind === "spawned").map((e) => e.target);
+  assert.deepEqual(spawned, ["session-child"]);
+  fresh();
+  brain.recordSession({ id: "session-solo", kind: "subagent" });
+  assert.equal(brain.edgesOf("session-solo").filter((e) => e.kind === "spawned").length, 0);
+});
+
 await test("a memory from either provider is linked to the session it was learned in", () => {
   fresh();
   brain.recordSession({ id: "session-1", kind: "main" });

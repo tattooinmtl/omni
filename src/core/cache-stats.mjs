@@ -57,7 +57,7 @@ export function fingerprint(messages = [], tools = null, now = Date.now()) {
 const REASONS = {
   tools: "the tool list changed (a tool was loaded)",
   system: "the system prompt changed (mode, backend or guidance note)",
-  skill: "a skill was added (it is moved into the system prompt)",
+  skill: "a skill was loaded, or dropped after its turn",
   note: "a system note was added or changed",
   tool: "an old tool output was trimmed",
   digest: "compaction replaced older history",

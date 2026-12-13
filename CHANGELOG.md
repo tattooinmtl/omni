@@ -8,9 +8,18 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.74 — 2026-12-13
+
+- **Shipped:** this PR · — · TattooAI/audit-minor-fixes · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **Minor fixes from the audit of 3.6.62–3.6.71.**
+  - **A worktree sub-agent hangs under the session that started it in the brain.** It runs as its own `omni` process, which didn't know its parent, so it showed up as an unlinked session. The parent now passes its session id in `OMNI_PARENT_SESSION`, and the child's session gets a "spawned" link from it. The child still keeps its own memories under its own session.
+  - **Two long brain ids no longer share one omni.brains page.** Sync cut every id to 120 characters, so long todo ids that start the same way landed on the same page. An id over 120 characters now keeps its first 107 plus a 12-character hash of the whole id. Shorter ids keep their page names. A long id already synced gets a new page once; the old page stays.
+  - **`/cost` gives the right reason for a skill cache break.** It still said a skill "is moved into the system prompt", which stopped being true in 3.6.65. It now says the skill was loaded, or dropped after its turn.
+- Tests: `tests/brain-store.test.mjs` (a sub-agent with a parent in `OMNI_PARENT_SESSION`, and one without), `tests/brain-sync.test.mjs` (long ids get their own stable page within 120 characters).
+
 ## 3.6.73 — 2026-12-13
 
-- **Shipped:** this PR · — · TattooAI/red-suite-guard · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **Shipped:** [#136](https://github.com/tattooinmtl/omni/pull/136) · a68760e · TattooAI/red-suite-guard · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
 - **Two browser sessions can no longer end up in the same browser.** Each browser Omni launched got a random port from 9300 to 9499, which was never checked. When two sessions, or two sub-agents' browsers, drew the same port, the second browser couldn't take it. Omni then attached to whatever browser answered there, so both sessions drove one browser and shared its cookies and logins. The browser now picks a free port itself (`--remote-debugging-port=0`), and Omni reads that port from the `DevToolsActivePort` file in the browser's own profile folder. Each profile folder also gets a random suffix, so two launches can't share one. Found because `browser-connect.test.mjs` failed now and then ("alpha" saw "beta"'s cookie).
 - **A red test run can't slip through as easily.**
   - `npm test` ends a failing run with a `FAILED:` list naming each failing suite, not just a count.

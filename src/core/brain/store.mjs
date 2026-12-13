@@ -209,6 +209,9 @@ export function recordSession({ id, code = "", file = "", kind = "main", cwd = "
   return safely(() => {
     if (projectId) putNode({ id: projectId, category: "project", label: projectLabel || cwd, body: cwd, meta: { cwd } });
     const spawned = SPAWNED_KINDS.has(kind) && current.sessionId;
+    // A sub-agent run as its own process (a worktree agent) has no current
+    // session here: its parent passes its id in OMNI_PARENT_SESSION.
+    const parent = !current.sessionId && SPAWNED_KINDS.has(kind) ? process.env.OMNI_PARENT_SESSION || null : null;
     const links = [];
     if (projectId) links.push({ target: projectId, kind: "in" });
     const node = putNode({
@@ -217,7 +220,10 @@ export function recordSession({ id, code = "", file = "", kind = "main", cwd = "
       links,
     });
     if (spawned) link(current.sessionId, node.id, "spawned");
-    else current = { sessionId: node.id, projectId: projectId || current.projectId };
+    else {
+      if (parent) link(parent, node.id, "spawned");
+      current = { sessionId: node.id, projectId: projectId || current.projectId };
+    }
     return node;
   });
 }

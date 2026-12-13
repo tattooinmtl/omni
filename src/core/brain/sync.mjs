@@ -15,7 +15,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { brainDir, listNodes, allEdges } from "./store.mjs";
 import { atomicWriteFileSync } from "../atomic-write.mjs";
 import { activityBus } from "../../local/activity-bus.mjs";
@@ -54,10 +54,14 @@ export function setSyncEnabled(on) {
 
 // ---- pages ------------------------------------------------------------------
 
-// Slugs are lowercase words joined by "-" under "omni/<category>/".
+// Slugs are lowercase words joined by "-" under "omni/<category>/". An id
+// longer than 120 keeps its first 107 characters plus a hash of the whole id,
+// so two long ids that start the same way get their own pages.
 export function slugFor(node) {
   const clean = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "x";
-  return `omni/${clean(node.category)}/${clean(node.id).slice(0, 120)}`;
+  let id = clean(node.id);
+  if (id.length > 120) id = `${id.slice(0, 107).replace(/-+$/, "")}-${createHash("sha1").update(String(node.id)).digest("hex").slice(0, 12)}`;
+  return `omni/${clean(node.category)}/${id}`;
 }
 
 const yamlStr = (s) => JSON.stringify(String(s ?? ""));   // a JSON string is a valid YAML scalar

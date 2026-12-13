@@ -23,6 +23,7 @@ import { INSTALL_ROOT } from "../paths.mjs";
 import { findProjectRoot } from "./instructions.mjs";
 import { killTree } from "./kill-tree.mjs";
 import { gitBinary } from "./git-run.mjs";
+import { currentSession } from "./brain/store.mjs";
 
 const GIT_TIMEOUT_MS = 120000;
 
@@ -76,7 +77,7 @@ export function runHeadlessAgent({ cwd, prompt, model = null, agent = null, mode
     if (maxTurns) args.push("--max-turns", String(maxTurns));
     const child = spawn(process.execPath, args, {
       cwd,
-      env: { ...process.env, OMNI_SESSION_KIND: "subagent", ...env },
+      env: { ...process.env, OMNI_SESSION_KIND: "subagent", OMNI_PARENT_SESSION: currentSession().sessionId || "", ...env },
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
