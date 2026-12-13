@@ -276,12 +276,14 @@ await assert("resolveModel wires xkiro/qwen3.8-max-free to the xkiro provider an
   r => r.id === "qwen/qwen3.8-max:free" && r.providerName === "xkiro" && r.provider?.baseUrl === "https://api.xkiro.com/v1"
 );
 
-await assert("NVIDIA uses Pi-style text tools, not native provider functions",
+// NIM strips <tool_call> text from replies (2026-12-13), so NVIDIA uses
+// native tool calls now.
+await assert("NVIDIA uses native tool calls",
   resolveModel(loadedSettings, "nvidia/nemotron-3-ultra-550b-a55b"),
-  r => r.nativeTools === false && r.provider.api === "openai-completions"
+  r => r.nativeTools !== false && r.provider.api === "openai-completions"
 );
 
-await assert("NVIDIA request body never sends native tool payloads",
+await assert("NVIDIA request body sends native tool payloads",
   buildChatBody({
     model: resolveModel(loadedSettings, "nvidia/nemotron-3-ultra-550b-a55b"),
     messages: [
@@ -291,7 +293,7 @@ await assert("NVIDIA request body never sends native tool payloads",
     ],
     tools: [{ type: "function", function: { name: "read_file", parameters: { type: "object", properties: {} } } }],
   }),
-  r => !("tools" in r) && !("tool_choice" in r) && !r.messages.some(m => m.role === "tool" || m.tool_calls)
+  r => r.tools?.length === 1 && r.tool_choice === "auto" && r.messages.some(m => m.role === "tool") && r.messages.some(m => m.tool_calls)
 );
 
 // ── Test 8: code navigation + package manager tools ───────────────
