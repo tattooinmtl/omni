@@ -6,7 +6,9 @@
 // A scripted reply is either a string (a final text answer) or
 // { tool: "name", args: {...} } (one native tool call), or a function
 // (requestBody) => one of those, or { tools: [{ tool, args }, ...] } (several
-// native tool calls in one reply).
+// native tool calls in one reply), or { reasoning: "..." } (thinking only: no
+// answer and no tool call), or { stallAfterFirstChunk: true } (sends one chunk,
+// then nothing, without closing).
 
 import http from "node:http";
 
@@ -24,7 +26,14 @@ export async function startMockProvider(script = []) {
       if (typeof reply === "function") reply = reply(parsed);
       res.writeHead(200, { "content-type": "text/event-stream" });
       const send = (o) => res.write(`data: ${JSON.stringify(o)}\n\n`);
-      if (reply && typeof reply === "object" && Array.isArray(reply.tools)) {
+      if (reply && typeof reply === "object" && reply.stallAfterFirstChunk) {
+        send({ choices: [{ delta: { content: "Let me" }, finish_reason: null }] });
+        return; // never ends: the client has to give up on it
+      }
+      if (reply && typeof reply === "object" && typeof reply.reasoning === "string") {
+        send({ choices: [{ delta: { reasoning_content: reply.reasoning }, finish_reason: null }] });
+        send({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
+      } else if (reply && typeof reply === "object" && Array.isArray(reply.tools)) {
         // Several native tool calls in one reply (a parallel batch).
         const calls = reply.tools.map((t, index) => ({ index, id: `call_${requests.length}_${index}`, type: "function", function: { name: t.tool, arguments: JSON.stringify(t.args || {}) } }));
         send({ choices: [{ delta: { tool_calls: calls }, finish_reason: null }] });

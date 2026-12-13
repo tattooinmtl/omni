@@ -95,7 +95,8 @@ export const DEFAULT_SETTINGS = {
       activeAccount: "nvidia1",
       label: "NVIDIA NIM",
       api: "openai-completions",
-      nativeTools: false,
+      // Native tool calls. NIM now strips <tool_call> text from replies, so
+      // the text protocol gave empty answers (2026-12-13).
     },
     openrouter: {
       baseUrl: "https://openrouter.ai/api/v1",
@@ -677,7 +678,9 @@ function migrateSettings(settings) {
     };
   }
   if (settings.providers?.nvidia) {
-    settings.providers.nvidia.nativeTools = false;
+    // Saved settings forced the text protocol; NIM now strips <tool_call>
+    // text, so drop that and use native tool calls.
+    delete settings.providers.nvidia.nativeTools;
     settings.providers.nvidia.api ||= "openai-completions";
     delete settings.providers.nvidia.reasoningParam;
   }

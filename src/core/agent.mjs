@@ -278,6 +278,9 @@ function stripImageParts(messages, modelKey = null, { quiet = false } = {}) {
 const MAX_RETRIES  = 5;
 const BASE_DELAY   = 3000;  // 3s → 6s → 12s → 24s → 48s
 const MAX_ROTATIONS = 4;    // account hops per request before plain backoff
+// What a reply with no answer and no tool call gets (agent loop, below).
+export const EMPTY_REPLY_NUDGE = "[system note] Your last reply had no answer and no tool call, so nothing happened. " +
+  "Do what you said you would: make the tool call now, or give your answer.";
 const SAME_HOP_RETRIES = 1; // a 5xx or a dropped connection is tried once more where it happened
 
 function applyResolvedModel(target, resolved) {
@@ -472,7 +475,9 @@ async function chatStreamWithRetry({ model, settings, session, messages, tools, 
       const keyProblem = kind === "rate-limit" || kind === "quota" || kind === "auth";
 
       // A blip: one more try where it happened before moving on.
-      if (outage && sameHopTries < SAME_HOP_RETRIES && (kind !== "server" || (moving && chain.hops.length > 1))) {
+      // Not a timeout: that already waited the full limit, and waiting it out
+      // again on the same provider froze the turn for 4 minutes (2026-12-13).
+      if (outage && kind !== "timeout" && sameHopTries < SAME_HOP_RETRIES && (kind !== "server" || (moving && chain.hops.length > 1))) {
         sameHopTries++;
         warnLine(`${KIND_TEXT[kind]} from ${where()} (${head.slice(0, 80)}) — trying once more…`);
         mascotLine("provider", false);
@@ -1132,6 +1137,10 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
   const paramRegistry = buildParamRegistry([...turnTools, loadToolsDef([])]);
   const MAX_PARSE_RECOVERIES = 3;
   let parseRecoveries = 0;
+  // A reply with no answer and no tool call (only thinking, or nothing at
+  // all) is not an answer: nudge the model to act, a few times per turn.
+  const MAX_EMPTY_NUDGES = 2;
+  let emptyNudges = 0;
   let wrapUpNudged = false;
   // Steps in a row whose calls changed nothing (see READ_STALL_STEPS).
   let readOnlySteps = 0;
@@ -1487,6 +1496,12 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
             : `malformed tool call — asking the model to re-emit (${parseRecoveries}/${MAX_PARSE_RECOVERIES})`
         );
         messages.push(syntheticUser(recoveryMessage({ native: !hopParsesText })));
+        continue;
+      }
+      if (!String(msg.content || "").trim() && emptyNudges < MAX_EMPTY_NUDGES && !signal?.aborted) {
+        emptyNudges++;
+        warnLine(`the model replied with no answer and no tool call — asking it to continue (${emptyNudges}/${MAX_EMPTY_NUDGES})`);
+        messages.push(syntheticUser(EMPTY_REPLY_NUDGE));
         continue;
       }
       if (truncated) warnLine("response was truncated by the max_tokens limit");

@@ -312,6 +312,50 @@ async function fetchWithTimeout(url, model, init, signal, timeoutMs) {
   }
 }
 
+// A reply that started and then went quiet. The header timeout above ends
+// once the reply starts, so without this a stalled stream hung Omni until Esc
+// (2026-12-13). No bytes for this long = an Error with failoverKind
+// "timeout", which agent.mjs moves on from. settings.providers.<name>
+// .idleTimeoutMs overrides it (0 = off); local servers are exempt, like the
+// header timeout, since a CPU can be quiet for minutes over a long prompt.
+export const DEFAULT_STREAM_IDLE_MS = 90_000;
+export function streamIdleMs(model) {
+  const own = model.provider?.idleTimeoutMs;
+  if (own != null && Number.isFinite(Number(own))) return Number(own);
+  if (LOCAL_URL.test(String(model.provider?.baseUrl || ""))) return 0;
+  return DEFAULT_STREAM_IDLE_MS;
+}
+export function guardIdle(res, model, idleMs = streamIdleMs(model)) {
+  if (!(idleMs > 0) || !res.body) return res;
+  const reader = res.body.getReader();
+  const body = new ReadableStream({
+    async pull(controller) {
+      let timer;
+      const stalled = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`Provider timeout: ${model.providerName || "the provider"} stopped sending for ${Math.max(1, Math.round(idleMs / 1000))}s mid-reply (${model.key})`);
+          err.failoverKind = "timeout";
+          // Reject before cancelling: a cancel ends the pending read as
+          // "done", which would otherwise look like a normal end.
+          reject(err);
+          reader.cancel().catch(() => {});
+        }, idleMs);
+      });
+      try {
+        const { value, done } = await Promise.race([reader.read(), stalled]);
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } catch (e) {
+        controller.error(e);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    cancel(reason) { return reader.cancel(reason); },
+  });
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
 export async function chatStream({ model, messages, tools, signal, onToken, onTokenCap, timeoutMs = 0 }) {
   const base = ensureValidBaseUrl(model.provider, `model ${model.key}`);
   const kind = apiKind(model.provider);
@@ -322,12 +366,12 @@ export async function chatStream({ model, messages, tools, signal, onToken, onTo
     const wire = nativeTools ? repairToolPairing(hoistSystemMessages(messages)) : flattenToolMessages(hoistSystemMessages(messages));
     const build = kind === "anthropic" ? buildAnthropicBody : buildResponsesBody;
     const body = build({ model, messages: wire, tools, nativeTools });
-    const res = await postWithTokenCap(base + (kind === "anthropic" ? "/messages" : "/responses"), model, body, { signal, onTokenCap, timeoutMs });
+    const res = guardIdle(await postWithTokenCap(base + (kind === "anthropic" ? "/messages" : "/responses"), model, body, { signal, onTokenCap, timeoutMs }), model);
     return kind === "anthropic" ? await readAnthropicStream(res, onToken) : await readResponsesStream(res, onToken);
   }
   const url = base + "/chat/completions";
   const body = buildChatBody({ model, messages, tools });
-  const res = await postWithTokenCap(url, model, body, { signal, onTokenCap, timeoutMs });
+  const res = guardIdle(await postWithTokenCap(url, model, body, { signal, onTokenCap, timeoutMs }), model);
   return await consumeStream(res, onToken);
 }
 
@@ -347,7 +391,7 @@ export async function completionStream({ model, prompt, signal, onToken, onToken
   applyReasoning(body, model);
   applyRequestExtras(body, model.provider?.baseUrl);
 
-  const res = await postWithTokenCap(url, model, body, { signal, onTokenCap, timeoutMs });
+  const res = guardIdle(await postWithTokenCap(url, model, body, { signal, onTokenCap, timeoutMs }), model);
   return await consumeCompletionStream(res, onToken);
 }
 

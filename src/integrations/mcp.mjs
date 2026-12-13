@@ -34,7 +34,8 @@ import { authHeaderFor, authHeaderSync, refreshSignIn } from "./mcp-auth.mjs";
 
 const CACHE_PATH = path.join(HOME, "mcp-cache.json");
 const TRUST_PATH = path.join(HOME, "mcp-trust.json");
-const RPC_TIMEOUT = 30000;
+// OMNI_MCP_RPC_TIMEOUT_MS changes it (tests use a short one).
+const RPC_TIMEOUT = Number(process.env.OMNI_MCP_RPC_TIMEOUT_MS) > 0 ? Number(process.env.OMNI_MCP_RPC_TIMEOUT_MS) : 30000;
 
 let servers = {}; // { name: def }
 let settings = { idleTimeout: 10, directTools: false };
@@ -110,7 +111,7 @@ async function replyToServer(conn, msg) {
   const url = conn.transport === "sse" ? conn.endpoint : conn.url;
   if (!url) return;
   const headers = await httpHeaders(conn, { "Content-Type": "application/json", Accept: "application/json, text/event-stream" });
-  await fetch(url, { method: "POST", headers, body }).then((r) => r.body?.cancel?.()).catch(() => {});
+  await fetch(url, { method: "POST", headers, body, signal: AbortSignal.timeout(RPC_TIMEOUT) }).then((r) => r.body?.cancel?.()).catch(() => {});
 }
 
 // Read an SSE body as it arrives, calling onEvent({ event, data }) per event.
@@ -426,7 +427,8 @@ async function rpcSse(conn, method, params) {
     timer.unref?.();
   });
   const headers = await httpHeaders(conn, { "Content-Type": "application/json" });
-  const res = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
+  const res = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }), signal: AbortSignal.timeout(RPC_TIMEOUT) })
+    .catch((e) => { conn.pending.delete(id); throw e?.name === "TimeoutError" ? new Error(`MCP "${method}" timed out`) : e; });
   res.body?.cancel?.().catch?.(() => {});
   if (!res.ok && res.status !== 202) {
     conn.pending.delete(id);
@@ -507,11 +509,14 @@ async function rpcHttp(conn, method, params, retried = false) {
     "Content-Type": "application/json",
     Accept: "application/json, text/event-stream",
   });
+  // The same limit as a stdio call; it also covers reading an SSE answer.
+  // Without it a slow HTTP server hung the turn with no end (2026-12-13).
   const res = await fetch(conn.url, {
     method: "POST",
     headers,
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-  });
+    signal: AbortSignal.timeout(RPC_TIMEOUT),
+  }).catch((e) => { throw e?.name === "TimeoutError" ? new Error(`MCP "${method}" timed out`) : e; });
   const sid = res.headers.get("mcp-session-id");
   if (sid) conn.sessionId = sid;
   if (res.status === 401) {
@@ -556,7 +561,7 @@ async function notify(conn, method, params) {
     const url = conn.transport === "sse" ? await conn.endpointReady.catch(() => null) : conn.url;
     if (!url) return;
     const headers = await httpHeaders(conn, { "Content-Type": "application/json" });
-    await fetch(url, { method: "POST", headers, body }).then((r) => r.body?.cancel?.()).catch(() => {});
+    await fetch(url, { method: "POST", headers, body, signal: AbortSignal.timeout(RPC_TIMEOUT) }).then((r) => r.body?.cancel?.()).catch(() => {});
   } else if (!conn.dead) {
     conn.proc.stdin.write(body + "\n");
   }

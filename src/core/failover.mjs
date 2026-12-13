@@ -11,7 +11,7 @@
 //     enabled: true,                       // false: never leave the chosen model
 //     chain: ["nvidia/nemotron-3-ultra-550b-a55b@nvidia1", "openrouter/llama-3-8b", …],
 //     on: ["rate-limit", "server", "timeout", "auth"],   // what makes it move on
-//     timeoutMs: 120000,                   // no reply headers in this long = timeout
+//     timeoutMs: 45000,                    // no reply headers in this long = timeout
 //     returnToPrimary: true,               // go back to the chosen model once it cools down
 //   }
 // A hop is a model key from settings.models, optionally "@account" to pin one
@@ -29,7 +29,9 @@ export const DEFAULT_CHAIN = [
   "openrouter/llama-3-8b",
 ];
 export const TRIGGERS = ["rate-limit", "server", "timeout", "auth"];
-export const DEFAULT_TIMEOUT_MS = 120_000;
+// No reply headers in this long = timeout. Was 120 s; with a retry on the
+// same provider that was a 4-minute freeze (2026-12-13).
+export const DEFAULT_TIMEOUT_MS = 45_000;
 
 // How long a key is left alone after each kind of failure, when the provider
 // didn't say (retry-after wins when it is sent).
