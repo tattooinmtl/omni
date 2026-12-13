@@ -28,6 +28,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOME } from "../../src/core/config.mjs";
 import { killTree } from "../../src/core/kill-tree.mjs";
+import { atomicWriteFileSync } from "../../src/core/atomic-write.mjs";
 import { infoLine, warnLine, errorLine } from "../../src/ui.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -220,7 +221,7 @@ function saveReport(result) {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const slug = String(result.label).replace(/[^A-Za-z0-9._-]+/g, "_").slice(-60);
     const file = path.join(REPORTS(), `${stamp}-${result.verdict}-${slug}.json`);
-    fs.writeFileSync(file, JSON.stringify(result, null, 2));
+    atomicWriteFileSync(file, JSON.stringify(result, null, 2));
     return file;
   } catch { return null; }
 }
@@ -245,7 +246,7 @@ function readLedger() {
 function writeLedger(list) {
   try {
     fs.mkdirSync(STATE_DIR(), { recursive: true });
-    if (list.length) fs.writeFileSync(LEDGER(), JSON.stringify(list, null, 1));
+    if (list.length) atomicWriteFileSync(LEDGER(), JSON.stringify(list, null, 1));
     else fs.rmSync(LEDGER(), { force: true });
   } catch { /* advisory */ }
 }

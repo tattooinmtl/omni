@@ -350,8 +350,13 @@ await ok("retention keeps the newest maxPerProject checkpoints and frees the res
   const c = new Checkpointer({ cwd: dir, home, limits: { maxPerProject: 3 } });
   const made = [];
   for (let i = 0; i < 5; i++) { write("f.txt", `version ${i}`, dir); made.push(await c.snapshot({ label: `v${i}` })); }
-  await new Promise((r) => setTimeout(r, 300)); // background maintenance may hold the lock
-  const r = await maintainStore(c.dir, c.limits);
+  // Background maintenance may still hold the lock (a git gc on Windows can
+  // take well over a fixed delay): retry until it lets go.
+  let r = await maintainStore(c.dir, c.limits);
+  for (let t = Date.now(); r.busy && Date.now() - t < 15000;) {
+    await new Promise((res) => setTimeout(res, 200));
+    r = await maintainStore(c.dir, c.limits);
+  }
   assert.ok(!r.busy);
   assert.deepEqual(c.list().map((e) => e.id), [5, 4, 3]);
   const refs = spawnSync("git", [`--git-dir=${c.gitDir}`, "for-each-ref", "--format=%(refname)"], { encoding: "utf8" }).stdout.trim().split(/\r?\n/);

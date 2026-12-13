@@ -8,9 +8,16 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.72 — 2026-12-13
+
+- **Shipped:** this PR · — · TattooAI/audit-since-v-x-x-61-56d146 · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **The test suite is green again.** It had been red since 3.6.62, from an audit of 3.6.62 to 3.6.71.
+  - **`/gguf-scan` writes its files safely.** Its scan reports and its list of half-written sanitize copies were saved with a plain `fs.writeFileSync`, which a crash can leave half-written. Both now go through `atomicWriteFileSync`, as every other state file does. `tests/atomic-write.test.mjs` was failing on this.
+  - **A flaky checkpoint test is fixed.** "retention keeps the newest maxPerProject checkpoints" waited a fixed 300 ms for the background cleanup to release the store lock. On Windows a git gc can take longer, so the test sometimes read the store as busy. It now retries until the lock is free (up to 15 s). Only the test changed.
+
 ## 3.6.71 — 2026-12-12
 
-- **Shipped:** this PR · — · TattooAI/brain-badge-by-omi · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **Shipped:** [#134](https://github.com/tattooinmtl/omni/pull/134) · 7bdba57 · TattooAI/brain-badge-by-omi · 36c7b60f-f3f2-46da-91ac-a70584811ec7
 - **The brain sits in front of Omi's face.** The 🧠 (🧠⚡ while Omni thinks or uses its brain) moved from the start of the `ctx …` status line to Omi's activity line above the prompt, just before the face: ` 🧠   (•‿•)ᕗ  Omi ready…`. The `ctx` line is back to its full width. The rest of Omi's line is fitted to what the brain leaves of the row, so a long line can't wrap.
 - README: the "Omni's brain" section says where the brain is.
 - Tests: `tests/brain-pulse.test.mjs` checks the brain is in front of the face at rest and while sparking, that the line is left alone when hidden, that a long line still fits one row, and that the `ctx` line no longer carries it.
