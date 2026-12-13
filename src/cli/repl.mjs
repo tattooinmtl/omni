@@ -43,7 +43,7 @@ import { Checkpointer, sweepCheckpoints, formatBytes } from "../core/checkpoints
 import { updateNotice, refreshUpdateCacheInBackground } from "../integrations/update-check.mjs";
 import { PasteFilter, pasteInsertion, expandPastes, PASTE_START, PASTE_END } from "./paste.mjs";
 import { createFooter, stripAnsi } from "./footer.mjs";
-import { brainBadge, onBrainPulse } from "./brain-pulse.mjs";
+import { withBrain, onBrainPulse } from "./brain-pulse.mjs";
 import { PromptQueue, extractMouse, MOUSE_ON, MOUSE_OFF } from "./queue.mjs";
 import { stopAllLoops } from "./loop-cmd.mjs";
 import { stopAllBackground } from "./bg-cmd.mjs";
@@ -361,14 +361,13 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
       menuShown = !multiLine && queue.editing === null ? buildMenuRows(line, rl.cursor ?? line.length) : [];
       if (menuSelected >= menuShown.length) menuSelected = Math.max(0, menuShown.length - 1);
       const note = footerNote;
-      const brain = brainBadge();
       return {
-        activity: activityText || idleActivity(),
+        activity: withBrain(activityText || idleActivity(), cols),
         prompt: multiLine ? "… " : stripAnsi(rl.getPrompt()),
         line,
         cursor: rl.cursor ?? line.length,
         highlight: multiLine ? [] : recognizedSlashRanges(ctx, line),
-        statusText: brain.text + statusBarText(ctx.model, ctx.session, cols - 1 - brain.width),
+        statusText: statusBarText(ctx.model, ctx.session, cols - 1),
         menuLines: formatMenuRows(menuShown, { width: cols, selected: menuSelected, max: MENU_MAX }),
         note,
         queue: queue.items.map((q) => q.display),
