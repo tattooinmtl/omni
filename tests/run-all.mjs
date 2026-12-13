@@ -13,7 +13,7 @@ const suites = readdirSync(here)
   .filter((f) => f.endsWith(".test.mjs") || (live && f.endsWith(".live.mjs")))
   .sort();
 
-let failed = 0;
+const failedSuites = [];
 for (const suite of suites) {
   console.log(`\n== ${suite} ==`);
   const r = spawnSync(process.execPath, [path.join(here, suite)], {
@@ -23,8 +23,11 @@ for (const suite of suites) {
     // suites (core/opencode-auth.mjs); opencode.test.mjs points this at its own file.
     env: { ...process.env, OMNI_OPENCODE_AUTH: process.env.OMNI_OPENCODE_AUTH || "off" },
   });
-  if (r.status !== 0) failed++;
+  if (r.status !== 0) failedSuites.push(suite);
 }
 
+const failed = failedSuites.length;
+// Name them, so a red run can't be read as "just one flaky suite" and merged.
+if (failed) console.log(`\nFAILED:\n${failedSuites.map((s) => `  ${s}`).join("\n")}`);
 console.log(`\n${suites.length} suite(s), ${failed} failed${live ? "" : " (live suites skipped — set RUN_LIVE=1)"}`);
 process.exit(failed ? 1 : 0);

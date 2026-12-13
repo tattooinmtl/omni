@@ -8,9 +8,18 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.73 — 2026-12-13
+
+- **Shipped:** this PR · — · TattooAI/red-suite-guard · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **Two browser sessions can no longer end up in the same browser.** Each browser Omni launched got a random port from 9300 to 9499, which was never checked. When two sessions, or two sub-agents' browsers, drew the same port, the second browser couldn't take it. Omni then attached to whatever browser answered there, so both sessions drove one browser and shared its cookies and logins. The browser now picks a free port itself (`--remote-debugging-port=0`), and Omni reads that port from the `DevToolsActivePort` file in the browser's own profile folder. Each profile folder also gets a random suffix, so two launches can't share one. Found because `browser-connect.test.mjs` failed now and then ("alpha" saw "beta"'s cookie).
+- **A red test run can't slip through as easily.**
+  - `npm test` ends a failing run with a `FAILED:` list naming each failing suite, not just a count.
+  - AGENTS.md: before starting work, check that `main`'s last CI run passed, and fix it first if it didn't. Any failing suite blocks the merge, with no "pre-existing" or "not my change" exception. From 3.6.62 to 3.6.71, CI failed on all ten merges and nobody followed up.
+- Tests: `tests/browser-connect.test.mjs` checks how the port file is read (missing, empty, valid, not a port). Its two-sessions test no longer fails at random.
+
 ## 3.6.72 — 2026-12-13
 
-- **Shipped:** this PR · — · TattooAI/audit-since-v-x-x-61-56d146 · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **Shipped:** [#135](https://github.com/tattooinmtl/omni/pull/135) · c64b971 · TattooAI/audit-since-v-x-x-61-56d146 · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
 - **The test suite is green again.** It had been red since 3.6.62, from an audit of 3.6.62 to 3.6.71.
   - **`/gguf-scan` writes its files safely.** Its scan reports and its list of half-written sanitize copies were saved with a plain `fs.writeFileSync`, which a crash can leave half-written. Both now go through `atomicWriteFileSync`, as every other state file does. `tests/atomic-write.test.mjs` was failing on this.
   - **A flaky checkpoint test is fixed.** "retention keeps the newest maxPerProject checkpoints" waited a fixed 300 ms for the background cleanup to release the store lock. On Windows a git gc can take longer, so the test sometimes read the store as busy. It now retries until the lock is free (up to 15 s). Only the test changed.
