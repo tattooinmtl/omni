@@ -8,9 +8,21 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.77 — 2026-12-13
+
+- **Shipped:** this PR · — · TattooAI/medium-timeouts · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **More places that could hang Omni now have a time limit** (the medium findings of the 3.6.76 audit). None is in the agent loop; each froze only its own command.
+  - `/model`, `/provider` and model discovery: the `/models` list gives up after 15 s.
+  - Package installs: the registry list after 30 s, the download after 5 min, the unzip (and the runtime-pack unzip) after 5 min.
+  - The local llama health check and the browser launch check: 2 s per try, so a try can't outlive its own deadline.
+  - `npm root -g` (TypeScript language server), Task Scheduler for `omni schedule`: 15 s. The Documents-folder registry lookup: 5 s.
+  - `/llama bench`: stopped after 15 min with a note to try a smaller model.
+  - Image and video jobs were on the list too, but they already stop with Esc; nothing changed there.
+- Tests: `tests/models-fetch-timeout.test.mjs`.
+
 ## 3.6.76 — 2026-12-13
 
-- **Shipped:** this PR · — · TattooAI/nvidia-native-tools · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **Shipped:** [#139](https://github.com/tattooinmtl/omni/pull/139) · 2b5d163 · TattooAI/nvidia-native-tools · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
 - **NVIDIA models run tools again.** Every NVIDIA model thought about a tool ("Let me inspect the project…") and then the turn ended with nothing. Omni forced NVIDIA NIM onto the text protocol (`<tool_call>` written in the reply), and NIM now strips that text from replies: the answer came back empty (`content: null`, `finish_reason: stop`). Sent as native tools, the same model and prompt returned a `list_dir` call (measured 2026-12-13 on `nemotron-3.5-super`). NVIDIA now uses native tool calls, and a saved `nativeTools: false` for it is dropped on load.
 - **A reply with no answer and no tool call no longer ends the turn in silence.** A model that only thought ("Let me inspect…") and stopped used to end the turn with nothing on screen. Omni now tells it nothing happened and asks it to make the call or answer, up to twice, with a warning line each time.
 - **A reply that stops coming in mid-stream now times out.** After the headers arrived nothing watched the stream, so a provider that went quiet froze the app. After 90 s with no data the request fails as a timeout and moves on (`idleTimeoutMs` per provider changes it; local servers have no limit).
