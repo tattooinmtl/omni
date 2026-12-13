@@ -62,7 +62,7 @@ export function resolveDocumentsDir() {
       "query",
       "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
       "/v", "Personal",
-    ], { encoding: "utf8" });
+    ], { encoding: "utf8", timeout: 5_000, windowsHide: true });
     const m = /Personal\s+REG(?:_EXPAND)?_SZ\s+(.+)/.exec(r.stdout || "");
     if (m) {
       const expanded = m[1].trim().replace(/%([^%]+)%/g, (_, v) =>

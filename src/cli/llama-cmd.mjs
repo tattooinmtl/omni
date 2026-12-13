@@ -305,6 +305,8 @@ export function serverExe(cfg) {
 // /llama status must stay quick: one 10 s try per binary, not the update
 // path's two 60 s tries that ride out an antivirus scan of a fresh exe.
 const STATUS_PROBE = { attempts: 1, timeout: 10000 };
+// /llama bench runs in the foreground; past this it is stopped.
+const BENCH_TIMEOUT_MS = 15 * 60_000;
 
 function reportBuild(cfg) {
   const build = installedBuild(serverExe(cfg), STATUS_PROBE);
@@ -421,6 +423,9 @@ function benchCommand(ctx, cfg, arg) {
     cwd: cfg.binDir,
     stdio: "inherit",
     windowsHide: true,
+    // A bench that never finishes must not lock Omni for good.
+    timeout: BENCH_TIMEOUT_MS,
   });
-  if (r.error) errorLine(`could not run ${exe}: ${r.error.message}`);
+  if (r.error?.code === "ETIMEDOUT") errorLine(`llama-bench took longer than ${BENCH_TIMEOUT_MS / 60_000} min and was stopped — try a smaller model`);
+  else if (r.error) errorLine(`could not run ${exe}: ${r.error.message}`);
 }

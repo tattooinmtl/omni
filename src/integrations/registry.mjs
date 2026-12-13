@@ -95,12 +95,20 @@ function registryBase(opts = {}) {
   return (opts.baseUrl || process.env.OMNI_REGISTRY || config.registry || DEFAULT_REGISTRY).replace(/\/+$/, "");
 }
 
+// Network and unpack steps have a limit, so a dead server or a stuck unzip
+// cannot hang an install forever. The download gets longer: packages can be big.
+const REGISTRY_FETCH_TIMEOUT_MS = 30_000;
+const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
+const EXTRACT_TIMEOUT_MS = 5 * 60_000;
+
 export async function fetchRegistry(baseUrl) {
   const url = baseUrl.replace(/\/+$/, "") + "/registry.json";
   let raw;
   if (/^https?:/i.test(url)) {
     assertSecureUrl(url, "registry URL");
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS) }).catch((e) => {
+      throw e?.name === "TimeoutError" ? new Error(`registry fetch timed out after ${REGISTRY_FETCH_TIMEOUT_MS / 1000}s (${url})`) : e;
+    });
     if (!res.ok) throw new Error(`registry fetch failed: HTTP ${res.status} (${url})`);
     raw = await res.text();
   } else {
@@ -141,7 +149,9 @@ export async function searchRegistry(query, opts = {}) {
 async function downloadZip(url, dest) {
   if (/^https?:/i.test(url)) {
     assertSecureUrl(url, "package download URL");
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) }).catch((e) => {
+      throw e?.name === "TimeoutError" ? new Error(`download timed out after ${DOWNLOAD_TIMEOUT_MS / 60_000} min (${url})`) : e;
+    });
     if (!res.ok) throw new Error(`download failed: HTTP ${res.status} (${url})`);
     // Atomic: an interrupted download must not leave a half-written zip
     // that the extract step then reads as a corrupt archive.
@@ -163,13 +173,13 @@ function extractZip(zip, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
   if (process.platform === "win32") {
     const cmd = `Expand-Archive -LiteralPath '${zip.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
-    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8" });
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8", timeout: EXTRACT_TIMEOUT_MS, windowsHide: true });
     if (r.status !== 0) throw new Error(`unzip failed: ${r.stderr || r.error?.message || "Expand-Archive error"}`);
     return;
   }
-  let r = spawnSync("unzip", ["-o", zip, "-d", destDir], { encoding: "utf8" });
+  let r = spawnSync("unzip", ["-o", zip, "-d", destDir], { encoding: "utf8", timeout: EXTRACT_TIMEOUT_MS });
   if (!r.error && r.status === 0) return;
-  r = spawnSync("tar", ["-xf", zip, "-C", destDir], { encoding: "utf8" });
+  r = spawnSync("tar", ["-xf", zip, "-C", destDir], { encoding: "utf8", timeout: EXTRACT_TIMEOUT_MS });
   if (!r.error && r.status === 0) return;
   throw new Error("unzip failed: need `unzip` or `tar` on PATH");
 }

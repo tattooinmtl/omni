@@ -465,13 +465,23 @@ export function modelMetaFrom(m) {
   return meta;
 }
 
-export async function listProviderModelDetails(provider, { signal } = {}) {
+// A provider that never answers /models must not hang /model or /provider.
+const MODELS_FETCH_TIMEOUT_MS = 15_000;
+
+export async function listProviderModelDetails(provider, { signal, timeoutMs = MODELS_FETCH_TIMEOUT_MS } = {}) {
   const url = ensureValidBaseUrl(provider) + "/models";
-  const res = await fetch(url, {
-    method: "GET",
-    headers: authHeaders(provider),
-    signal,
-  });
+  const limit = AbortSignal.timeout(timeoutMs);
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "GET",
+      headers: authHeaders(provider),
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
+    });
+  } catch (e) {
+    if (limit.aborted && !signal?.aborted) throw new Error(`models fetch timed out: ${url} sent no reply within ${Math.max(1, Math.round(timeoutMs / 1000))}s`);
+    throw e;
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(`models fetch failed ${res.status} ${res.statusText}: ${text.slice(0, 300)}`);

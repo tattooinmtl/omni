@@ -329,16 +329,19 @@ export function tarCommand() {
   return "tar";
 }
 
+// A stuck tar/unzip must not hang Omni forever during an install.
+const EXTRACT_TIMEOUT_MS = 5 * 60_000;
+
 export function extractZip(zip, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
-  let r = spawnSync(tarCommand(), ["-xf", zip, "-C", destDir], { encoding: "utf8", windowsHide: true });
+  let r = spawnSync(tarCommand(), ["-xf", zip, "-C", destDir], { encoding: "utf8", windowsHide: true, timeout: EXTRACT_TIMEOUT_MS });
   if (!r.error && r.status === 0) return;
   if (process.platform === "win32") {
     const cmd = `Expand-Archive -LiteralPath '${zip.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
-    r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8", windowsHide: true });
+    r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8", windowsHide: true, timeout: EXTRACT_TIMEOUT_MS });
     if (r.status === 0) return;
   } else {
-    r = spawnSync("unzip", ["-o", zip, "-d", destDir], { encoding: "utf8" });
+    r = spawnSync("unzip", ["-o", zip, "-d", destDir], { encoding: "utf8", timeout: EXTRACT_TIMEOUT_MS });
     if (!r.error && r.status === 0) return;
   }
   throw new Error(`could not unpack ${path.basename(zip)}: ${r.stderr || r.error?.message || "no tar/unzip"}`);

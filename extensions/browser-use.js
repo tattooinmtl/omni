@@ -558,7 +558,7 @@ class BrowserSession {
       try {
         if (!this.port) this.port = readDevToolsPort(userDataDir)?.port || null;
         if (!this.port) { await sleep(100); continue; }
-        const r = await fetch(`http://127.0.0.1:${this.port}/json/version`);
+        const r = await fetch(`http://127.0.0.1:${this.port}/json/version`, { signal: AbortSignal.timeout(2000) });
         if (r.ok) { version = await r.json(); break; }
       } catch { /* not ready yet */ }
       await sleep(100);
