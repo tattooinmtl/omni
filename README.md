@@ -1085,9 +1085,9 @@ session it came from.
 The neural view runs on a local server that starts with `/brain view` and
 closes with Omni. It answers only this computer, through the link `/brain view`
 prints, which carries a fresh key each time. Energy pulses from node to node as
-Omni thinks, runs tools and reads or writes its brain. The status line shows the
-same brain: 🧠, sparking 🧠⚡ while Omni works (`OMNI_BRAIN_ICON=ascii` or `0` to
-change or hide it).
+Omni thinks, runs tools and reads or writes its brain. The same brain sits in
+front of Omi's face above the prompt: 🧠, sparking 🧠⚡ while Omni works
+(`OMNI_BRAIN_ICON=ascii` or `0` to change or hide it).
 
 Sync is one way: Omni's brain stays the source of truth. Each node becomes the
 omni.brains page `omni/<category>/<id>` and each link an omni.brains link. It

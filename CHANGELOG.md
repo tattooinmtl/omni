@@ -8,9 +8,16 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.71 — 2026-12-12
+
+- **Shipped:** this PR · — · TattooAI/brain-badge-by-omi · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **The brain sits in front of Omi's face.** The 🧠 (🧠⚡ while Omni thinks or uses its brain) moved from the start of the `ctx …` status line to Omi's activity line above the prompt, just before the face: ` 🧠   (•‿•)ᕗ  Omi ready…`. The `ctx` line is back to its full width. The rest of Omi's line is fitted to what the brain leaves of the row, so a long line can't wrap.
+- README: the "Omni's brain" section says where the brain is.
+- Tests: `tests/brain-pulse.test.mjs` checks the brain is in front of the face at rest and while sparking, that the line is left alone when hidden, that a long line still fits one row, and that the `ctx` line no longer carries it.
+
 ## 3.6.70 — 2026-12-12
 
-- **Shipped:** this PR · — · TattooAI/omni-brain-sync · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **Shipped:** [#133](https://github.com/tattooinmtl/omni/pull/133) · 31abb30 · TattooAI/omni-brain-sync · 36c7b60f-f3f2-46da-91ac-a70584811ec7
 - **Omni's brain can sync to omni.brains.** This is phase 3 of 3 of the brain and neural-view revamp. It is optional and off by default, because it copies memory text to the omni.brains server you connected, which may not be on this computer.
   - **Commands:** `/brain sync on` turns it on and `/brain sync off` stops it. `/brain sync now` copies what's new right away. `/brain sync status` and `/brain` show what was copied, what's waiting and the last result.
   - **Automatic:** with sync on, Omni copies its brain about 30 s after each brain write, in the background.
