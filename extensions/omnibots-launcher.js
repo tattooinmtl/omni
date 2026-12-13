@@ -16,6 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { atomicWriteFileSync } from "../src/core/atomic-write.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CACHE = path.join(HERE, "omnibots-launcher.json");
@@ -59,7 +60,8 @@ function remember(dir, python) {                     // the Python that works, p
   let cache = {};
   try { cache = JSON.parse(fs.readFileSync(CACHE, "utf8")); } catch {}
   const byDir = { ...(cache.byDir || {}), [dir]: python };
-  fs.writeFileSync(CACHE, JSON.stringify({ byDir }, null, 2));
+  // Atomic: a crash mid-write must not leave a half-written cache.
+  atomicWriteFileSync(CACHE, JSON.stringify({ byDir }, null, 2));
 }
 
 function findPython(dir) {

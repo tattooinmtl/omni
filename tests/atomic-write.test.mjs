@@ -109,9 +109,15 @@ await ok("no module writes a state file with a raw fs.writeFileSync", () => {
     ["src/core/workspace.mjs", 1],
     // The tmp-file write INSIDE okf's own atomic write helper.
     ["packages/okf/server.mjs", 1],
+    // Screenshots the user asked for: an output file, not state.
+    ["extensions/computer-use.js", 2],
+    // The script file a run executes, written fresh each time.
+    ["extensions/execute-code.js", 1],
+    // A throwaway temp PDF handed to pdftotext, then deleted.
+    ["extensions/web-search.js", 1],
   ]);
 
-  const roots = [path.join(root, "src"), path.join(root, "packages")];
+  const roots = [path.join(root, "src"), path.join(root, "packages"), path.join(root, "extensions")];
   const offenders = [];
   const walk = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

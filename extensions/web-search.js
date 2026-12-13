@@ -23,6 +23,7 @@ import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { htmlToMarkdown, budgetText } from "../src/core/html-markdown.mjs";
 import { HOME } from "../src/core/config.mjs";
+import { atomicWriteFileSync } from "../src/core/atomic-write.mjs";
 import { fenceUntrusted } from "../src/core/untrusted.mjs";
 import { vendorDir } from "../src/local/runtime-pack.mjs";
 import { searchChain, formatResults } from "../src/integrations/web-backends.mjs";
@@ -338,7 +339,7 @@ function readCachedPage(url, fmt) {
 function writeCachedPage(rec, fmt) {
   try {
     fs.mkdirSync(cacheDir(), { recursive: true });
-    fs.writeFileSync(pageCachePath(rec.url, fmt), JSON.stringify(rec));
+    atomicWriteFileSync(pageCachePath(rec.url, fmt), JSON.stringify(rec));
     pruneCache();
   } catch {
     /* a cache that can't be written just means the next call refetches */

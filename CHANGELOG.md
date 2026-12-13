@@ -8,9 +8,19 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.78 — 2026-12-13
+
+- **Shipped:** this PR · — · TattooAI/low-findings · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **Low findings of the 3.6.76 audit.**
+  - **The OmniBots launcher cache and the web page cache are written safely.** Both used a plain `fs.writeFileSync`, which a crash can leave half-written. They now go through `atomicWriteFileSync`. An unreadable launcher cache was already treated as empty and rewritten; with the safe write it can no longer be left half-written in the first place.
+  - **`tests/atomic-write.test.mjs` now checks `extensions/` too.** The three raw writes left there are listed with their reason: screenshots, the script `execute_code` runs, and a temp PDF.
+  - **`writing-skills` no longer links to two files that don't exist** (`codex-tools.md`, `gemini-tools.md`); it points to Omni's skills folder and `omni-tools.md`.
+  - `process.exit` in `execute-code.js` and `vault-mcp.mjs` stays: both run as their own child process, where it is right.
+- Also checked, no change needed: `/rewind` can no longer make huge backups (model files and big files are skipped since 3.6.60–3.6.61; the live store is 112 MB), and Omni copies a GitHub repo only when you install a product from the dashboard.
+
 ## 3.6.77 — 2026-12-13
 
-- **Shipped:** this PR · — · TattooAI/medium-timeouts · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **Shipped:** [#140](https://github.com/tattooinmtl/omni/pull/140) · 6f1aba5 · TattooAI/medium-timeouts · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
 - **More places that could hang Omni now have a time limit** (the medium findings of the 3.6.76 audit). None is in the agent loop; each froze only its own command.
   - `/model`, `/provider` and model discovery: the `/models` list gives up after 15 s.
   - Package installs: the registry list after 30 s, the download after 5 min, the unzip (and the runtime-pack unzip) after 5 min.
