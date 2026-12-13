@@ -18,12 +18,7 @@ import { providerKeyEnvVar } from "./env-keys.mjs";
 import { opencodeKeyFor } from "./opencode-auth.mjs";
 import { getLastProvider, setLastProvider } from "./last-provider.mjs";
 import { isConversationRecord } from "./session-export.mjs";
-import { cacheTokens } from "./cache-stats.mjs";
 import { recordSession } from "./brain/store.mjs";
-
-function emptyCacheStats() {
-  return { calls: 0, reportedCalls: 0, promptTokens: 0, cachedTokens: 0, writtenTokens: 0, last: null, breaks: {} };
-}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INSTALL_ROOT = path.resolve(__dirname, "..", "..");
@@ -191,11 +186,6 @@ export const DEFAULT_SETTINGS = {
       // via a `thinking` field, not the simple reasoning_effort string this
       // app's /effort sends — "none" skips sending a param it wouldn't understand.
       reasoningParam: "none",
-      // Each reply's reasoning goes back with it, as MiniMax's tool-use guide
-      // requires; it also keeps the start of every request identical to the
-      // last, which is what MiniMax's automatic prompt cache matches on (it
-      // takes no cache_control markers). See applyReasoningEcho.
-      echoReasoning: "if-present",
       // Setting the cap on the provider means every minimax.io model gets it
       // (see MINIMAX_MAX_TOOL_ITERATIONS).
       maxToolIterations: MINIMAX_MAX_TOOL_ITERATIONS,
@@ -335,26 +325,8 @@ export const DEFAULT_SETTINGS = {
     "agnes/agnes-2.5-flash": { provider: "agnes", id: "agnes-2.5-flash", maxTokens: 16384, contextWindow: 131072, free: true },
     "agnes/agnes-2.5-pro-alpha": { provider: "agnes", id: "agnes-2.5-pro-alpha", maxTokens: 16384, contextWindow: 131072 },
     "agnes/agnes-2.0-flash": { provider: "agnes", id: "agnes-2.0-flash", maxTokens: 16384, contextWindow: 32768, free: true },
-    // MiniMax's default model: M4, the multimodal flagship. Per MiniMax's
-    // docs (2026-12-12): 1M context, output up to 262144 with 131072
-    // recommended, served on the same /v1/chat/completions endpoint. It
-    // always reasons; reasoning_effort defaults to "max" there, and this entry
-    // pins it to "medium" whatever the global /effort says.
-    "minimax.io/m4": {
-      provider: "minimax.io",
-      id: "MiniMax-M4",
-      maxTokens: 131072,
-      contextWindow: 1000000,
-      vision: true,
-      maxToolIterations: MINIMAX_MAX_TOOL_ITERATIONS,
-      reasoning: "medium",
-      reasoningParam: "reasoning_effort",
-      // The flagship. Its name says nothing to model-choice's name guess
-      // (which knows m3 as strong), so it ranked "balanced", below M3.
-      tier: "strong",
-    },
-    // The released M3.1 Flash, the one /v1/models advertises. It replaces
-    // MiniMax-M3.1-Flash-Preview. Verified against
+    // MiniMax's default model: the released M3.1 Flash, the one /v1/models
+    // advertises. It replaces MiniMax-M3.1-Flash-Preview. Verified against
     // api.minimax.io on 2026-10-19: chat, tool calls and image input all work, and max_tokens above
     // MINIMAX_MAX_OUTPUT_TOKENS 400s as on the rest of the line.
     "minimax.io/m3.1-flash": {
@@ -805,9 +777,9 @@ export const MINIMAX_MAX_OUTPUT_TOKENS = 524288;
 const MINIMAX_SAFE_OUTPUT_TOKENS = 128000;
 
 // Where a setting that pointed at a removed MiniMax model is sent instead.
-export const MINIMAX_DEFAULT_MODEL = "minimax.io/m4";
+export const MINIMAX_DEFAULT_MODEL = "minimax.io/m3.1-flash";
 
-// minimax.io has three active models: MiniMax-M4, MiniMax-M3 and MiniMax-M3.1-Flash.
+// minimax.io has two active models: MiniMax-M3 and MiniMax-M3.1-Flash.
 // Everything before M3 (M2, M2.1, M2.5, M2.7 and their -highspeed variants)
 // is discontinued, though /v1/models still lists it, and the released
 // M3.1 Flash replaces M3.1-Flash-Preview. All of these are filtered out of
@@ -872,18 +844,14 @@ function migrateMiniMax(settings) {
   for (const [key, entry] of Object.entries(models)) {
     if (entry?.provider !== MINIMAX_PROVIDER) continue;
     let target = null;
-    const retired = isRetiredMiniMaxId(entry.id);
-    if (retired) target = MINIMAX_DEFAULT_MODEL;
+    if (isRetiredMiniMaxId(entry.id)) target = MINIMAX_DEFAULT_MODEL;
     else if (shippedKeyById.has(entry.id) && shippedKeyById.get(entry.id) !== key) target = shippedKeyById.get(entry.id);
     if (!target) continue;
     delete models[key];
-    // The shipped entry wins; a duplicate only fills gaps (its health). A
-    // retired model's fields are never carried over, even onto the default.
-    if (!retired) models[target] = { ...entry, ...models[target] };
-    // A retired id saved under the default's own key, or under any other
-    // shipped key, must not take that shipped model away.
+    // The shipped entry wins; the duplicate only fills gaps (its health).
+    if (target !== MINIMAX_DEFAULT_MODEL) models[target] = { ...entry, ...models[target] };
+    // A retired id saved under the default's own key must not take it away.
     if (!models[target]) models[target] = { ...DEFAULT_SETTINGS.models[target] };
-    if (DEFAULT_SETTINGS.models[key]?.provider === MINIMAX_PROVIDER) models[key] = { ...DEFAULT_SETTINGS.models[key] };
     if (settings.defaultModel === key) settings.defaultModel = target;
     if (lastKey === key && key !== target) setLastProvider(target, "minimax migration");
   }
@@ -1165,14 +1133,7 @@ export function resolveModel(settings, modelKey) {
     providerName: m.provider,
     providerLabel: provider.label || m.provider,
     chatTemplate: provider.chatTemplate || null,
-    // A model entry may pin its own effort (`reasoning: "medium"`), which wins
-    // over the global /effort; `true` or unset just follows /effort.
-    reasoning: m.reasoning === false ? "off"
-      : typeof m.reasoning === "string" && m.reasoning ? m.reasoning
-      : (settings.reasoning || "medium"),
-    // And the request field that carries it, when this model takes one its
-    // provider doesn't (MiniMax-M4's reasoning_effort). Unset = the provider's.
-    reasoningParam: m.reasoningParam,
+    reasoning: m.reasoning === false ? "off" : (settings.reasoning || "medium"),
     nativeTools: m.nativeTools !== false && provider.nativeTools !== false,
     // Whether this model can actually see images. Separate from nativeTools:
     // tool-calling support says nothing about vision, and conflating the two
@@ -1509,7 +1470,6 @@ export class Session {
     this.file = path.join(dir, `${new Date(ms).toISOString().replace(/[:.]/g, "-")}.jsonl`);
     this.kind = kind;
     this._cost = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
-    this._cache = emptyCacheStats();
     this._contextTokens = 0; // tokens in the CURRENT conversation (last request)
     this.append({ type: "session_start", cwd: process.cwd(), time: new Date().toISOString(), kind });
     // Live-layer session + project nodes for /neuralview — one per launch
@@ -1605,39 +1565,14 @@ export class Session {
     this._cost.totalTokens += usage.total_tokens || 0;
     const ctx = (usage.prompt_tokens || 0) + (usage.completion_tokens || 0);
     if (ctx > 0) this._contextTokens = ctx;
-    // Prompt-cache hits (core/cache-stats.mjs). Only calls whose provider
-    // reports a cache figure count toward the hit rate.
-    const c = this._cache || (this._cache = emptyCacheStats());
-    const { cached, written, reported } = cacheTokens(usage);
-    c.calls++;
-    if (reported) {
-      c.reportedCalls++;
-      c.promptTokens += usage.prompt_tokens || 0;
-      c.cachedTokens += cached;
-      c.writtenTokens += written;
-      c.last = { prompt: usage.prompt_tokens || 0, cached };
-    }
-  }
-
-  // A step whose request didn't extend the previous one (cache-stats.mjs
-  // cacheBreak): counted by kind for /cost.
-  noteCacheBreak(kind) {
-    const c = this._cache || (this._cache = emptyCacheStats());
-    c.breaks[kind] = (c.breaks[kind] || 0) + 1;
   }
 
   get cost() {
     return { ...this._cost };
   }
 
-  get cacheStats() {
-    const c = this._cache || emptyCacheStats();
-    return { ...c, breaks: { ...c.breaks }, last: c.last ? { ...c.last } : null };
-  }
-
   resetCost() {
     this._cost = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
-    this._cache = emptyCacheStats();
     this._contextTokens = 0;
   }
 

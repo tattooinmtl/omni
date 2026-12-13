@@ -65,14 +65,6 @@ await ok("model names give a tier without mistaking MiniMax for mini", () => {
   assert.equal(mc.modelProfile("x/whatever", { id: "w", strengths: ["code"] }).coder, true);
 });
 
-await ok("the shipped MiniMax-M4 ranks strong, not below M3", async () => {
-  const { DEFAULT_SETTINGS } = await import(u("core/config.mjs"));
-  const m4 = DEFAULT_SETTINGS.models["minimax.io/m4"];
-  assert.equal(mc.modelProfile("minimax.io/m4", m4).tier, "strong");
-  // Its name alone would have said balanced.
-  assert.equal(mc.modelProfile("minimax.io/m4", { id: "MiniMax-M4" }).tier, "balanced");
-});
-
 await ok("only models that can run right now are considered", () => {
   const s = settingsFor();
   const r = (k, o = {}) => mc.readiness(k, s, { sessionModel: session, outcomes: {}, ...o });

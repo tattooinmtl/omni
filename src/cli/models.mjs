@@ -151,24 +151,9 @@ export function capMaxTokens(maxTokens, maxOutput) {
 
 export const EFFORT_TIERS = ["off", "low", "medium", "high", "xhigh"];
 
-// The effort the current model's own entry pins (MiniMax-M4: "medium"), which
-// beats /effort, or null when the model follows /effort.
-export function pinnedEffort(ctx) {
-  const own = ctx.settings?.models?.[ctx.model?.key]?.reasoning;
-  return typeof own === "string" && own ? own : null;
-}
-
-// What /status shows: the effort actually sent, and why when it isn't /effort's.
-export function effortLine(ctx) {
-  const global = ctx.settings?.reasoning || "medium";
-  const pinned = pinnedEffort(ctx);
-  return pinned ? `${pinned} (set by ${ctx.model.key}; /effort is ${global})` : global;
-}
-
 export function printEffortChoices(ctx) {
   const current = ctx.settings.reasoning || "medium";
-  const pinned = pinnedEffort(ctx);
-  infoLine(`effort: ${current}${pinned ? ` (${ctx.model.key} uses its own: ${pinned})` : ""}`);
+  infoLine(`effort: ${current}`);
   console.log("    off     no reasoning-effort parameter");
   console.log("    low     faster / cheaper");
   console.log("    medium  balanced default");
@@ -189,8 +174,6 @@ export async function setEffortTier(ctx, tier) {
   await saveSettings(ctx.settings);
   try { ctx.model = resolveModel(ctx.settings, ctx.model.key); } catch { /* keep current */ }
   infoLine(`effort set to ${t} (saved)`);
-  const pinned = pinnedEffort(ctx);
-  if (pinned) infoLine(`${ctx.model.key} keeps its own effort (${pinned}); /effort applies to other models`);
 }
 
 export function installProviderPreset(ctx, name, key = "") {

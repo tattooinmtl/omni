@@ -42,10 +42,7 @@ function applyReasoning(body, model) {
   const tier = String(model.reasoning || "").toLowerCase();
   if (!tier || tier === "off") return;
   const effort = tier === "extra" || tier === "xhigh" ? "high" : tier;
-  // The model's own field wins (MiniMax-M4 takes reasoning_effort while the
-  // rest of minimax.io sends none), then the provider's, then the standard one.
-  const own = model.reasoningParam ?? model.provider.reasoningParam;
-  const param = own === undefined ? "reasoning_effort" : own;
+  const param = model.provider.reasoningParam === undefined ? "reasoning_effort" : model.provider.reasoningParam;
   if (!param || param === "none") return;
   body[param] = effort;
 }
@@ -175,16 +172,8 @@ export function applyReasoningEcho(messages = [], provider) {
     }
     return messages;
   }
-  // `echoReasoning: "if-present"`: send the reasoning back where a reply has
-  // it, and never refuse a reply that doesn't. MiniMax asks for this ("must
-  // be kept in the message history and passed back to the model in the next
-  // request", its tool-use guide), and its automatic prompt cache matches the
-  // start of the request: each step then begins with exactly what the model
-  // produced, rather than the same replies with their reasoning cut out.
-  const keep = provider?.echoReasoning === "if-present";
   return messages.map((m) => {
     if (!m || m.role !== "assistant" || m.reasoning_content === undefined) return m;
-    if (keep && String(m.reasoning_content).trim()) return m;
     const { reasoning_content, ...rest } = m;
     return rest;
   });
@@ -198,53 +187,23 @@ export function applyReasoningEcho(messages = [], provider) {
 // everywhere. So on the wire every system message is folded, in order, into
 // one leading system message. The in-memory list is left untouched (the
 // REPL still evicts ephemeral skill messages by identity).
-//
-// Skill bodies ("# Skill: …") are the exception: one sits where it was added,
-// as a user turn. Hoisting it rewrote the top of the request, so loading a
-// skill, and evicting it after the turn, each threw away the provider's
-// prompt cache for the whole conversation. In place, the cached prefix before
-// it still matches. It joins a neighbouring user turn, so roles still
-// alternate for chat templates that insist on it.
-const SKILL_BODY = /^#\s*Skill:/;
-const asParts = (c) => (Array.isArray(c) ? c : [{ type: "text", text: String(c ?? "") }]);
-function joinUser(a, b) {
-  const content = typeof a.content === "string" && typeof b.content === "string"
-    ? `${a.content}\n\n${b.content}`
-    : [...asParts(a.content), ...asParts(b.content)];
-  return { ...a, content };
-}
 export function hoistSystemMessages(messages = []) {
   const systemParts = [];
   const rest = [];
-  const inPlace = new Set();   // skill bodies kept in place, as user turns
-  for (const [i, m] of messages.entries()) {
+  for (const m of messages) {
     if (m && m.role === "system") {
       const text = typeof m.content === "string"
         ? m.content
         : Array.isArray(m.content)
           ? m.content.map((p) => (typeof p === "string" ? p : p?.text || "")).join("")
           : String(m.content ?? "");
-      if (text && i > 0 && SKILL_BODY.test(text)) {
-        const turn = { role: "user", content: text };
-        inPlace.add(turn);
-        rest.push(turn);
-      } else if (text) systemParts.push(text);
+      if (text) systemParts.push(text);
     } else {
       rest.push(m);
     }
   }
-  if (!inPlace.size && systemParts.length <= 1 && (messages[0]?.role === "system" || !systemParts.length)) return messages;
-  // Join each in-place skill turn with the user turn next to it.
-  const merged = [];
-  for (const m of rest) {
-    const prev = merged[merged.length - 1];
-    if (prev && prev.role === "user" && m?.role === "user" && (inPlace.has(m) || inPlace.has(prev))) {
-      const joined = joinUser(prev, m);
-      if (inPlace.has(prev) || inPlace.has(m)) inPlace.add(joined);
-      merged[merged.length - 1] = joined;
-    } else merged.push(m);
-  }
-  return systemParts.length ? [{ role: "system", content: systemParts.join("\n\n") }, ...merged] : merged;
+  if (systemParts.length <= 1 && (messages[0]?.role === "system" || !systemParts.length)) return messages;
+  return [{ role: "system", content: systemParts.join("\n\n") }, ...rest];
 }
 
 export function buildChatBody({ model, messages, tools }) {

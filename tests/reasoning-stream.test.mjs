@@ -235,42 +235,5 @@ await test("other providers are unaffected by a reply without reasoning", () => 
   assert.equal(body.messages[0].content, "391");
 });
 
-console.log("\nMiniMax: reasoning echoed where present:");
-
-// MiniMax's tool-use guide: the reasoning "must be kept in the message
-// history and passed back to the model in the next request". Omni stripped
-// it, so every step's history differed from what the model produced, which
-// also works against MiniMax's prefix-matching prompt cache.
-const { DEFAULT_SETTINGS } = await import(u("core/config.mjs"));
-const minimax = DEFAULT_SETTINGS.providers["minimax.io"];
-const m4 = { id: "MiniMax-M4", maxTokens: 64, provider: minimax };
-const toolTurn = [
-  { role: "user", content: "time?" },
-  { role: "assistant", content: "", reasoning_content: "need the time",
-    tool_calls: [{ id: "c1", type: "function", function: { name: "get_time", arguments: "{}" } }] },
-  { role: "tool", tool_call_id: "c1", content: "12:00" },
-];
-
-await test("minimax.io ships with the lenient echo", () => {
-  assert.equal(minimax.echoReasoning, "if-present");
-});
-
-await test("MiniMax gets each reply's reasoning back on the wire", () => {
-  const body = buildChatBody({ model: m4, messages: [...history, ...toolTurn] });
-  assert.equal(body.messages[1].reasoning_content, "17*23 = 391");
-  assert.equal(body.messages[3].reasoning_content, "need the time");
-  assert.equal(body.messages[3].tool_calls[0].id, "c1");
-});
-
-await test("a MiniMax reply without reasoning is sent as it is, never refused", () => {
-  const body = buildChatBody({
-    model: m4,
-    messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "391" }, { role: "assistant", content: "x", reasoning_content: "  " }],
-  });
-  assert.equal(body.messages[1].reasoning_content, undefined);
-  assert.equal(body.messages[2].reasoning_content, undefined, "blank reasoning is dropped, not sent");
-  assert.equal(body.messages[2].content, "x");
-});
-
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
