@@ -387,7 +387,8 @@ async function waitForReady(host, port, timeoutMs, alive) {
   while (Date.now() < deadline) {
     if (!alive()) return false;
     try {
-      const res = await fetch(url, { method: "GET" });
+      // One try may not outlive the deadline loop it sits in.
+      const res = await fetch(url, { method: "GET", signal: AbortSignal.timeout(2000) });
       if (res.ok) return true; // 200 = ready; 503 = still loading
     } catch {
       /* server socket not open yet */

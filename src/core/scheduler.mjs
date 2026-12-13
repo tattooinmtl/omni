@@ -124,14 +124,14 @@ export function taskSchedulerArgs(job) {
 function registerJob(job) {
   if (process.env.OMNI_SCHEDULER === "none") return { ok: true, detail: "not registered (OMNI_SCHEDULER=none)" };
   if (process.platform !== "win32") return { ok: false, detail: `add this line to your crontab (crontab -e):\n  ${cronLine(job)}` };
-  const r = spawnSync("schtasks", taskSchedulerArgs(job), { encoding: "utf8", windowsHide: true });
+  const r = spawnSync("schtasks", taskSchedulerArgs(job), { encoding: "utf8", windowsHide: true, timeout: 15_000 });
   if (r.status === 0) return { ok: true, detail: `registered in Task Scheduler as \\Omni\\${job.id}` };
   return { ok: false, detail: `Task Scheduler refused it: ${(r.stderr || r.stdout || r.error?.message || "").trim()}` };
 }
 
 function unregisterJob(id) {
   if (process.env.OMNI_SCHEDULER === "none" || process.platform !== "win32") return;
-  spawnSync("schtasks", ["/Delete", "/F", "/TN", `Omni\\${id}`], { encoding: "utf8", windowsHide: true });
+  spawnSync("schtasks", ["/Delete", "/F", "/TN", `Omni\\${id}`], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
 }
 
 // ── jobs ──────────────────────────────────────────────────────────────────

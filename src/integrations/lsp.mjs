@@ -71,7 +71,7 @@ function tsserverLib() {
   const local = path.join(process.cwd(), "node_modules", "typescript", "lib");
   if (fs.existsSync(path.join(local, "tsserver.js"))) return local;
   try {
-    const r = spawnSync("npm root -g", { encoding: "utf8", shell: true, windowsHide: true });
+    const r = spawnSync("npm root -g", { encoding: "utf8", shell: true, windowsHide: true, timeout: 15_000 });
     const globalLib = path.join((r.stdout || "").trim(), "typescript", "lib");
     if (fs.existsSync(path.join(globalLib, "tsserver.js"))) return globalLib;
   } catch { /* npm unavailable */ }
