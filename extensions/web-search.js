@@ -154,7 +154,7 @@ async function ddgInstant(query) {
     "https://api.duckduckgo.com/?q=" +
     encodeURIComponent(query) +
     "&format=json&no_html=1&skip_disambig=1";
-  const res = await fetch(url, { headers: { "User-Agent": UA } });
+  const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(30000) });
   if (!res.ok) return null;
   const data = await res.json();
   const out = [];
