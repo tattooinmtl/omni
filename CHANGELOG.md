@@ -8,9 +8,35 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.70 — 2026-12-12
+
+- **Shipped:** this PR · — · TattooAI/omni-brain-sync · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **Omni's brain can sync to omni.brains.** This is phase 3 of 3 of the brain and neural-view revamp. It is optional and off by default, because it copies memory text to the omni.brains server you connected, which may not be on this computer.
+  - **Commands:** `/brain sync on` turns it on and `/brain sync off` stops it. `/brain sync now` copies what's new right away. `/brain sync status` and `/brain` show what was copied, what's waiting and the last result.
+  - **Automatic:** with sync on, Omni copies its brain about 30 s after each brain write, in the background.
+  - **What gets copied:** each node becomes the omni.brains page `omni/<category>/<id>`, with its title, text, tags, Omni ID and dates. Each link becomes an omni.brains link, with Omni's link kind as its context. Pages go 50 per `put_pages` call, with a fresh request ID per batch, and a batch still committing is read back until it lands.
+  - **Only changes are sent:** `~/.omni/brain/sync.json` remembers each node's last copied version and each link made, so a run sends only new or changed nodes, and links once both their pages are there.
+  - **Failures:**
+    - it runs only while the omni.brains server answers and never starts it;
+    - a failed or uncommitted page waits for the next run;
+    - a page omni.brains lost is sent again with its link;
+    - a failure never reaches the turn: it's shown by `/brain sync status`.
+  - **One way:** Omni's brain stays the source of truth and keeps working with no server.
+- **README:** a new "Omni's brain" section covers `/brain view`, `/brain sync`, nodes, show and search. omni.brains' own view is now listed as `/brain view sync`.
+- Tests: `tests/brain-sync.test.mjs` runs against a fake omni.brains with the real server's reply shapes. It checks:
+  - the page format;
+  - off by default, not connected, and server down;
+  - a full sync and then only the changes;
+  - read-back of a pending batch;
+  - a failed, uncommitted or lost page;
+  - automatic sync after a write;
+  - `/brain sync` and `/brain` output.
+
+  Also run once by hand against a throwaway omni.brains (0.60.671) over stdio: 3 pages and 2 links accepted, and a second run sent nothing.
+
 ## 3.6.69 — 2026-12-12
 
-- **Shipped:** this PR · — · TattooAI/omni-neural-view · 36c7b60f-f3f2-46da-91ac-a70584811ec7
+- **Shipped:** [#132](https://github.com/tattooinmtl/omni/pull/132) · 8ded688 · TattooAI/omni-neural-view · 36c7b60f-f3f2-46da-91ac-a70584811ec7
 - **`/brain view` shows Omni's brain live in 3D.** This is phase 2 of 3, ported from DariusAI's neural view.
   - **The brain:** a real brain mesh sits at the centre and turns as you drag. Electricity crawls over it while Omni thinks.
   - **The network:** a hub for each kind of brain node (memories, summaries, plans, todos, sessions, projects) and for each tool route (Files, Tools, Chat memory, Code graph, Knowledge). Omni's brain nodes and the tool calls of the current run branch out from them.
