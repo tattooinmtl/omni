@@ -6,13 +6,24 @@ changes here. `CLAUDE.md` points here, so there is one copy to keep current.
 ## Shipping is part of the change
 
 Work does not count as delivered while it sits on a branch. Unless the user
-says otherwise, finish every change by landing it on `main`:
+says otherwise, finish every change by landing it on `main`.
+
+**Before you start, check that `main` is green.** Run
+`gh run list --repo tattooinmtl/omni --workflow test.yml --branch main --limit 1`.
+If the last run failed, fixing it comes first, in its own PR, before your
+own change. Merges don't wait for CI (step 6), so this is how a red check
+gets its follow-up: the next session finds it. (From 3.6.62 to 3.6.71 nobody
+looked, and ten PRs merged over one failing test.)
 
 1. **Get the latest `main` first.** `git fetch origin`, then bring
    `origin/main` into your branch (rebase or merge) before testing, so the
    suite runs on exactly what will land. If `main` moved, check your version
    bump still points at the next free number (step 3).
-2. Run the full suite, `npm test` (`node tests/run-all.mjs`). It must be green.
+2. Run the full suite, `npm test` (`node tests/run-all.mjs`). It must be green:
+   `0 failed`, and the run ends without a `FAILED:` list. There is no
+   "pre-existing" or "not my change" exception: any failing suite, whoever
+   broke it and however flaky it looks, blocks the merge. Fix it, or stop and
+   ask the user.
 3. **Bump the version, every time, without being asked.** Every PR that merges
    into `main` gets the next patch version on the current line (3.5.5 → 3.5.6).
    Change it in `package.json` and in `package-lock.json` (the top-level field
