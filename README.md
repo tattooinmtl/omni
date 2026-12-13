@@ -1063,6 +1063,36 @@ link escapes). Where that root lands depends on how you launch:
 the cache, and `/workspace scope system` (extra confirmation) lifts the sandbox
 machine-wide. `/workspace scope folder` puts the walls back up.
 
+### Omni's brain
+
+Omni keeps its own brain in `~/.omni/brain/`: a graph of what it knows and has
+done. It needs no server or sign-in, and works on Termux too. Every session,
+memory, compaction summary, approved plan and todo is a node, linked to the
+session it came from.
+
+| | |
+|---|---|
+| `/brain` | Omni's brain counts and sync state, then omni.brains status |
+| `/brain search <words>` | Omni's brain first, then omni.brains if connected |
+| `/brain nodes [category]` | newest nodes (project, session, memory, summary, plan, todo) |
+| `/brain show <id>` | one node, with its links |
+| `/brain view` | open Omni's brain as a live 3D neural view in your browser |
+| `/brain view stop` | close that view |
+| `/brain sync on\|off` | copy Omni's brain into omni.brains, about 30 s after each brain write (off by default) |
+| `/brain sync now` | copy what's new right away |
+| `/brain sync status` | what was copied, what's waiting, the last result |
+
+The neural view runs on a local server that starts with `/brain view` and
+closes with Omni. It answers only this computer, through the link `/brain view`
+prints, which carries a fresh key each time. Energy pulses from node to node as
+Omni thinks, runs tools and reads or writes its brain. The status line shows the
+same brain: 🧠, sparking 🧠⚡ while Omni works (`OMNI_BRAIN_ICON=ascii` or `0` to
+change or hide it).
+
+Sync is one way: Omni's brain stays the source of truth. Each node becomes the
+omni.brains page `omni/<category>/<id>` and each link an omni.brains link. It
+runs only while the omni.brains server is up; it never starts it.
+
 ### omni.brains
 
 `/brain` connects Omi to [omni.brains](https://github.com/tattooinmtl/Omni.Brains),
@@ -1084,7 +1114,7 @@ automatically.
 |---|---|
 | `/brain connect [path] [--url <url>] [--home <dir>]` | start the brain server if needed (finds `omni-brains` or `gbrain` on PATH, or `OMNI_BRAINS_BIN`), save it as the `omnibrains` service and sign Omi in |
 | `/brain` | status: server, sign-in, version, page count |
-| `/brain view` | open the brain's 3D **Neural view** in your browser |
+| `/brain view sync` | open omni.brains' own 3D **Neural view** in your browser |
 | `/brain dashboard` | open the brain's dashboard |
 | `/brain start` | start the brain server without connecting |
 | `/brain search <words>` | top matching pages |
@@ -1097,8 +1127,8 @@ automatically.
 | `/brain links <slug>` | a page's outgoing links and backlinks |
 | `/brain disconnect` | remove the service and Omi's sign-in (the server keeps running for other apps) |
 
-The Neural view is part of the brain, not of Omi: every app connected to the
-brain sees the same view at `http://localhost:3131/admin/#neural`. Use the full
+omni.brains' Neural view is part of that brain, not of Omi: every app connected to
+it sees the same view at `http://localhost:3131/admin/#neural`. Use the full
 page name for an entity that has a page (`/brain remember projects/omnicode: …`).
 The brain server runs with your environment, like running `omni-brains` from a
 terminal; it calls paid providers only if embeddings are turned on in the

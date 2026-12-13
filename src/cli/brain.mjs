@@ -7,6 +7,9 @@
 //   /brain show <id>             one node of Omni's brain, with its links
 //   /brain view                  open Omni's brain as a live 3D neural view
 //   /brain view stop             close that view's local server
+//   /brain sync [on|off|now|status]
+//                                mirror Omni's brain into omni.brains (off by
+//                                default; when on, ~30 s after each brain write)
 //
 // omni.brains (optional sync):
 //   /brain status                status: server, sign-in, version, page count
@@ -37,10 +40,11 @@ import {
   ensureBrainServer, brainBaseUrl, brainHealthy, dashboardUrl, rowsOf,
 } from "../integrations/omnibrains.mjs";
 import { startNeuralView, stopNeuralView } from "../local/neuralview-server.mjs";
+import { syncStatus, setSyncEnabled, runSync } from "../core/brain/sync.mjs";
 import { stats as brainStats, searchBrain, listNodes, getNode, edgesOf, CATEGORIES } from "../core/brain/store.mjs";
 
 export const BRAIN_USAGE =
-  "/brain [status|search <q>|nodes [category]|show <id>|connect [path] [--url u] [--home dir]|start|view [sync|stop]|dashboard|disconnect|ask <q>|recall <entity> [q]|remember <entity>: <fact>|forget <id>|get <slug>|pages [prefix]|links <slug>|help]";
+  "/brain [status|search <q>|nodes [category]|show <id>|connect [path] [--url u] [--home dir]|start|view [sync|stop]|sync [on|off|now|status]|dashboard|disconnect|ask <q>|recall <entity> [q]|remember <entity>: <fact>|forget <id>|get <slug>|pages [prefix]|links <slug>|help]";
 
 const out = (s = "") => console.log(s);
 const dim = (s) => c.gray(String(s));
@@ -129,8 +133,46 @@ function showNode(id) {
   }
 }
 
+// One line on the omni.brains sync.
+export function syncLine() {
+  const st = syncStatus();
+  if (!st.enabled) return "sync to omni.brains: off (/brain sync on)";
+  const last = st.last
+    ? (st.last.ok ? `last ${String(st.last.time).slice(0, 16).replace("T", " ")}: ${st.last.pages} pages, ${st.last.links} links` : `last run failed: ${st.last.error}`)
+    : "not run yet";
+  return `sync to omni.brains: on · ${st.synced} pages, ${st.links} links copied · ${st.pending} waiting · ${last}`;
+}
+
+async function syncCommand(what) {
+  switch (what || "status") {
+    case "on": {
+      setSyncEnabled(true);
+      infoLine(`sync on: Omni's brain is copied to omni.brains at ${brainBaseUrl()} about 30 s after each brain write (pages under omni/…)`);
+      if (!brainConfigured()) warnLine("omni.brains isn't connected yet; run /brain connect");
+      return;
+    }
+    case "off":
+      setSyncEnabled(false);
+      infoLine("sync off: nothing more is copied (pages already in omni.brains stay there)");
+      return;
+    case "now": {
+      const r = await runSync({ force: true });
+      if (r.skipped) { warnLine(r.skipped); return; }
+      if (!r.ok) { errorLine(`sync failed after ${r.pages} pages, ${r.links} links: ${r.error}`); return; }
+      infoLine(`synced ${r.pages} pages and ${r.links} links to omni.brains${r.left ? ` · ${r.left} still waiting (run it again)` : ""}`);
+      return;
+    }
+    case "status":
+      infoLine(syncLine());
+      return;
+    default:
+      infoLine("usage: /brain sync [on|off|now|status]");
+  }
+}
+
 async function status() {
   infoLine(omniBrainLine());
+  infoLine(syncLine());
   const base = brainBaseUrl();
   const up = await brainHealthy(base);
   if (!brainConfigured()) {
@@ -230,6 +272,9 @@ export async function brainCommand(_ctx, arg = "") {
         printHits(rowsOf(json), { empty: `no pages match "${rest}"` });
         return;
       }
+
+      case "sync":
+        return await syncCommand(rest.toLowerCase());
 
       case "nodes": {
         const category = rest.toLowerCase() || null;
