@@ -8,9 +8,16 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.76 — 2026-12-13
+
+- **Shipped:** this PR · — · TattooAI/nvidia-native-tools · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **NVIDIA models run tools again.** Every NVIDIA model thought about a tool ("Let me inspect the project…") and then the turn ended with nothing. Omni forced NVIDIA NIM onto the text protocol (`<tool_call>` written in the reply), and NIM now strips that text from replies: the answer came back empty (`content: null`, `finish_reason: stop`). Sent as native tools, the same model and prompt returned a `list_dir` call (measured 2026-12-13 on `nemotron-3.5-super`). NVIDIA now uses native tool calls, and a saved `nativeTools: false` for it is dropped on load.
+- Also found: CoArena answered every request with 503 "maintenance mode" on 2026-12-13, so Omni fell over to NVIDIA. That one is on CoArena's side.
+- Tests: `tests/nvidia-native-tools.test.mjs` (the shipped provider sends tools, a saved `false` is dropped).
+
 ## 3.6.75 — 2026-12-13
 
-- **Shipped:** this PR · — · TattooAI/restore-pre-token-loop · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **Shipped:** [#138](https://github.com/tattooinmtl/omni/pull/138) · 1cdef1a · TattooAI/restore-pre-token-loop · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
 - **The agent loop, the provider requests and the token handling are back to how they were in 3.6.62.** Since the token-saving work, every model the user tried stopped after its thinking and did nothing. The work is taken back out whole. Nothing else is reverted: the brain, `/gguf-scan`, the browser fix and the rest stay.
   - **3.6.63 removed:** prompt-cache bookkeeping in the loop, and the cache lines in `/cost` and `/context` (`src/core/cache-stats.mjs` is gone).
   - **3.6.65 removed:**
