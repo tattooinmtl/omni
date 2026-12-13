@@ -173,7 +173,8 @@ await ok("a 503 is tried once more where it happened, then on the next hop", asy
   const model = resolveModel(settings, "alpha/m1");
   const r = await turn(model, settings);
   assert.equal(r.error, null, r.error);
-  assert.deepEqual(r.hits, ["k-alpha", "k-alpha", "k-beta1"]);
+  // A timeout moves on at once: no second wait on the same provider.
+  assert.deepEqual(r.hits, ["k-alpha", "k-beta1"]);
   assert.equal(fo.cooldownOf("alpha", null)?.kind, "server");
   const cp = r.session.records.filter((x) => x.type === "interrupt_checkpoint").map((x) => `${x.status}:${x.reason}`);
   assert.deepEqual(cp, ["active:server", "resolved:server"]);
@@ -229,7 +230,8 @@ await ok("no reply within the timeout counts as down (a provider's own timeoutMs
   const t0 = Date.now();
   const r = await turn(model, settings);
   assert.equal(r.error, null, r.error);
-  assert.deepEqual(r.hits, ["k-alpha", "k-alpha", "k-beta1"]);
+  // A timeout moves on at once: no second wait on the same provider.
+  assert.deepEqual(r.hits, ["k-alpha", "k-beta1"]);
   assert.equal(fo.cooldownOf("alpha", null)?.kind, "timeout");
   assert.ok(Date.now() - t0 < 8000);
   for (const res of hanging.splice(0)) res.destroy();

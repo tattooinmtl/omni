@@ -74,6 +74,27 @@ await ok("a real text answer still ends the turn at once", async () => {
   } finally { await mock.close(); }
 });
 
+await ok("a reply that stalls mid-stream ends with a timeout instead of hanging", async () => {
+  const mock = await startMockProvider([{ stallAfterFirstChunk: true }]);
+  try {
+    const settings = mockSettings(mock.baseUrl, { fallback: { enabled: false } });
+    settings.providers.mock.idleTimeoutMs = 400;
+    const msgs = [{ role: "system", content: "S" }, { role: "user", content: "hi" }];
+    const t0 = Date.now();
+    const out = await runTurn({ model: resolveModel(settings, "mock/main"), settings, messages: msgs, session: new MockSession(), maxIterations: 3, diffPreview: false });
+    assert.equal(out.stop, "error");
+    assert.match(out.error, /stopped sending/);
+    assert.ok(Date.now() - t0 < 10000, "gave up quickly, not never");
+  } finally { await mock.close(); }
+});
+
+await ok("local servers get no idle timeout unless they set one", async () => {
+  const { streamIdleMs, DEFAULT_STREAM_IDLE_MS } = await import(u("src/core/provider.mjs"));
+  assert.equal(streamIdleMs({ provider: { baseUrl: "http://127.0.0.1:8080/v1" } }), 0);
+  assert.equal(streamIdleMs({ provider: { baseUrl: "https://api.example.com/v1" } }), DEFAULT_STREAM_IDLE_MS);
+  assert.equal(streamIdleMs({ provider: { baseUrl: "https://api.example.com/v1", idleTimeoutMs: 0 } }), 0);
+});
+
 process.chdir(startCwd);
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -475,7 +475,9 @@ async function chatStreamWithRetry({ model, settings, session, messages, tools, 
       const keyProblem = kind === "rate-limit" || kind === "quota" || kind === "auth";
 
       // A blip: one more try where it happened before moving on.
-      if (outage && sameHopTries < SAME_HOP_RETRIES && (kind !== "server" || (moving && chain.hops.length > 1))) {
+      // Not a timeout: that already waited the full limit, and waiting it out
+      // again on the same provider froze the turn for 4 minutes (2026-12-13).
+      if (outage && kind !== "timeout" && sameHopTries < SAME_HOP_RETRIES && (kind !== "server" || (moving && chain.hops.length > 1))) {
         sameHopTries++;
         warnLine(`${KIND_TEXT[kind]} from ${where()} (${head.slice(0, 80)}) — trying once more…`);
         mascotLine("provider", false);
