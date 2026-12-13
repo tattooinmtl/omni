@@ -18,6 +18,14 @@ import { chooseSubagentModel, recordOutcome, TASK_KINDS } from "../core/model-ch
 import { getWorkspaceScope } from "../core/workspace.mjs";
 import { atomicWriteFileSync } from "../core/atomic-write.mjs";
 import { killTree } from "../core/kill-tree.mjs";
+import { gitBinary } from "../core/git-run.mjs";
+
+// The search, list and git tools run their command with spawnSync, which
+// stops all of Omni (no spinner, no Esc) until it ends. Each now has a hard
+// limit, so a huge folder or a stuck git can't freeze the app with no end
+// (2026-12-13). settings: OMNI_TOOL_TIMEOUT_MS overrides it.
+const SYNC_TOOL_TIMEOUT_MS = Number(process.env.OMNI_TOOL_TIMEOUT_MS) > 0 ? Number(process.env.OMNI_TOOL_TIMEOUT_MS) : 30_000;
+const timeoutNote = (what) => `ERROR: ${what} took longer than ${Math.max(1, Math.round(SYNC_TOOL_TIMEOUT_MS / 1000))}s and was stopped. Narrow it: a smaller path, a glob, or a more specific pattern.`;
 import {
   activeProviderFromDisk, layeredProvider, currentAtoms, formatMemoryRecord, explainAtomText,
 } from "../core/memory-provider.mjs";
@@ -1852,7 +1860,8 @@ export const impl = {
     if (references) args.push("--max-count", "50");
     const root = resolve(p);
     args.push(root);
-    let r = spawnSync(rgPath(), args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 16 });
+    let r = spawnSync(rgPath(), args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 16, timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true });
+    if (r.error?.code === "ETIMEDOUT") return timeoutNote("find_symbol");
     if (r.error) {
       // No ripgrep (the runtime pack is optional): same search in Node.
       const g = nodeGrep({ patterns, root, maxCount: references ? 50 : Infinity });
@@ -2018,10 +2027,12 @@ export const impl = {
         "never",
       ];
       const r = spawnSync(fdPath(), args, {
+        timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true,
         cwd: full,
         encoding: "utf8",
         maxBuffer: 1024 * 1024 * 16,
       });
+      if (r.error?.code === "ETIMEDOUT") return timeoutNote("list_dir");
       if (!r.error && r.status === 0) {
         const entries = (r.stdout || "")
           .split(/\r?\n/)
@@ -2064,7 +2075,8 @@ export const impl = {
     if (glob) args.push("--glob", glob);
     const root = resolve(p);
     args.push(root);
-    const r = spawnSync(rgPath(), args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 16 });
+    const r = spawnSync(rgPath(), args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 16, timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true });
+    if (r.error?.code === "ETIMEDOUT") return timeoutNote("search");
     if (r.error) {
       // No ripgrep (the runtime pack is optional): same search in Node,
       // same output shape, context and glob included.
@@ -2099,7 +2111,8 @@ export const impl = {
     if (!regex) args.push("--fixed-strings");
     if (glob) args.push("--glob", glob);
     args.push("-e", pattern, root);
-    let r = spawnSync(rgPath(), args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 16 });
+    let r = spawnSync(rgPath(), args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 16, timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true });
+    if (r.error?.code === "ETIMEDOUT") return timeoutNote("find_replace");
     if (r.error) {
       // No ripgrep (the runtime pack is optional): find the candidate files
       // in Node with the same ignore/glob/binary rules.
@@ -2231,10 +2244,12 @@ export const impl = {
     args.push(pattern, ".");
 
     const r = spawnSync(fdPath(), args, {
+        timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true,
       cwd: full,
       encoding: "utf8",
       maxBuffer: 1024 * 1024 * 16,
     });
+    if (r.error?.code === "ETIMEDOUT") return timeoutNote("find_files");
     if (r.error) {
       // No fd (the runtime pack is optional): the same lookup in Node.
       let found;
@@ -2375,7 +2390,8 @@ export const impl = {
           const args = ["--line-number", "--no-heading", "--color", "never", "--max-count", "20"];
           for (const g of globs) args.push("--glob", g);
           args.push("-e", pattern, root);
-          r = spawnSync(rgPath(), args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 16 });
+          r = spawnSync(rgPath(), args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 16, timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true });
+          if (r.error?.code === "ETIMEDOUT") return timeoutNote("security_scan");
           if (r.error) useNode = true;
         }
         if (useNode) {
@@ -2449,10 +2465,12 @@ export const impl = {
     if (raw) args.push("-r");
     args.push(full);
     const r = spawnSync(jqPath(), args, {
+      timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true,
       encoding: "utf8",
       maxBuffer: 1024 * 1024 * 16,
       cwd: process.cwd(),
     });
+    if (r.error?.code === "ETIMEDOUT") return timeoutNote("jq_query");
     // No jq binary (not bundled in vendor/, not on PATH — the normal state of
     // a stock Windows box). Fall back to the built-in evaluator rather than
     // handing back "jq unavailable", which left the model with no structural
@@ -2499,11 +2517,13 @@ export const impl = {
     if (!fs.existsSync(fullB)) throw new Error(`File not found: ${path_b}`);
     const ctx = Math.max(0, Math.min(Number.isInteger(context) ? context : 3, 50));
     // Array-form spawn (no shell string), same as extensions/git-ops.js.
-    const r = spawnSync("git", ["diff", "--no-index", "--no-color", `--unified=${ctx}`, "--", fullA, fullB], {
+    const r = spawnSync(gitBinary(), ["diff", "--no-index", "--no-color", `--unified=${ctx}`, "--", fullA, fullB], {
+      timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true,
       cwd: process.cwd(),
       encoding: "utf8",
       maxBuffer: 1024 * 1024 * 16,
     });
+    if (r.error?.code === "ETIMEDOUT") return timeoutNote("diff_files");
     if (r.error) {
       // git unavailable — built-in fallback over the raw file contents.
       const a = fs.readFileSync(fullA, "utf8");
@@ -3022,16 +3042,20 @@ function applyPatchText(patch) {
 }
 
 function isGitIgnored(relPath) {
-  const r = spawnSync("git", ["check-ignore", "-q", "--", relPath], { cwd: process.cwd() });
+  const r = spawnSync(gitBinary(), ["check-ignore", "-q", "--", relPath], { cwd: process.cwd(), timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true });
   return r.status === 0;
 }
 
 function runGit(args) {
-  const r = spawnSync("git", args, {
+  // The real git binary (not the Git\cmd launcher), so a timeout stops git itself.
+  const r = spawnSync(gitBinary(), args, {
     cwd: process.cwd(),
     encoding: "utf8",
     maxBuffer: 1024 * 1024 * 16,
+    timeout: SYNC_TOOL_TIMEOUT_MS,
+    windowsHide: true,
   });
+  if (r.error?.code === "ETIMEDOUT") throw new Error(`git ${args[0]} took longer than ${Math.max(1, Math.round(SYNC_TOOL_TIMEOUT_MS / 1000))}s and was stopped`);
   if (r.error) throw new Error(`git unavailable: ${r.error.message}`);
   const out = [r.stdout, r.stderr].filter(Boolean).join("\n").trim();
   if (r.status !== 0) throw new Error(out || `git exited with code ${r.status}`);
