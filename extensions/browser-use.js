@@ -68,6 +68,7 @@
 // ranges. Anything else gets refused unconditionally.
 
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
 import fs from "node:fs/promises";
@@ -295,6 +296,18 @@ async function assertPublicUrl(urlStr, { allowInternal = false } = {}) {
 // The domain allowlist for the user's own browser
 // ---------------------------------------------------------------------------
 
+// The devtools port a browser we launched is listening on, from the
+// DevToolsActivePort file it writes into its own profile folder once the port
+// is open (first line the port, second the browser websocket path). Null
+// until the file is there and complete.
+export function readDevToolsPort(userDataDir) {
+  let lines;
+  try { lines = fsSync.readFileSync(path.join(userDataDir, "DevToolsActivePort"), "utf8").split(/\r?\n/); } catch { return null; }
+  const port = Number(lines[0]);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  return { port, path: lines[1] || "" };
+}
+
 // "https://Mail.Example.com/inbox" or "*.example.com" -> "mail.example.com" /
 // "example.com". Throws for something that isn't a host, or is too broad
 // (a bare TLD like "com" would allow every site under it).
@@ -505,9 +518,14 @@ class BrowserSession {
 
   async _launch({ sandbox, gpu }) {
     const exe = await findBrowser();
-    // Pick a port in the ephemeral range; collisions are rare with one user.
-    this.port = 9300 + Math.floor(Math.random() * 200);
-    const userDataDir = path.join(os.tmpdir(), `omni-browser-${process.pid}-${Date.now()}`);
+    // Port 0: the browser takes a free port itself and writes it to
+    // DevToolsActivePort in its profile folder. A port picked here could be
+    // taken (by another session, a sub-agent's browser or any program), and
+    // then this session attached to whatever answered there: two sessions
+    // shared one browser and its cookies. The folder is unique too, so no
+    // two launches can share a profile.
+    this.port = null;
+    const userDataDir = path.join(os.tmpdir(), `omni-browser-${process.pid}-${Date.now()}-${randomBytes(4).toString("hex")}`);
     this.mode = { sandbox, gpu, headed: this.headed };
     this.proc = spawn(exe, [
       ...(this.headed ? [] : ["--headless=new"]),
@@ -519,7 +537,7 @@ class BrowserSession {
       "--disable-background-timer-throttling",
       "--disable-backgrounding-occluded-windows",
       "--disable-renderer-backgrounding",
-      `--remote-debugging-port=${this.port}`,
+      "--remote-debugging-port=0",
       `--user-data-dir=${userDataDir}`,
       "about:blank",
     ], { stdio: ["ignore", "pipe", "pipe"], windowsHide: !this.headed });
@@ -533,11 +551,13 @@ class BrowserSession {
     child.on("error", (e) => { if (this.proc !== child) return; this.proc = null; this._failAll(`browser spawn error: ${e.message}`); });
     this.proc.stderr.on("data", () => { /* swallow — errors come back as JSON-RPC errors */ });
 
-    // Wait for /json/version to come up (up to ~10s).
+    // Wait for the browser to report its port, then /json/version (up to ~10s).
     const deadline = Date.now() + 10000;
     let version = null;
     while (Date.now() < deadline) {
       try {
+        if (!this.port) this.port = readDevToolsPort(userDataDir)?.port || null;
+        if (!this.port) { await sleep(100); continue; }
         const r = await fetch(`http://127.0.0.1:${this.port}/json/version`);
         if (r.ok) { version = await r.json(); break; }
       } catch { /* not ready yet */ }

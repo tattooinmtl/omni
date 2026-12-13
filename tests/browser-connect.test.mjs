@@ -31,7 +31,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const root = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([a-zA-Z]:)/, "$1")), "..");
 const mod = await import(pathToFileURL(path.join(root, "extensions/browser-use.js")).href);
-const { normalizeDomain, hostAllowed, control } = mod;
+const { normalizeDomain, hostAllowed, control, readDevToolsPort } = mod;
 const ext = mod.default.impl;
 
 // ── 1. the allowlist ───────────────────────────────────────────────────────
@@ -55,6 +55,22 @@ await ok("a domain covers its subdomains, nothing else", () => {
   assert.ok(!hostAllowed("chrome-error://chromewebdata/", allow));
   assert.ok(!hostAllowed("", allow));
   assert.ok(hostAllowed("about:blank", []), "a fresh tab is fine");
+});
+
+// A launched browser picks its own free port (--remote-debugging-port=0) and
+// reports it in DevToolsActivePort. A port Omni picked could already be in
+// use, and a session then attached to whatever browser answered there.
+await ok("a launched browser's port is read from its own DevToolsActivePort file", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omni-devtools-port-"));
+  try {
+    assert.equal(readDevToolsPort(dir), null, "no file yet");
+    fs.writeFileSync(path.join(dir, "DevToolsActivePort"), "");
+    assert.equal(readDevToolsPort(dir), null, "an empty file is not ready");
+    fs.writeFileSync(path.join(dir, "DevToolsActivePort"), "51234\n/devtools/browser/abc-123");
+    assert.deepEqual(readDevToolsPort(dir), { port: 51234, path: "/devtools/browser/abc-123" });
+    fs.writeFileSync(path.join(dir, "DevToolsActivePort"), "99999\n");
+    assert.equal(readDevToolsPort(dir), null, "not a port");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 await ok("connect is the user's only: not without interactive, not with no domains", async () => {
