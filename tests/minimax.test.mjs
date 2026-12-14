@@ -162,6 +162,74 @@ await test("MiniMax-M3.1-Flash ships and is the MiniMax default", () => {
   assert.equal(resolveModel(DEFAULT_SETTINGS, MINIMAX_DEFAULT_MODEL).id, "MiniMax-M3.1-Flash");
 });
 
+await test("MiniMax-M4 ships", () => {
+  const m = DEFAULT_SETTINGS.models["minimax.io/m4"];
+  assert.ok(m, "missing from DEFAULT_SETTINGS.models");
+  // Case-sensitive published id, from MiniMax's model list (2026-12-12).
+  assert.equal(m.id, "MiniMax-M4");
+  assert.equal(m.provider, "minimax.io");
+  assert.equal(m.vision, true);
+  assert.equal(m.contextWindow, 1000000);
+  // MiniMax's recommended output cap for M4 (its hard maximum is 262144).
+  assert.equal(m.maxTokens, 131072);
+  assert.equal(m.maxToolIterations, 200);
+  assert.equal(resolveModel(DEFAULT_SETTINGS, "minimax.io/m4").id, "MiniMax-M4");
+});
+
+console.log("\nMiniMax-M4 effort:");
+
+const { buildChatBody } = await import(u("core/provider.mjs"));
+const hi = [{ role: "user", content: "hi" }];
+
+// 3.6.75 dropped the per-model effort, so M4 went out with no
+// reasoning_effort at all while /effort said xhigh.
+await test("M4 sends reasoning_effort medium, whatever the global /effort", () => {
+  for (const tier of ["xhigh", "low", undefined]) {
+    const m = resolveModel({ ...DEFAULT_SETTINGS, reasoning: tier }, "minimax.io/m4");
+    assert.equal(m.reasoning, "medium", `global ${tier}`);
+    assert.equal(buildChatBody({ model: m, messages: hi }).reasoning_effort, "medium", `global ${tier}`);
+  }
+});
+
+await test("M3 and M3.1 Flash still send no effort (MiniMax keeps its default)", () => {
+  for (const key of ["minimax.io/m3", "minimax.io/m3.1-flash"]) {
+    const body = buildChatBody({ model: resolveModel({ ...DEFAULT_SETTINGS, reasoning: "xhigh" }, key), messages: hi });
+    assert.equal(body.reasoning_effort, undefined, key);
+  }
+});
+
+await test("a model without its own effort still follows /effort", () => {
+  const settings = { ...DEFAULT_SETTINGS, reasoning: "high" };
+  assert.equal(resolveModel(settings, "openai/o4-mini").reasoning, "high");
+  assert.equal(buildChatBody({ model: resolveModel(settings, "openai/o4-mini"), messages: hi }).reasoning_effort, "high");
+});
+
+await test("reasoning: false on the M4 entry turns its effort field off", () => {
+  const s = { ...DEFAULT_SETTINGS, models: { ...DEFAULT_SETTINGS.models, "minimax.io/m4": { ...DEFAULT_SETTINGS.models["minimax.io/m4"], reasoning: false } } };
+  assert.equal(buildChatBody({ model: resolveModel(s, "minimax.io/m4"), messages: hi }).reasoning_effort, undefined);
+});
+
+const { pinnedEffort, printEffortChoices } = await import(u("cli/models.mjs"));
+const ctxOn = (key, reasoning = "xhigh") => {
+  const settings = { ...DEFAULT_SETTINGS, reasoning };
+  return { settings, model: resolveModel(settings, key) };
+};
+function captured(fn) {
+  const lines = [];
+  const real = console.log;
+  console.log = (...a) => lines.push(a.join(" "));
+  try { fn(); } finally { console.log = real; }
+  return lines.join("\n");
+}
+
+await test("/effort with no argument names M4's own effort", () => {
+  assert.equal(pinnedEffort(ctxOn("minimax.io/m4")), "medium");
+  assert.equal(pinnedEffort(ctxOn("minimax.io/m3")), null);
+  const out = captured(() => printEffortChoices(ctxOn("minimax.io/m4")));
+  assert.match(out, /effort: xhigh \(minimax\.io\/m4 uses its own: medium\)/);
+  assert.doesNotMatch(captured(() => printEffortChoices(ctxOn("minimax.io/m3"))), /uses its own/);
+});
+
 await test("pre-M3 ids are retired, M3 and later are not", () => {
   for (const id of ["MiniMax-M2", "MiniMax-M2.1", "MiniMax-M2.1-highspeed", "MiniMax-M2.5", "MiniMax-M2.7-highspeed", "minimax-m1"]) {
     assert.equal(isRetiredMiniMaxId(id), true, id);
@@ -208,6 +276,30 @@ await test("a retired id saved under the default's key leaves the shipped defaul
   assert.doesNotThrow(() => resolveModel(s, "minimax.io/m3.1-flash"));
 });
 
+// M3.1 Flash was protected only because it is the default; a retired id
+// under M4's key deleted the shipped model outright.
+await test("a retired id saved under another shipped key leaves that shipped model", async () => {
+  writeLegacySettings();
+  const raw = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+  raw.models["minimax.io/m4"] = { provider: "minimax.io", id: "MiniMax-M2.7", maxTokens: 8192 };
+  fs.writeFileSync(settingsPath, JSON.stringify(raw, null, 2));
+  const s = await loadSettings();
+  assert.equal(s.models["minimax.io/m4"].id, "MiniMax-M4");
+  assert.doesNotThrow(() => resolveModel(s, "minimax.io/m4"));
+});
+
+await test("a saved /getmodel copy of M4 folds into the shipped key", async () => {
+  writeLegacySettings({ defaultModel: "minimax.io/MiniMax-M4" });
+  const raw = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+  raw.models["minimax.io/MiniMax-M4"] = { provider: "minimax.io", id: "MiniMax-M4", maxTokens: 8192, health: { ok: true } };
+  fs.writeFileSync(settingsPath, JSON.stringify(raw, null, 2));
+  const s = await loadSettings();
+  assert.equal(s.models["minimax.io/MiniMax-M4"], undefined);
+  assert.equal(s.defaultModel, "minimax.io/m4");
+  assert.equal(s.models["minimax.io/m4"].maxTokens, 131072, "the shipped cap wins over the saved 8192");
+  assert.deepEqual(s.models["minimax.io/m4"].health, { ok: true });
+});
+
 await test("the last-used model follows a folded or retired key", async () => {
   const { setLastProvider, getLastProvider } = await import(u("core/last-provider.mjs"));
   for (const [from, to] of [["minimax.io/MiniMax-M3", "minimax.io/m3"], ["minimax.io/MiniMax-M2.5", "minimax.io/m3.1-flash"], ["minimax.io/m3.1-flash-preview", "minimax.io/m3.1-flash"]]) {
@@ -251,14 +343,14 @@ await test("/model reuses the configured key for every live id", () => {
     "no second key minted for a configured id");
 });
 
-await test("minimax.io offers exactly MiniMax-M3 and MiniMax-M3.1-Flash", () => {
+await test("minimax.io offers exactly MiniMax-M3, MiniMax-M3.1-Flash and MiniMax-M4", () => {
   const ids = Object.values(DEFAULT_SETTINGS.models).filter((m) => m.provider === "minimax.io").map((m) => m.id).sort();
-  assert.deepEqual(ids, ["MiniMax-M3", "MiniMax-M3.1-Flash"]);
-  // What api.minimax.io/v1/models returned on 2026-10-19, before filtering.
-  const live = ["MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2.5",
+  assert.deepEqual(ids, ["MiniMax-M3", "MiniMax-M3.1-Flash", "MiniMax-M4"]);
+  // What api.minimax.io/v1/models returned on 2026-10-19, before filtering, plus M4.
+  const live = ["MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2.5",
     "MiniMax-M2.5-highspeed", "MiniMax-M2.1", "MiniMax-M2.1-highspeed", "MiniMax-M2"].filter((id) => !isRetiredMiniMaxId(id));
   assert.deepEqual(providerModelRows(DEFAULT_SETTINGS, "minimax.io", live).map((r) => r.key),
-    ["minimax.io/m3", "minimax.io/m3.1-flash"]);
+    ["minimax.io/m3", "minimax.io/m3.1-flash", "minimax.io/m4"]);
 });
 
 await test("a configured model the live list omits is still offered", () => {

@@ -294,6 +294,7 @@ function applyResolvedModel(target, resolved) {
   target.providerLabel = resolved.providerLabel;
   target.chatTemplate = resolved.chatTemplate;
   target.reasoning = resolved.reasoning;
+  target.reasoningParam = resolved.reasoningParam;
   target.nativeTools = resolved.nativeTools;
   target.vision = resolved.vision;
   target.maxToolIterations = resolved.maxToolIterations;
@@ -1452,7 +1453,11 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
     }
 
     messages.push(msg);
-    session.append({ type: "assistant", message: msg, usage: resp.usage });
+    // Which model wrote this step, and the effort it ran at: a failover or
+    // a vision hop can answer on another model than the session's, and
+    // without this a bad session's log can't say which one it was.
+    const answeredBy = { model: hopModel?.key || model?.key || null, effort: hopModel?.reasoning || null };
+    session.append({ type: "assistant", message: msg, usage: resp.usage, ...answeredBy });
     if (resp.usage) session.addCost(resp.usage);
 
     const calls = msg.tool_calls || [];
@@ -1465,6 +1470,7 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
     const pt = usage.prompt_tokens ?? estimateTokens(messages.slice(0, -1));
     const ct = usage.completion_tokens ?? Math.ceil((msg.content?.length || 0) / 4);
     appendMetrics(session, {
+      ...answeredBy,
       mode: contextMode,
       promptTokens: pt,
       completionTokens: ct,

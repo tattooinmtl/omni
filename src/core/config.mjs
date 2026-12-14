@@ -187,6 +187,9 @@ export const DEFAULT_SETTINGS = {
       // via a `thinking` field, not the simple reasoning_effort string this
       // app's /effort sends — "none" skips sending a param it wouldn't understand.
       reasoningParam: "none",
+      // Each reply's reasoning goes back with it, as MiniMax's tool-use guide
+      // requires (see applyReasoningEcho).
+      echoReasoning: "if-present",
       // Setting the cap on the provider means every minimax.io model gets it
       // (see MINIMAX_MAX_TOOL_ITERATIONS).
       maxToolIterations: MINIMAX_MAX_TOOL_ITERATIONS,
@@ -330,6 +333,24 @@ export const DEFAULT_SETTINGS = {
     // advertises. It replaces MiniMax-M3.1-Flash-Preview. Verified against
     // api.minimax.io on 2026-10-19: chat, tool calls and image input all work, and max_tokens above
     // MINIMAX_MAX_OUTPUT_TOKENS 400s as on the rest of the line.
+    // MiniMax-M4, the multimodal flagship. Per MiniMax's docs (2026-12-12):
+    // 1M context, output up to 262144 with 131072 recommended, served on the
+    // same /v1/chat/completions endpoint. It always reasons; reasoning_effort
+    // defaults to "max" there, and this entry pins it to "medium" whatever
+    // the global /effort says.
+    "minimax.io/m4": {
+      provider: "minimax.io",
+      id: "MiniMax-M4",
+      maxTokens: 131072,
+      contextWindow: 1000000,
+      vision: true,
+      maxToolIterations: MINIMAX_MAX_TOOL_ITERATIONS,
+      reasoning: "medium",
+      reasoningParam: "reasoning_effort",
+      // Its name says nothing to model-choice's name guess (which knows m3
+      // as strong), so it would rank "balanced", below M3.
+      tier: "strong",
+    },
     "minimax.io/m3.1-flash": {
       provider: "minimax.io",
       id: "MiniMax-M3.1-Flash",
@@ -782,7 +803,7 @@ const MINIMAX_SAFE_OUTPUT_TOKENS = 128000;
 // Where a setting that pointed at a removed MiniMax model is sent instead.
 export const MINIMAX_DEFAULT_MODEL = "minimax.io/m3.1-flash";
 
-// minimax.io has two active models: MiniMax-M3 and MiniMax-M3.1-Flash.
+// minimax.io has three active models: MiniMax-M4, MiniMax-M3 and MiniMax-M3.1-Flash.
 // Everything before M3 (M2, M2.1, M2.5, M2.7 and their -highspeed variants)
 // is discontinued, though /v1/models still lists it, and the released
 // M3.1 Flash replaces M3.1-Flash-Preview. All of these are filtered out of
@@ -855,6 +876,8 @@ function migrateMiniMax(settings) {
     if (target !== MINIMAX_DEFAULT_MODEL) models[target] = { ...entry, ...models[target] };
     // A retired id saved under the default's own key must not take it away.
     if (!models[target]) models[target] = { ...DEFAULT_SETTINGS.models[target] };
+    // Nor may a retired id saved under any other shipped key (M4's) take that model away.
+    if (DEFAULT_SETTINGS.models[key]?.provider === MINIMAX_PROVIDER) models[key] = { ...DEFAULT_SETTINGS.models[key] };
     if (settings.defaultModel === key) settings.defaultModel = target;
     if (lastKey === key && key !== target) setLastProvider(target, "minimax migration");
   }
@@ -1136,7 +1159,14 @@ export function resolveModel(settings, modelKey) {
     providerName: m.provider,
     providerLabel: provider.label || m.provider,
     chatTemplate: provider.chatTemplate || null,
-    reasoning: m.reasoning === false ? "off" : (settings.reasoning || "medium"),
+    // A model entry may pin its own effort (`reasoning: "medium"`), which wins
+    // over the global /effort; `true` or unset just follows /effort.
+    reasoning: m.reasoning === false ? "off"
+      : typeof m.reasoning === "string" && m.reasoning ? m.reasoning
+      : (settings.reasoning || "medium"),
+    // And the request field that carries it, when this model takes one its
+    // provider doesn't (MiniMax-M4's reasoning_effort). Unset = the provider's.
+    reasoningParam: m.reasoningParam,
     nativeTools: m.nativeTools !== false && provider.nativeTools !== false,
     // Whether this model can actually see images. Separate from nativeTools:
     // tool-calling support says nothing about vision, and conflating the two
