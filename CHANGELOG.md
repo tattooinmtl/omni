@@ -8,9 +8,20 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.79 — 2026-12-13
+
+- **Shipped:** this PR · — · TattooAI/omni-output-quality-8543e3 · 8affa584-7a29-4151-b934-1b555fa5ff77
+- **MiniMax thinks with its earlier reasoning again, and M4 gets its effort back.** The 3.6.75 revert took these out together with the token-saving work, and answers got noticeably worse: in a Three.js session the model reasoned in a line or two per step, guessed a sword's rotation four times and never checked it. Only these two parts come back; the prompt-cache bookkeeping, Claude `cache_control` and in-place skill bodies stay out.
+  - `minimax.io` sends each reply's reasoning back with it (`echoReasoning: "if-present"`), as MiniMax's tool-use guide requires. A reply without reasoning is sent as it is, never refused.
+  - `minimax.io/m4` ships again with its own effort, `reasoning_effort: "medium"`, whatever `/effort` says; `/effort` names it. M3 and M3.1 Flash still send no effort. The MiniMax default model is unchanged (M3.1 Flash).
+  - A retired id saved under M4's key no longer deletes the shipped M4.
+- **Each step's log record and metrics line name the model that answered it and its effort** (`model`, `effort`). A bad session's log couldn't say which model wrote it.
+- **The Three.js model skill makes the model look before it says done:** run the page, screenshot the part, compare it with the request, and say so when it can't be seen. It also covers pivots and local axes, arm poses that leak into a "rest" angle, porting code the user gives (axis conventions included), and never replacing a whole model file with `write_file`.
+- Tests: `minimax.test.mjs` (M4 ships, its pinned effort, `/effort`, the M4-key migration), `reasoning-stream.test.mjs` (the MiniMax echo), new `step-model.test.mjs`.
+
 ## 3.6.78 — 2026-12-13
 
-- **Shipped:** this PR · — · TattooAI/low-findings · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
+- **Shipped:** [#141](https://github.com/tattooinmtl/omni/pull/141) · 041d6a7 · TattooAI/low-findings · 6d5f6f4d-7c77-407c-80db-09c81cfd5dfe
 - **Low findings of the 3.6.76 audit.**
   - **The OmniBots launcher cache and the web page cache are written safely.** Both used a plain `fs.writeFileSync`, which a crash can leave half-written. They now go through `atomicWriteFileSync`. An unreadable launcher cache was already treated as empty and rewritten; with the safe write it can no longer be left half-written in the first place.
   - **`tests/atomic-write.test.mjs` now checks `extensions/` too.** The three raw writes left there are listed with their reason: screenshots, the script `execute_code` runs, and a temp PDF.
