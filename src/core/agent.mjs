@@ -294,6 +294,7 @@ function applyResolvedModel(target, resolved) {
   target.providerLabel = resolved.providerLabel;
   target.chatTemplate = resolved.chatTemplate;
   target.reasoning = resolved.reasoning;
+  target.reasoningParam = resolved.reasoningParam;
   target.nativeTools = resolved.nativeTools;
   target.vision = resolved.vision;
   target.maxToolIterations = resolved.maxToolIterations;
