@@ -8,6 +8,12 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.80 — 2026-12-14
+
+- **Shipped:** this PR · — · TattooAI/minimax-missing-models-c80860 · 93a914eb-ef9f-4dbd-a99a-eebacc9d0a05
+- **`/provider minimax.io` shows every model MiniMax serves now, not just the three shipped ones.** The card opened on the models saved in `settings.json` and never asked MiniMax, so `DeepSeek-Flash`, which MiniMax's `/v1/models` lists, could not be picked there. It now loads the live list first (saving new models, retired pre-M3 ones still filtered out) and falls back to the saved list when MiniMax can't be reached or returns nothing. Other providers are unchanged.
+- Tests: `provider-card.test.mjs` (a live-only MiniMax model shows up and is saved; the saved list when MiniMax is unreachable).
+
 ## 3.6.79 — 2026-12-13
 
 - **Shipped:** this PR · — · TattooAI/omni-output-quality-8543e3 · 8affa584-7a29-4151-b934-1b555fa5ff77

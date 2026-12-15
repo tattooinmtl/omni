@@ -261,6 +261,45 @@ await ok("/provider on a provider with many models opens on its list, with the c
   assert.equal(await done, "lab/allam-2-7b");
 });
 
+// Reported: /provider minimax.io showed only the three shipped models though
+// MiniMax's /v1/models also lists DeepSeek-Flash. The card opened on the
+// saved list and never asked MiniMax.
+const mmServer = http.createServer((req, res) => {
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify({ data: ["DeepSeek-Flash", "MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7"].map((id) => ({ id, object: "model", owned_by: "minimax" })) }));
+});
+await new Promise((r) => mmServer.listen(0, "127.0.0.1", r));
+
+await ok("/provider minimax.io loads MiniMax's live list, so a model it added since shows up", async () => {
+  const ctx = await newCtx();
+  ctx.settings.providers["minimax.io"] = { ...ctx.settings.providers["minimax.io"], baseUrl: `http://127.0.0.1:${mmServer.address().port}/v1`, apiKey: GOOD };
+  const t = fakeTerminal();
+  const done = openProviderCard(ctx, { provider: "minimax.io", step: "models" }, { input: t.input, out: t.out, size: () => ({ cols: 90, rows: 30 }) });
+  const list = await t.until(/pick a model/);
+  assert.match(list, /DeepSeek-Flash/, "the live-only model is offered");
+  assert.match(list, /MiniMax-M4/);
+  assert.doesNotMatch(list, /MiniMax-M2\.7/, "retired models stay filtered out");
+  assert.match(list, /pick a model \(4\)/);
+  assert.equal(ctx.settings.models["minimax.io/DeepSeek-Flash"]?.id, "DeepSeek-Flash", "and it is saved");
+  t.key("escape"); t.key("escape");
+  assert.equal(await done, null);
+});
+
+await ok("/provider minimax.io still opens on the saved list when MiniMax can't be reached", async () => {
+  const ctx = await newCtx();
+  delete ctx.settings.models["minimax.io/DeepSeek-Flash"];
+  ctx.settings.providers["minimax.io"] = { ...ctx.settings.providers["minimax.io"], baseUrl: "http://127.0.0.1:9/v1", apiKey: GOOD };
+  const t = fakeTerminal();
+  const done = openProviderCard(ctx, { provider: "minimax.io", step: "models" }, { input: t.input, out: t.out, size: () => ({ cols: 90, rows: 30 }) });
+  const list = await t.until(/pick a model/);
+  assert.match(list, /MiniMax-M4/);
+  assert.match(list, /MiniMax-M3\.1-Flash/);
+  assert.doesNotMatch(list, /DeepSeek-Flash/);
+  t.key("escape"); t.key("escape");
+  assert.equal(await done, null);
+});
+mmServer.close();
+
 await ok("Ctrl+C while the list loads closes the card and nothing is drawn after", async () => {
   const ctx = await newCtx();
   const t = fakeTerminal();

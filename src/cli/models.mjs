@@ -1092,6 +1092,20 @@ export async function testModelFromCard(ctx, model, { probe = probeModel } = {})
   return { ok: false, message: `${model.id} did not answer (${r.status}): ${String(r.message || "").slice(0, 240)} — pick another model` };
 }
 
+// The list the card opens on for /provider <name>. minimax.io loads its live
+// /models list first: MiniMax adds models (DeepSeek-Flash) that settings.json
+// never saw, and the saved list alone hid them. If the list can't be loaded
+// (offline, key refused, nothing returned), the saved models are shown.
+async function startModelRows(ctx, provKey) {
+  if (provKey === MINIMAX_PROVIDER) {
+    try {
+      const rows = await fetchModelsForProvider(ctx, provKey, { save: true, silent: true });
+      if (rows?.length) return providerCardModels(ctx, provKey, rows);
+    } catch { /* fall back to the saved list */ }
+  }
+  return providerCardModels(ctx, provKey);
+}
+
 // Open the card. start: { provider, step: "models"|"form" } opens it on one
 // provider. Returns the chosen model key, or null when closed. io is for
 // tests: { input, out, size, probe }.
@@ -1103,7 +1117,7 @@ export async function openProviderCard(ctx, start = null, io = {}) {
   if (start?.provider) {
     const row = providerCardRow(ctx.settings, start.provider);
     startState = start.step === "models"
-      ? { models: { provider: row, rows: providerCardModels(ctx, start.provider) } }
+      ? { models: { provider: row, rows: await startModelRows(ctx, start.provider) } }
       : { form: row };
   }
   const state = createCardState({ rows: providerCardRows(ctx.settings), start: startState });
