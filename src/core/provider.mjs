@@ -9,7 +9,7 @@
 // Sends stream:true, parses the SSE response, calls onToken for each text delta,
 // and returns { message, finishReason, usage } once the stream ends.
 import { providerKeyEnvVar } from "./env-keys.mjs";
-import { applyRequestExtras } from "../local/request-extras.mjs";
+import { applyRequestExtras, normalizeBaseUrl } from "../local/request-extras.mjs";
 import { recordRateLimits, noteRefusal } from "./rate-limits.mjs";
 import { ANTHROPIC_VERSION, buildAnthropicBody, readAnthropicStream } from "./provider-anthropic.mjs";
 import { buildResponsesBody, readResponsesStream } from "./provider-responses.mjs";
@@ -189,6 +189,33 @@ export function applyReasoningEcho(messages = [], provider) {
   });
 }
 
+// Provider-specific reasoning state a reply carries: OpenRouter's
+// `reasoning_details` (the signed thinking of Claude, Gemini and others, which
+// has to come back on the next request for the model to keep it across a tool
+// loop) and Gemini's `extra_content` on a tool call (its thought signature;
+// Gemini 3 rejects a follow-up whose function calls lost theirs). Both go back
+// only to the endpoint that produced them, which consumeStream's caller
+// records as `reasoning_origin`: another provider gets neither field, since a
+// strict validator can reject what it doesn't know. `reasoning_origin` itself
+// never leaves Omni.
+export function applyReasoningOrigin(messages = [], provider) {
+  const here = normalizeBaseUrl(provider?.baseUrl);
+  return messages.map((m) => {
+    if (!m || m.role !== "assistant" || m.reasoning_origin === undefined) return m;
+    const { reasoning_origin, ...rest } = m;
+    if (reasoning_origin === here) return rest;
+    delete rest.reasoning_details;
+    if (Array.isArray(rest.tool_calls)) {
+      rest.tool_calls = rest.tool_calls.map((tc) => {
+        if (!tc || tc.extra_content === undefined) return tc;
+        const { extra_content, ...call } = tc;
+        return call;
+      });
+    }
+    return rest;
+  });
+}
+
 // The harness adds system messages mid-conversation: skill bodies (/<skill>,
 // invoke_skill, /expand-skill), goal directives, compaction notes. Plenty of
 // providers only accept system content at the top — MiniMax 400s with
@@ -221,10 +248,10 @@ export function buildChatBody({ model, messages, tools }) {
   const wire = hoistSystemMessages(messages);
   const body = {
     model: model.id,
-    messages: applyReasoningEcho(
+    messages: applyReasoningOrigin(applyReasoningEcho(
       nativeTools ? sanitizeForNativeTools(repairToolPairing(wire)) : flattenToolMessages(wire),
       model.provider,
-    ),
+    ), model.provider),
     max_tokens: model.maxTokens,
     temperature: 0.2,
     stream: true,
@@ -382,7 +409,13 @@ export async function chatStream({ model, messages, tools, signal, onToken, onTo
   const url = base + "/chat/completions";
   const body = buildChatBody({ model, messages, tools });
   const res = guardIdle(await postWithTokenCap(url, model, body, { signal, onTokenCap, timeoutMs }), model);
-  return await consumeStream(res, onToken);
+  const out = await consumeStream(res, onToken);
+  // Where this reply's reasoning state may be sent back to (applyReasoningOrigin).
+  const m = out.message;
+  if (m.reasoning_details || m.tool_calls?.some((tc) => tc.extra_content !== undefined)) {
+    m.reasoning_origin = normalizeBaseUrl(model.provider?.baseUrl);
+  }
+  return out;
 }
 
 // Template-based path: the prompt is already rendered by Jinja2.
@@ -621,6 +654,26 @@ async function consumeCompletionStream(res, onToken) {
   return { message: { role: "assistant", content }, finishReason, usage };
 }
 
+// Fold streamed reasoning_details pieces into `into`. Pieces of one entry
+// share its `index` (or, without one, follow it with the same type and no
+// new id): their text, summary and data strings are joined and their other
+// fields (signature, format, id) kept.
+export function mergeReasoningDetails(into, pieces) {
+  for (const piece of pieces) {
+    if (!piece || typeof piece !== "object") continue;
+    const last = into[into.length - 1];
+    const same = Number.isInteger(piece.index)
+      ? into.find((d) => d.index === piece.index)
+      : last && last.index === undefined && last.type === piece.type && (!piece.id || piece.id === last.id) ? last : null;
+    if (!same) { into.push({ ...piece }); continue; }
+    for (const [k, v] of Object.entries(piece)) {
+      if ((k === "text" || k === "summary" || k === "data") && typeof v === "string" && typeof same[k] === "string") same[k] += v;
+      else if (v !== undefined && v !== null) same[k] = v;
+    }
+  }
+  return into;
+}
+
 // Parse an OpenAI SSE stream into a single message + usage object.
 // Calls onToken(textDelta) for each content chunk as it arrives.
 async function consumeStream(res, onToken) {
@@ -631,6 +684,10 @@ async function consumeStream(res, onToken) {
   // echoes reasoning back needs (see applyReasoningEcho).
   let reasoning = "";
   const toolCallsMap = new Map(); // index -> { id, name, arguments }
+  // OpenRouter's reasoning_details, merged by index: a streamed entry arrives
+  // in pieces (text deltas, then its signature), and two entries must not be
+  // run together.
+  const details = [];
   let finishReason = null;
   let usage = null;
   let inReasoning = false;
@@ -672,11 +729,15 @@ async function consumeStream(res, onToken) {
       // Reasoning sent in its own field (MiniMax-M3.1-Flash, DeepSeek) rather
       // than as <think> tags in content. Wrapped in tags here so the think
       // splitter, /thinking last and the history strip treat it like M3's.
-      if (delta && delta.reasoning_content) {
-        reasoning += delta.reasoning_content;
-        emit((inReasoning ? "" : "<think>") + delta.reasoning_content);
+      // OpenRouter (and vLLM) name the field `reasoning`; a provider that
+      // sends both carries the same text in each, so one is read.
+      const thought = delta && (delta.reasoning_content || (typeof delta.reasoning === "string" ? delta.reasoning : ""));
+      if (thought) {
+        reasoning += thought;
+        emit((inReasoning ? "" : "<think>") + thought);
         inReasoning = true;
       }
+      if (delta && Array.isArray(delta.reasoning_details)) mergeReasoningDetails(details, delta.reasoning_details);
 
       // Content delta — stream to terminal immediately
       if (delta && delta.content) {
@@ -698,6 +759,12 @@ async function consumeStream(res, onToken) {
           }
           const entry = toolCallsMap.get(idx);
           if (tc.id) entry.id = tc.id;
+          // Gemini's thought signature (extra_content.google.thought_signature).
+          if (tc.extra_content && typeof tc.extra_content === "object") {
+            const prev = entry.extra_content || {};
+            entry.extra_content = { ...prev, ...tc.extra_content };
+            if (prev.google && tc.extra_content.google) entry.extra_content.google = { ...prev.google, ...tc.extra_content.google };
+          }
           if (tc.function) {
             if (tc.function.name && !entry.function.name) entry.function.name = tc.function.name;
             if (tc.function.arguments) entry.function.arguments += tc.function.arguments;
@@ -728,6 +795,7 @@ async function consumeStream(res, onToken) {
   // ("Missing required parameter: messages[N].reasoning_content"), so the
   // harness has to be able to send it back (see applyReasoningEcho).
   if (reasoning) message.reasoning_content = reasoning;
+  if (details.length) message.reasoning_details = details;
 
   return {
     message,
