@@ -107,6 +107,17 @@ const READY_TIMEOUT_MS = 10_000;
 // (start a navigation, run its handlers) before the snapshot. The snapshot
 // itself then waits for a page that is still loading (READY_TIMEOUT_MS).
 const ACTION_SETTLE_MS = 400;
+// Starting the browser: how long to wait for its devtools port and endpoint,
+// how often to look, and how long one endpoint probe may take.
+const LAUNCH_TIMEOUT_MS = 10_000;
+const LAUNCH_POLL_MS = 100;
+const DEVTOOLS_PROBE_TIMEOUT_MS = 2000;
+// After killing the browser: time for it to release its devtools port and profile folder.
+const PORT_RELEASE_MS = 300;
+// A link to a file "fails" with ERR_ABORTED: time for the download to register.
+const DOWNLOAD_START_MS = 500;
+// After answering a dialog: time for the page to carry on.
+const DIALOG_SETTLE_MS = 150;
 const clipText = (s, n) => {
   s = String(s ?? "").replace(/\s+/g, " ").trim();
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
@@ -521,8 +532,7 @@ class BrowserSession {
     this.mode = null;
     this._pendingEvents.clear();
     this._resetTabs();
-    // Let the killed process release its devtools port and profile dir.
-    await sleep(300);
+    await sleep(PORT_RELEASE_MS);
   }
 
   async _launch({ sandbox, gpu }) {
@@ -560,17 +570,17 @@ class BrowserSession {
     child.on("error", (e) => { if (this.proc !== child) return; this.proc = null; this._failAll(`browser spawn error: ${e.message}`); });
     this.proc.stderr.on("data", () => { /* swallow — errors come back as JSON-RPC errors */ });
 
-    // Wait for the browser to report its port, then /json/version (up to ~10s).
-    const deadline = Date.now() + 10000;
+    // Wait for the browser to report its port, then /json/version.
+    const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
     let version = null;
     while (Date.now() < deadline) {
       try {
         if (!this.port) this.port = readDevToolsPort(userDataDir)?.port || null;
-        if (!this.port) { await sleep(100); continue; }
-        const r = await fetch(`http://127.0.0.1:${this.port}/json/version`, { signal: AbortSignal.timeout(2000) });
+        if (!this.port) { await sleep(LAUNCH_POLL_MS); continue; }
+        const r = await fetch(`http://127.0.0.1:${this.port}/json/version`, { signal: AbortSignal.timeout(DEVTOOLS_PROBE_TIMEOUT_MS) });
         if (r.ok) { version = await r.json(); break; }
       } catch { /* not ready yet */ }
-      await sleep(100);
+      await sleep(LAUNCH_POLL_MS);
     }
     if (!version) throw new Error("browser started but devtools endpoint not reachable");
     this.browserWsUrl = version.webSocketDebuggerUrl || null;
@@ -711,7 +721,7 @@ class BrowserSession {
       targetId: info.targetId, sessionId, url: info.url || "", title: info.title || "",
       seq: ++this._tabSeq, ours: this._creatingTab > 0 || !this.current,
       hidden: /^(edge|chrome|devtools):/i.test(info.url || ""),
-      console: [], network: [], requests: new Map(), inflight: new Set(), lastNetwork: Date.now(), dialog: null,
+      console: [], network: [], requests: new Map(), inflight: new Set(), lastNetwork: Date.now(), dialog: null, commits: 0,
     };
     this.tabs.set(tab.targetId, tab);
     this.bySession.set(sessionId, tab);
@@ -896,6 +906,8 @@ class BrowserSession {
         const f = params.frame;
         if (!f || f.parentId) return;
         tab.url = f.url;
+        // Counted so navigate() can tell its own page from the one before it.
+        tab.commits = (tab.commits || 0) + 1;
         // A new document: the console and network logs start over (an SPA's
         // route changes are same-document and keep them). The new page's own
         // document request came before this event and stays. Requests of the
@@ -1059,6 +1071,8 @@ class BrowserSession {
     if (this.connected && !hostAllowed(url, this.connected.allow)) throw notAllowedError(url, this.connected.allow);
     await this._spawn();
     const tab = this.current;
+    const deadline = Date.now() + timeoutMs;
+    const commitsBefore = tab.commits || 0;
     const load = this._waitForLoad(waitUntil, timeoutMs);
     let nav;
     try { nav = await this._send("Page.navigate", { url }, { timeoutMs }); }
@@ -1067,7 +1081,7 @@ class BrowserSession {
       load.cancel();
       // A link to a file "fails" with ERR_ABORTED: the browser is downloading it.
       if (/ERR_ABORTED/.test(nav.errorText)) {
-        await sleep(500);
+        await sleep(DOWNLOAD_START_MS);
         const d = [...this.downloads.values()].find((x) => x.url === url);
         if (d) return { url, title: tab.title, download: d.state === "completed" ? path.relative(process.cwd(), d.path) : "in progress" };
       }
@@ -1075,7 +1089,19 @@ class BrowserSession {
     }
     // A same-document navigation (only the #hash changed) fires no load event.
     if (nav && !nav.loaderId && !nav._dialogOpened) load.cancel();
-    else await load.promise;
+    else {
+      await load.promise;
+      // Page.loadEventFired carries no page id, so a page still loading when
+      // this navigation began could fire it late and end the wait before the
+      // new page is there. Not reproduced (two tries, 2026-12-16; CI's snap()
+      // crash turned out to be reading right after a click), so this is a
+      // safeguard: wait for a document committed after this navigation began
+      // (a redirect's counts too) to finish loading. Usually already true.
+      // Only for "load": domcontentloaded/networkidle ask for less.
+      if (waitUntil === "load" && !nav?._dialogOpened) {
+        await this._waitForPage(deadline, (st) => (tab.commits || 0) > commitsBefore && st.ready === "complete");
+      }
+    }
     if (this.connected && !hostAllowed(tab.url, this.connected.allow)) {
       throw new Error(`${url} led to ${tab.url}. ${notAllowedError(tab.url, this.connected.allow).message}`);
     }
@@ -1095,13 +1121,8 @@ class BrowserSession {
     await this._send("Page.navigateToHistoryEntry", { entryId: entry.id });
     // Back/forward cache restores and same-document entries fire no load
     // event, so wait until the tab shows the entry and has finished loading.
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline && !tab.dialog) {
-      if (this.connected && !hostAllowed(tab.url, this.connected.allow)) break;
-      const st = await this.evaluate("({ href: location.href, ready: document.readyState, title: document.title })").catch(() => null);
-      if (st && st.href === entry.url && st.ready === "complete") { tab.title = st.title; break; }
-      await sleep(100);
-    }
+    const st = await this._waitForPage(Date.now() + timeoutMs, (p) => p.href === entry.url && p.ready === "complete");
+    if (st) tab.title = st.title;
     return { url: tab.url, title: this._title(tab) };
   }
 
@@ -1466,7 +1487,7 @@ class BrowserSession {
     if (d.type === "prompt" && accept && text !== undefined && text !== null) params.promptText = String(text);
     await this._send("Page.handleJavaScriptDialog", params, { sessionId: tab.sessionId });
     tab.dialog = null;
-    await sleep(150); // let the page carry on
+    await sleep(DIALOG_SETTLE_MS);
     return {
       answered: d.type, message: d.message, accepted: accept,
       ...(params.promptText !== undefined ? { text: params.promptText } : {}),
