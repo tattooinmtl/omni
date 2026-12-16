@@ -238,7 +238,11 @@ function startCallbackServer(expectedState) {
     let settle;
     const result = new Promise((res, rej) => { settle = { res, rej }; });
     const server = http.createServer((req, res) => {
-      const u = new URL(req.url, "http://127.0.0.1");
+      // A request target that isn't a path ("//[", from a scanner or a
+      // broken client) made new URL throw inside the handler, which took
+      // Omni down: it gets a 400 instead.
+      let u;
+      try { u = new URL(req.url, "http://127.0.0.1"); } catch { res.writeHead(400).end(); return; }
       if (u.pathname !== "/callback") { res.writeHead(404).end(); return; }
       const err = u.searchParams.get("error");
       const code = u.searchParams.get("code");

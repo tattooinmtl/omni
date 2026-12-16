@@ -361,6 +361,19 @@ export async function main(args) {
   // button; the OS kills the process a few seconds later regardless, so tear
   // down now (neural view, MCP servers, sidecars) instead of being cut off.
   process.on("SIGHUP", () => { saveOnExit(); stopBackgroundChildren(); process.exit(129); });
+  // The terminal can go away without a SIGHUP (a console host that exits, a
+  // closed pipe): the next write fails with EPIPE or EIO, and with no handler
+  // that error crashed Omni without its cleanup. Same cleanup as SIGHUP,
+  // without writing to the terminal again. Any other stream error is left
+  // alone, as before.
+  const terminalGone = (e) => {
+    if (e?.code !== "EPIPE" && e?.code !== "EIO") throw e;
+    saveOnExit();
+    stopBackgroundChildren();
+    process.exit(129);
+  };
+  process.stdout.on("error", terminalGone);
+  process.stderr.on("error", terminalGone);
 
   // The mutable CLI context shared by the REPL and every command handler.
   const ctx = {
