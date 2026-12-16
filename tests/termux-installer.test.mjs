@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { installerSource } from "./_installer-source.mjs";
 
 const root = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([a-zA-Z]:)/, "$1")), "..");
 let pass = 0, fail = 0;
@@ -122,11 +123,11 @@ await ok("no Node at all: the message says pkg install nodejs-lts", () => {
 
 await ok("a full install puts the launcher in $PREFIX/bin with a #! inside $PREFIX", () => {
   if (spawnSync("git", ["--version"]).status !== 0) return;
-  const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+  const src = installerSource(root, tmp);
   // The Node the fake pkg "installed" in the test above, not the v18 one.
   const r = run(["--no-deps"], {
     path: [fake, installed, path.join(prefix, "bin")],
-    extraEnv: { OMNI_REPO_URL: fwd(root), OMNI_BRANCH: branch },
+    extraEnv: { OMNI_REPO_URL: fwd(src.url), OMNI_BRANCH: src.branch },
   });
   assert.equal(r.code, 0, r.out);
   const launcher = fs.readFileSync(path.join(prefix, "bin", "omni"), "utf8");
@@ -138,11 +139,10 @@ await ok("a full install puts the launcher in $PREFIX/bin with a #! inside $PREF
   assert.match(r.out, /Created .*\/models\. Drop \.gguf files here/);
 });
 
-const branchName = () => spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
-const fullRun = (args) => run(["--no-deps", ...args], {
+const fullRun = (args) => { const src = installerSource(root, tmp); return run(["--no-deps", ...args], {
   path: [fake, installed, path.join(prefix, "bin")],
-  extraEnv: { OMNI_REPO_URL: fwd(root), OMNI_BRANCH: branchName() },
-});
+  extraEnv: { OMNI_REPO_URL: fwd(src.url), OMNI_BRANCH: src.branch },
+}); };
 
 await ok("--llama on Termux installs llama-cpp with pkg; --with-runtime says pkg has the tools; --models-dir is made", () => {
   if (spawnSync("git", ["--version"]).status !== 0) return;
