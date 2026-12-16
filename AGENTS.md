@@ -11,9 +11,10 @@ says otherwise, finish every change by landing it on `main`.
 **Before you start, check that `main` is green.** Run
 `gh run list --repo tattooinmtl/omni --workflow test.yml --branch main --limit 1`.
 If the last run failed, fixing it comes first, in its own PR, before your
-own change. Merges don't wait for CI (step 6), so this is how a red check
-gets its follow-up: the next session finds it. (From 3.6.62 to 3.6.71 nobody
-looked, and ten PRs merged over one failing test.)
+own change. Merges wait for the PR's CI (step 6), but `main` can still go
+red (a flaky test, or a failure that only shows after the merge), and this
+is how it gets its follow-up: the next session finds it. (From 3.6.62 to
+3.6.71 nobody looked, and ten PRs merged over one failing test.)
 
 1. **Get the latest `main` first.** `git fetch origin`, then bring
    `origin/main` into your branch (rebase or merge) before testing, so the
@@ -35,14 +36,35 @@ looked, and ten PRs merged over one failing test.)
 4. **Add an entry to [CHANGELOG.md](CHANGELOG.md)** for that version in the
    same PR (see below). No change reaches `main` without one.
 5. Commit and push to a branch.
-6. Open a PR into `main` and **merge it right away**. Don't wait for the
-   GitHub checks (GitGuardian, Sourcery, CI): the green local suite from
-   step 2 is the gate. Don't turn on auto-merge or poll the checks either,
-   just merge. If a check fails after the merge, fix it in a follow-up PR.
+6. Open a PR into `main` and turn on auto-merge for it:
+   `gh pr merge <number> --auto --merge`. `main` is protected (since
+   3.6.85): both CI test jobs, `test (20)` and `test (24)`, must pass, and
+   GitHub then merges the PR by itself. Never leave the merge to the user:
+   they won't remember to do it. Don't poll the checks.
+   - **CI fails:** if the only failures are ones the user has waived (below),
+     merge it with the admin override, `gh pr merge <number> --admin --merge`,
+     and report what the waived test printed. Any other failure blocks: fix
+     it on the branch and push; auto-merge waits for the new run.
+   - (Until 3.6.84 this step said to merge right away without waiting; PR
+     #147 merged before its CI had even run.)
 
 Pushing and merging on this repo (`tattooinmtl/omni`) is pre-authorized, so do
-it without stopping to ask. Ask only when the local suite fails, the merge
-conflicts, or the change is something the user did not request.
+it without stopping to ask. Ask only when the local suite fails, CI fails with
+something you can't fix, the merge conflicts, or the change is something the
+user did not request.
+
+### CI failures the user has waived
+
+These don't block a merge in step 6. Still read their output and report it.
+Anything not listed here blocks.
+
+- `router-bridge.test.mjs`, "service.py round-trips non-ASCII text", failing
+  with `no response in 15000ms` on the first reply (waived 2026-12-16). Seen
+  once in 28 CI jobs (Windows, Node 24), never locally; the cause is unknown.
+  The test prints `DIAG` lines when it happens (whether the Python process
+  was running, when it started, when the late reply came): put what they show
+  in the PR or the changelog, so the cause can be found. Any other
+  router-bridge failure blocks.
 
 ## The changelog is the record of what shipped
 

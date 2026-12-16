@@ -41,28 +41,64 @@ if (!PY) {
   process.exit(0);
 }
 
+// How long a test waits for one reply.
+const RESPONSE_TIMEOUT_MS = 15000;
+
 // A tiny newline-JSON client, same shape as the real callers use.
+//
+// Diagnostics (2026-12-16): once in 28 CI jobs (Windows, Node 24) the first
+// reply from service.py didn't come within RESPONSE_TIMEOUT_MS, stderr empty,
+// and every later reply was fine. It never happens locally (first reply in
+// ~100 ms) and the cause is unknown. So a timeout now says what the process
+// was doing, and a reply that turns up after its timeout is logged with when
+// it came (it belongs to the timed-out request: the servers answer in order).
+// The next failure in CI shows whether Python was slow to start, stuck, or
+// gone.
 function startServer(script, env = {}) {
+  const startedAt = Date.now();
+  let spawnedAt = null;
   const proc = spawn(PY, [script], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
+  proc.once("spawn", () => { spawnedAt = Date.now(); });
+  const since = (t) => `${Date.now() - t}ms`;
   const lines = [];
   const waiters = [];
+  const late = []; // timed-out requests, oldest first: { timedOutAt }
   createInterface({ input: proc.stdout }).on("line", (l) => {
+    if (late.length) {
+      const { timedOutAt } = late.shift();
+      console.log(`    DIAG ${path.basename(script)}: the late reply came ${since(timedOutAt)} after its timeout, ${since(startedAt)} after spawn(): ${l.slice(0, 160)}`);
+      return;
+    }
     if (waiters.length) waiters.shift()(l);
     else lines.push(l);
   });
   let stderr = "";
   proc.stderr.on("data", (d) => { stderr += d; });
+  const state = () => {
+    const life = proc.exitCode !== null || proc.signalCode !== null ? `exited (code ${proc.exitCode}, signal ${proc.signalCode})` : "still running";
+    const start = spawnedAt === null ? "never reported spawn" : `spawned ${spawnedAt - startedAt}ms after spawn()`;
+    return `process ${life}, pid ${proc.pid ?? "none"}, ${start}, ${since(startedAt)} since spawn()`;
+  };
   return {
     proc,
     send(obj) { proc.stdin.write(JSON.stringify(obj) + "\n"); },
-    next(timeoutMs = 15000) {
+    next(timeoutMs = RESPONSE_TIMEOUT_MS) {
       if (lines.length) return Promise.resolve(JSON.parse(lines.shift()));
       return new Promise((resolve, reject) => {
-        const t = setTimeout(() => reject(new Error(`no response in ${timeoutMs}ms; stderr: ${stderr.trim() || "(empty)"}`)), timeoutMs);
-        waiters.push((l) => { clearTimeout(t); resolve(JSON.parse(l)); });
+        const waiter = (l) => { clearTimeout(t); resolve(JSON.parse(l)); };
+        const t = setTimeout(() => {
+          const i = waiters.indexOf(waiter);
+          if (i >= 0) waiters.splice(i, 1);
+          late.push({ timedOutAt: Date.now() });
+          reject(new Error(`no response in ${timeoutMs}ms (${state()}); stderr: ${stderr.trim() || "(empty)"}`));
+        }, timeoutMs);
+        waiters.push(waiter);
       });
     },
-    stop() { try { proc.kill(); } catch { /* gone */ } },
+    stop() {
+      if (late.length) console.log(`    DIAG ${path.basename(script)}: ${late.length} timed-out request(s) never got a reply (${state()})`);
+      try { proc.kill(); } catch { /* gone */ }
+    },
   };
 }
 

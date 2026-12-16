@@ -13,6 +13,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { installerSource } from "./_installer-source.mjs";
 
 const root = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([a-zA-Z]:)/, "$1")), "..");
 let pass = 0, fail = 0;
@@ -143,14 +144,14 @@ await ok("run again with everything in place: nothing is installed", () => {
 });
 
 await ok("a full install with that private Node writes a launcher that runs it", () => {
-  const git = (a) => spawnSync("git", a, { cwd: root, encoding: "utf8" }).stdout.trim();
   if (spawnSync("git", ["--version"]).status !== 0) return;
+  const src = installerSource(root, tmp);
   const r = spawnSync(bash, ["-c", 'PATH="$OMNI_TEST_PATH:$PATH" exec bash "$0" "$@"', fwd(path.join(root, "install", "install.sh")), "--no-deps"], {
     encoding: "utf8", timeout: 300_000,
     env: {
       ...process.env, OMNI_TEST_PATH: front([fake, installed, oldNode]), HOME: fwd(path.join(tmp, "home")),
       OMNI_NODE_DIR: posix(nodeDir), OMNI_BIN_DIR: posix(bin), OMNI_INSTALL_DIR: posix(path.join(tmp, "home", ".omni")),
-      OMNI_REPO_URL: fwd(root), OMNI_BRANCH: git(["rev-parse", "--abbrev-ref", "HEAD"]),
+      OMNI_REPO_URL: fwd(src.url), OMNI_BRANCH: src.branch,
     },
   });
   const out = `${r.stdout}\n${r.stderr}`;

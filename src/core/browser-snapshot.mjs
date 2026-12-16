@@ -307,7 +307,9 @@ function snapshotInPage(opts) {
     root = document.querySelector(opts.selector);
     if (!root) return { error: `no element matches selector: ${opts.selector}` };
   }
-  walk(root, 0);
+  // A document that has just committed can have no root element yet: then
+  // it has no content to show, not an error.
+  if (root) walk(root, 0);
   // A scoped snapshot adds its refs to the ones already handed out.
   if (scoped) for (const [k, v] of prevRefs) if (!refs.has(k)) refs.set(k, v);
   window.__omniRefs = refs;
