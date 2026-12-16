@@ -991,7 +991,7 @@ Shift+Tab cycles the mode; the prompt box shows which one is on.
 | `default` | your `/perm` settings, exactly as they are |
 | `accept-edits` | file edits run without asking; shell commands still follow your settings |
 | `plan` | read-only: the agent investigates, then shows you a plan to approve |
-| `auto` | `/yolo`: nothing asks, except deleting or removing something (`/mode auto` confirms first, `/yolo` doesn't; `/yolo off` goes back to default) |
+| `auto` | `/yolo`: nothing asks, except deleting or removing something and other high-risk commands (registry, services, scheduled tasks, Defender, firewall, boot config, shutdown, force-push) (`/mode auto` confirms first, `/yolo` doesn't; `/yolo off` goes back to default) |
 
 High-risk shell commands include recursive deletes, Registry, firewall and
 boot changes, scheduled tasks and services, and writing into Omni's own

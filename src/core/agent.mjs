@@ -980,20 +980,22 @@ export async function checkPermission(name, summary, permissions, confirmTool, a
 // bypass of the human gate.
 // Exported for testing (tests/agent-risk-gate.test.mjs).
 //
-// Auto mode (/yolo) narrows this to deletes: a command that deletes or
-// removes something (isDeleteCommand) still asks, even a single file; every
-// other high-risk command runs without asking.
+// Auto mode (/yolo) asks a little more than default, never less: every
+// high-risk command still asks (registry, services, scheduled tasks,
+// execution policy, Defender, firewall, boot config, shutdown, writes into
+// Omni's own install), and so does any delete (isDeleteCommand), even a
+// single file. Turning /yolo on at this question doesn't answer it.
 export async function checkCommandRisk(name, args, confirmTool) {
   if (name !== "run_shell" && name !== "run_test" && name !== "start_process") return null;
   const risk = commandRisk(args?.command);
   const auto = getPermissionMode() === "auto";
   if (auto) {
-    if (!risk.destructive) return risk.level === "blocked" ? { allowed: true, approvedUnsafe: true } : null;
+    if (risk.level !== "blocked" && !risk.destructive) return null;
   } else if (risk.level !== "blocked") return null;
   if (!confirmTool) {
     return { allowed: false, message: `DENIED: this command ${risk.reason}, which requires interactive confirmation, but this session is non-interactive.` };
   }
-  const answer = String((await confirmTool(name, `⚠ ${risk.level === "blocked" ? "HIGH RISK" : "DELETE"} — ${risk.reason}`, { gate: "risk", autoOk: !risk.destructive })) || "").trim().toLowerCase();
+  const answer = String((await confirmTool(name, `⚠ ${risk.level === "blocked" ? "HIGH RISK" : "DELETE"} — ${risk.reason}`, { gate: "risk", autoOk: false })) || "").trim().toLowerCase();
   if (answer === "y" || answer === "yes" || answer === "a" || answer === "always") {
     return { allowed: true, approvedUnsafe: true };
   }

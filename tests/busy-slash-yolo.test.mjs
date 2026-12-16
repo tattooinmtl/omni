@@ -8,6 +8,10 @@
 // Now mode switches and read-only commands run mid-turn, skills go into the
 // running turn, and auto mode (/yolo) asks only before deleting or removing
 // something.
+// Since 3.6.84 auto mode also asks before every high-risk command again
+// (registry, services, scheduled tasks, execution policy, Defender, firewall,
+// boot config, shutdown, force-push, writes into Omni's folder). create_tool
+// and "ask" tools still run without asking.
 //
 // Run: node tests/busy-slash-yolo.test.mjs
 
@@ -123,12 +127,20 @@ await test("git commands that throw away work or overwrite the remote are high r
 
 const never = async () => { throw new Error("asked, but should not have"); };
 
-await test("auto mode: a high-risk command that deletes nothing runs without asking", async () => {
+await test("auto mode: a high-risk command that deletes nothing still asks, and /yolo at that question doesn't answer it", async () => {
   setPermissionMode("auto");
-  for (const cmd of ["reg add HKCU\\Software\\X /v a /d b", "schtasks /create /tn x /tr y", "shutdown /r /t 0"]) {
-    const r = await checkCommandRisk("run_shell", { command: cmd }, never);
-    assert.deepEqual(r, { allowed: true, approvedUnsafe: true }, cmd);
+  for (const cmd of [
+    "reg add HKCU\\Software\\X /v a /d b", "schtasks /create /tn x /tr y", "sc create svc binPath= x", "Set-ExecutionPolicy Bypass",
+    "Set-MpPreference -DisableRealtimeMonitoring $true", "netsh advfirewall set allprofiles state off", "bcdedit /set x", "shutdown /r /t 0",
+    "git push --force",
+  ]) {
+    let info = null;
+    const r = await checkCommandRisk("run_shell", { command: cmd }, async (_n, _s, i) => { info = i; return "n"; });
+    assert.equal(r.allowed, false, cmd);
+    assert.equal(info?.autoOk, false, `${cmd}: switching to /yolo must not approve a high-risk command`);
   }
+  assert.deepEqual(await checkCommandRisk("run_shell", { command: "reg add HKCU\\X" }, async () => "y"), { allowed: true, approvedUnsafe: true });
+  assert.equal((await checkCommandRisk("run_shell", { command: "reg add HKCU\\X" }, null)).allowed, false, "headless auto still refuses");
   assert.equal(await checkCommandRisk("run_shell", { command: "npm test" }, never), null);
 });
 
