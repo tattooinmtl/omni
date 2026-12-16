@@ -98,6 +98,15 @@ const MAX_SESSIONS = 4;
 const SESSION_NAME = /^[A-Za-z0-9_-]{1,32}$/;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// How often a wait re-checks the page (page readers, browser_wait).
+const PAGE_POLL_MS = 100;
+// How long a page reader or element lookup waits for a page that is still
+// loading (just committed, its HTML still arriving) before reading it anyway.
+const READY_TIMEOUT_MS = 10_000;
+// After click/type/press/scroll with snapshot:true: time for the page to react
+// (start a navigation, run its handlers) before the snapshot. The snapshot
+// itself then waits for a page that is still loading (READY_TIMEOUT_MS).
+const ACTION_SETTLE_MS = 400;
 const clipText = (s, n) => {
   s = String(s ?? "").replace(/\s+/g, " ").trim();
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
@@ -1099,7 +1108,7 @@ class BrowserSession {
   // The page as role/name lines with refs for everything actionable.
   async snapshot({ ref = null, selector = null, interactiveOnly = false, maxChars = 12000, maxNodes = 600 } = {}) {
     await this._spawn();
-    const res = await this.evaluate(snapshotExpression({ rootRef: ref, selector, interactiveOnly, maxNodes }));
+    const res = await this._read(snapshotExpression({ rootRef: ref, selector, interactiveOnly, maxNodes }));
     if (!res || res.error) throw new Error(res?.error || "snapshot failed");
     let text = res.snapshot || "(the page has no visible content yet)";
     const cap = Math.max(1000, Number(maxChars) || 12000);
@@ -1117,7 +1126,7 @@ class BrowserSession {
 
   // Center of a ref or selector in viewport coordinates (scrolled into view).
   async _locate({ ref, selector }) {
-    const res = await this.evaluate(locateExpression({ ref, selector }));
+    const res = await this._read(locateExpression({ ref, selector }));
     if (!res || res.error) throw new Error(res?.error || "element not found");
     return res;
   }
@@ -1163,7 +1172,7 @@ class BrowserSession {
       ? resolveContained(outPath, { roots: [process.cwd(), IMAGE_CACHE, os.tmpdir()] })
       : path.join(IMAGE_CACHE, `omni-screenshot-${Date.now()}.png`);
     await fs.mkdir(path.dirname(file), { recursive: true });
-    await this._spawn();
+    await this._whenParsed();
     let clip = null;
     let beyond = false;
     let what = "the viewport";
@@ -1213,11 +1222,45 @@ class BrowserSession {
     return result.result?.value;
   }
 
+  // Poll the current tab's page until accept({ href, ready, title }) says it
+  // is there, the deadline passes, a dialog opens, or (in the user's own
+  // browser) the tab leaves the allowed sites. → the accepted state, or null.
+  // Never throws: the caller decides what a page that didn't get there means.
+  async _waitForPage(deadline, accept) {
+    const tab = this.current;
+    while (Date.now() < deadline && !tab.dialog) {
+      if (this.connected && !hostAllowed(tab.url, this.connected.allow)) return null;
+      const st = await this.evaluate("({ href: location.href, ready: document.readyState, title: document.title })").catch(() => null);
+      if (st && accept(st)) return st;
+      await sleep(PAGE_POLL_MS);
+    }
+    return null;
+  }
+
+  // Wait until the page is past "loading" (its HTML is parsed). A click or a
+  // submit starts a navigation and returns; reading right after it read a
+  // page that had just committed: empty, or with no <body> at all (CI,
+  // 2026-12-16). A page that never finishes parsing is read anyway after
+  // READY_TIMEOUT_MS, as before.
+  async _whenParsed() {
+    await this._spawn();
+    await this._waitForPage(Date.now() + READY_TIMEOUT_MS, (st) => st.ready !== "loading");
+  }
+
+  // evaluate() for code that reads the page or finds an element in it:
+  // waits for a parsed page first. The user's own JavaScript (eval,
+  // browser_evaluate) keeps plain evaluate(): it may mean to run on a
+  // loading page, and wait() is there when it doesn't.
+  async _read(expression) {
+    await this._whenParsed();
+    return this.evaluate(expression);
+  }
+
   async getText({ selector, maxChars = 50000 } = {}) {
     const expr = selector
       ? `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).map(e => e.innerText || e.textContent || "").join("\\n\\n")`
       : `document.body ? document.body.innerText : ""`;
-    const text = await this.evaluate(expr);
+    const text = await this._read(expr);
     if (typeof text === "string" && text.length > maxChars) {
       return text.slice(0, maxChars) + `\n…[truncated, ${text.length - maxChars} more chars]`;
     }
@@ -1228,7 +1271,7 @@ class BrowserSession {
     const expr = selector
       ? `document.querySelector(${JSON.stringify(selector)})?.outerHTML || ""`
       : `document.documentElement.outerHTML`;
-    const html = await this.evaluate(expr);
+    const html = await this._read(expr);
     if (typeof html === "string" && html.length > maxChars) {
       return html.slice(0, maxChars) + `\n…[truncated, ${html.length - maxChars} more chars]`;
     }
@@ -1237,7 +1280,7 @@ class BrowserSession {
 
   async extract(selector) {
     if (!selector) throw new Error("extract requires a CSS selector");
-    const arr = await this.evaluate(
+    const arr = await this._read(
       `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).map(e => (e.innerText || e.textContent || "").trim()).filter(Boolean)`,
     );
     return arr;
@@ -1247,7 +1290,7 @@ class BrowserSession {
 
   async _after(out, snapshot) {
     if (snapshot) {
-      await sleep(400); // let the page react
+      await sleep(ACTION_SETTLE_MS);
       if (!this.current?.dialog) out.snapshot = await this.snapshot({ maxChars: 6000 });
     }
     return out;
@@ -1280,7 +1323,7 @@ class BrowserSession {
     if (!ref && !selector) throw new Error("browser_type needs ref (from browser_snapshot) or selector");
     if (typeof text !== "string") throw new Error("browser_type requires text (a string)");
     await this._spawn();
-    const res = await this.evaluate(focusExpression({ ref, selector, clear }));
+    const res = await this._read(focusExpression({ ref, selector, clear }));
     if (!res || res.error) throw new Error(res?.error || "element not found");
     if (clear) {
       // Replace a selection made by focusExpression (inputs and contenteditable).
@@ -1301,13 +1344,13 @@ class BrowserSession {
     const times = Math.max(1, Math.min(50, Number(repeat) || 1));
     await this._spawn();
     if (ref || selector) {
-      const res = await this.evaluate(focusExpression({ ref, selector, clear: false }));
+      const res = await this._read(focusExpression({ ref, selector, clear: false }));
       if (!res || res.error) throw new Error(res?.error || "element not found");
     }
     // Keys that type characters must not land in a password or card field
     // focused some other way (a click, Tab).
     if (chords.some((c) => chordEvents(c).some((e) => e.text && e.text !== "\r"))) {
-      const st = await this.evaluate(activeFieldExpression());
+      const st = await this._read(activeFieldExpression());
       if (st?.error) throw new Error(st.error);
     }
     for (let i = 0; i < times; i++) {
@@ -1328,7 +1371,7 @@ class BrowserSession {
     if (!dir && !ref && !selector) throw new Error("browser_scroll needs direction (up/down/left/right), or ref/selector to scroll an element into view");
     await this._spawn();
     const [dirX, dirY] = dir ? DIRS[dir] : [0, 0];
-    const res = await this.evaluate(scrollExpression({ ref, selector, dirX, dirY, amount: amount ?? null, to: !dir }));
+    const res = await this._read(scrollExpression({ ref, selector, dirX, dirY, amount: amount ?? null, to: !dir }));
     if (!res || res.error) throw new Error(res?.error || "could not scroll");
     return this._after(res, snapshot);
   }
@@ -1356,7 +1399,13 @@ class BrowserSession {
         const probe = await this.evaluate(probeExpression({ selector, text })).catch(() => null);
         ok = probe ? (gone ? !probe.found : probe.found) : false;
       }
-      if (ok && matchUrl) ok = matchUrl(tab.url || "");
+      // tab.url changes when a navigation commits, before the new page is
+      // parsed: its title and text are still empty then. Match the URL of
+      // the document that is actually there, once it is past "loading".
+      if (ok && matchUrl) {
+        const page = await this.evaluate("({ href: location.href, ready: document.readyState })").catch(() => null);
+        ok = !!page && page.ready !== "loading" && matchUrl(page.href || "");
+      }
       // Idle for 500 ms, counted from the start of the wait too: a request a
       // click just started may not have been reported yet.
       if (ok && networkIdle) ok = tab.inflight.size === 0 && Date.now() - Math.max(tab.lastNetwork, start) >= 500;
@@ -1367,7 +1416,7 @@ class BrowserSession {
           : "";
         throw new Error(`browser_wait timed out after ${timeout} ms waiting for ${gone ? "no " : ""}${what} (now at ${tab.url}${open})`);
       }
-      await sleep(100);
+      await sleep(PAGE_POLL_MS);
     }
   }
 
@@ -1375,7 +1424,7 @@ class BrowserSession {
     if (!ref && !selector) throw new Error("browser_select needs ref (from browser_snapshot) or selector");
     if (value === undefined || value === null || value === "") throw new Error("browser_select needs value (the option's label or value)");
     await this._spawn();
-    const res = await this.evaluate(selectExpression({ ref, selector, value }));
+    const res = await this._read(selectExpression({ ref, selector, value }));
     if (!res || res.error) throw new Error(res?.error || "element not found");
     return res;
   }

@@ -38,12 +38,24 @@ const LOGIN = `<!doctype html><title>Login</title>
   <button type="submit">Sign in</button>
 </form>
 <button id="ask" onclick="document.title = 'asked ' + confirm('Sure?')">Ask</button>`;
+// Long enough that a check made before the page is there sees it missing.
+const SLOW_MS = 400;
+// Long enough for a click's navigation to commit on localhost, well short of
+// SLOW_MS: reading then finds the new page still loading.
+const COMMIT_MS = 150;
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, "http://x");
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   if (u.pathname === "/welcome") return res.end(`<title>Welcome</title><h1>Hello ${u.searchParams.get("user")}</h1>`);
   if (u.pathname === "/list") return res.end(`<title>List</title><ul>${[1, 2, 3].map((i) => `<li><a href="/item/${i}">Item ${i}</a></li>`).join("")}</ul>`);
   if (u.pathname.startsWith("/item/")) return res.end(`<title>Item</title><p class="price">$${u.pathname.split("/").pop()}0</p>`);
+  // A page that commits at once but sends its content a moment later: what
+  // a click that navigates leaves behind on a slow machine (CI, 2026-12-16).
+  if (u.pathname === "/slow-welcome") {
+    res.write("<!doctype html>");
+    return setTimeout(() => res.end(`<title>Welcome</title><h1>Hello ${u.searchParams.get("user")}</h1><input id="next">`), SLOW_MS);
+  }
+  if (u.pathname === "/slow-form") return res.end(LOGIN.replace('action="/welcome"', 'action="/slow-welcome"'));
   res.end(LOGIN);
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -80,6 +92,43 @@ try {
         return ref;`,
     });
     assert.match(r.result, /^e\d+$/);
+  });
+
+  await ok("wait({url}) returns once the new page is parsed, not when its address first shows", async () => {
+    const r = await ext.browser_run({
+      allow_internal: true,
+      script: `
+        await goto(${B} + "/slow-form");
+        await type("#user", "late");
+        await click("button[type=submit]");
+        await wait({ url: "*/slow-welcome*" });
+        return { title: await eval("document.title"), heading: await text("h1") };`,
+    });
+    assert.deepEqual(r.result, { title: "Welcome", heading: "Hello late" });
+  });
+
+  // Reading or acting on a page a click just opened, without wait(): each
+  // waits for the new page to be parsed instead of reading an empty one.
+  const afterClick = (user, then) => `
+    await goto(${B} + "/slow-form");
+    await type("#user", "${user}");
+    await click("button[type=submit]");
+    await wait(${COMMIT_MS});
+    ${then}`;
+
+  await ok("snap() right after a click that navigates shows the new page", async () => {
+    const r = await ext.browser_run({ allow_internal: true, script: afterClick("snap", `const s = await snap(); return { first: s.split("\\n")[0], hello: s.includes("Hello snap") };`) });
+    assert.deepEqual(r.result, { first: "Page: Welcome", hello: true });
+  });
+
+  await ok("text() right after a click that navigates reads the new page", async () => {
+    const r = await ext.browser_run({ allow_internal: true, script: afterClick("text", `return await text("h1");`) });
+    assert.equal(r.result, "Hello text");
+  });
+
+  await ok("type() right after a click that navigates finds a field on the new page", async () => {
+    const r = await ext.browser_run({ allow_internal: true, script: afterClick("field", `await type("#next", "ok"); return await eval("document.querySelector('#next').value");`) });
+    assert.equal(r.result, "ok");
   });
 
   await ok("a loop over pages collects data in one call", async () => {
