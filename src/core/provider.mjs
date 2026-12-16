@@ -559,6 +559,34 @@ function extractProviderMessage(text) {
   }
 }
 
+// The JSON payload of one SSE line, or null for anything else (blank lines,
+// comments, other fields, [DONE], a malformed chunk). The space after
+// "data:" is optional in the SSE spec, and some servers leave it out.
+export function sseChunk(line) {
+  const t = line.trim();
+  if (!t.startsWith("data:")) return null;
+  const payload = t.slice(5).trimStart();
+  if (!payload || payload === "[DONE]") return null;
+  try { return JSON.parse(payload); } catch { return null; }
+}
+
+// A chunk that reports an error instead of a delta ({"error": {...}}), which
+// gateways such as OpenRouter send when the upstream fails after the 200 has
+// gone out. Skipping it left an empty reply that was never retried. It is
+// thrown as "Provider <status> ...", the form failover classifies: the
+// error's own HTTP code when it has one, else 429 for a rate limit and 500
+// (a server failure, retried) for anything else.
+export function streamError(chunk) {
+  const e = chunk?.error;
+  if (!e) return null;
+  const msg = typeof e === "string" ? e : String(e.message || e.detail || JSON.stringify(e));
+  const code = Number(typeof e === "object" ? (e.status ?? e.code) : NaN);
+  const status = Number.isInteger(code) && code >= 400 && code <= 599 ? code
+    : /rate.?limit|too many requests/i.test(msg) ? 429
+    : /overloaded/i.test(msg) ? 529 : 500;
+  return new Error(`Provider ${status} stream error: ${msg.slice(0, 500)}`);
+}
+
 // Parse a /v1/completions SSE stream (text field, not delta.content).
 async function consumeCompletionStream(res, onToken) {
   let content = "";
@@ -575,9 +603,11 @@ async function consumeCompletionStream(res, onToken) {
     const lines = buffer.split("\n");
     buffer = lines.pop() || "";
     for (const line of lines) {
-      const t = line.trim();
-      if (!t || t === ":" || t === "data: [DONE]" || !t.startsWith("data: ")) continue;
-      try { chunk = JSON.parse(t.slice(6)); } catch { continue; }
+      const parsed = sseChunk(line);
+      if (!parsed) continue;
+      chunk = parsed;
+      const failed = streamError(chunk);
+      if (failed) throw failed;
       const choice = chunk.choices?.[0];
       if (!choice) continue;
       if (choice.text) {
@@ -628,16 +658,11 @@ async function consumeStream(res, onToken) {
 
     let chunk;
     for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed === ":") continue;
-      if (trimmed === "data: [DONE]") continue;
-      if (!trimmed.startsWith("data: ")) continue;
-
-      try {
-        chunk = JSON.parse(trimmed.slice(6));
-      } catch {
-        continue; // skip malformed chunks
-      }
+      const parsed = sseChunk(line);
+      if (!parsed) continue; // blank, comment, [DONE] or malformed
+      chunk = parsed;
+      const failed = streamError(chunk);
+      if (failed) throw failed;
 
       const choice = chunk.choices && chunk.choices[0];
       if (!choice) continue;
