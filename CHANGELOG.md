@@ -8,9 +8,18 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.84 — 2026-12-16
+
+- **Shipped:** this PR · — · TattooAI/security-findings-review-f7780f · 13f78c08-3342-4ecc-8c4e-1f1c7fd66bef
+- Three fixes from a security review.
+- **Auto mode (/yolo) asks before every high-risk command again, not only deletes.** Registry edits, scheduled tasks, services, `Set-ExecutionPolicy`, Defender, firewall, `bcdedit`, `shutdown`, force-push and shell writes into Omni's own folder used to run without a prompt in auto mode. Now they ask, the same as in default mode, and turning /yolo on at that question doesn't answer it. A non-interactive auto session refuses them. `create_tool` and "ask" tools still run without asking. The /mode, /yolo and README wording says so.
+- **Git commands that throw away work or overwrite the remote now count as high risk:** `git checkout -- <path>`, `git checkout .`, `git checkout -f`, `git restore` (unless it only unstages with `--staged`) and `git push --force` / `-f` / `--force-with-lease` / `+branch`. A bare `git checkout file.js` still isn't caught, because its text looks like switching to a branch.
+- **A registry package that unpacks to a symlink, junction or special file is refused.** The install copy followed links, so a package could pull in a file from outside itself (`~/.ssh`, say) or write through a link.
+- Tests: `busy-slash-yolo.test.mjs` (high-risk commands still ask in auto mode, and the git patterns with their safe look-alikes), new `registry-extract.test.mjs` (links are refused; the file-symlink case is skipped on Windows without Developer Mode).
+
 ## 3.6.83 — 2026-12-16
 
-- **Shipped:** this PR · — · TattooAI/reaudit-3-6-82 · acf167b9-d172-42c4-938e-dce3edf8b5e6
+- **Shipped:** #146 · 759d7ab · TattooAI/reaudit-3-6-82 · acf167b9-d172-42c4-938e-dce3edf8b5e6
 - **The terminal-gone fix from 3.6.82 now covers startup too (main CI was red on Node 20).** The EPIPE/EIO handler was set up after Omni's first writes (the one-time hardware scan notice, early warnings). A terminal that was already gone made that first write fail, `main()` rejected and Omni exited 1 without cleanup. The handler is now registered at the top of `main()`; the model save plugs in once it exists. It passed on Node 24 only by write timing: a small check showed a late handler exits 1 on both Node 20 and 24.
 - Tests: `robustness-8.test.mjs` passes on Node 20.20.2 and 24.18.0.
 
