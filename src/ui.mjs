@@ -599,8 +599,14 @@ export function costLine(session) {
     return;
   }
   const fmt = (n) => n.toLocaleString();
+  const cached = cost.cachedTokens
+    ? `, ${fmt(cost.cachedTokens)} from cache (${Math.round((cost.cachedTokens / Math.max(1, cost.promptTokens)) * 100)}%)`
+    : "";
   infoLine(
     `tokens: ${fmt(cost.totalTokens)} total ` +
-    `(prompt: ${fmt(cost.promptTokens)}, completion: ${fmt(cost.completionTokens)})`
+    `(prompt: ${fmt(cost.promptTokens)}${cached}, completion: ${fmt(cost.completionTokens)})`
   );
+  // Sub-agents, self_review and compaction summaries, which run outside the
+  // conversation's own steps.
+  if (cost.sideTokens) infoLine(`  of which ${fmt(cost.sideTokens)} by sub-agents, reviews and summaries`);
 }

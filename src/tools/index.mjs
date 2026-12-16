@@ -3436,7 +3436,7 @@ async function runSelfReview({ task, diff_from = "unstaged", paths = [], model, 
     rateLimitFailFast: failFast,
     settings,
     messages,
-    session: new Session({ kind: "review" }),
+    session: new Session({ kind: "review", parent: () => _sessionCtx?.session }),
     maxIterations: 12,
     diffPreview: false,
     signal: controller.signal,
@@ -3557,12 +3557,18 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
   (async () => {
     try {
       if (worktree) {
-        const runIn = (key) => runHeadlessAgent({
-          // Name the model: the child process would otherwise pick its own
-          // last-good/default, not the model this session is on.
-          cwd: worktree.cwd, prompt, model: key || _sessionCtx?.model?.key || null, agent: agent?.name || null,
-          mode: childMode(), signal: rec.controller.signal,
-        });
+        const runIn = async (key) => {
+          const o = await runHeadlessAgent({
+            // Name the model: the child process would otherwise pick its own
+            // last-good/default, not the model this session is on.
+            cwd: worktree.cwd, prompt, model: key || _sessionCtx?.model?.key || null, agent: agent?.name || null,
+            mode: childMode(), signal: rec.controller.signal,
+          });
+          // The child process's spend, from its result line, counts here.
+          const u = o?.result?.usage;
+          if (u) _sessionCtx?.session?.addSideUsage?.({ prompt_tokens: u.promptTokens || 0, completion_tokens: u.completionTokens || 0, total_tokens: u.totalTokens || 0, cached_tokens: u.cachedTokens || 0 });
+          return o;
+        };
         let out = await runIn(choice.key);
         if (rec.controller.signal.aborted) throw new Error("stopped");
         if (choice.auto) {
@@ -3594,7 +3600,7 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
         { role: "system", content: agentSystemPrompt(systemPrompt() + (rules ? "\n\n" + rules : ""), agent) },
         { role: "user", content: String(prompt) },
       ];
-      const session = new Session({ kind: "subagent" });
+      const session = new Session({ kind: "subagent", parent: () => _sessionCtx?.session });
       // Forward the parent's permission gate to the sub-agent's runTurn.
       // Without this, runTurn defaults permissions=null → checkPermission
       // defaults to "allow" for every tool, and run_shell/start_process skip

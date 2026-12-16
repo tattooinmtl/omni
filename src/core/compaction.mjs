@@ -121,7 +121,7 @@ const SUMMARIZER_PROMPT = [
 ].join("\n");
 
 // Ask `model` for the summary. `complete` is injectable for tests.
-async function summarize({ model, transcript, sessionGoal, focus, signal, complete }) {
+async function summarize({ model, transcript, sessionGoal, focus, signal, complete, session }) {
   const messages = [
     { role: "system", content: SUMMARIZER_PROMPT },
     {
@@ -141,6 +141,8 @@ async function summarize({ model, transcript, sessionGoal, focus, signal, comple
   signal?.addEventListener?.("abort", onAbort, { once: true });
   try {
     const resp = await chatStream({ model: { ...model, maxTokens: Math.min(model.maxTokens || 2048, 2048), reasoning: "" }, messages, tools: null, signal: controller.signal, onToken: () => {} });
+    // The summary is spend too: counted in the session's totals.
+    if (resp?.usage) session?.addSideUsage?.(resp.usage);
     return stripThink(String(resp?.message?.content || ""));
   } finally {
     clearTimeout(timer);
@@ -163,7 +165,7 @@ export function pickSummarizer(model, settings) {
 // PreCompact hook cancelled it.
 export async function forgeCompact(messages, {
   model, settings = null, keepTail = 8, sessionGoal = null, focus = "", trigger = "manual",
-  signal = null, complete = null, source = "session",
+  signal = null, complete = null, source = "session", session = null,
 } = {}) {
   const plan = planCompaction(messages, keepTail);
   if (!plan) return { done: false, reason: "too short" };
@@ -180,7 +182,7 @@ export async function forgeCompact(messages, {
   let error = null;
   if (summarizer && !signal?.aborted) {
     try {
-      summary = (await summarize({ model: summarizer, transcript: renderTranscript(plan.dropped), sessionGoal, focus: fullFocus, signal, complete })).trim();
+      summary = (await summarize({ model: summarizer, transcript: renderTranscript(plan.dropped), sessionGoal, focus: fullFocus, signal, complete, session })).trim();
     } catch (e) {
       error = e?.message || String(e);
     }

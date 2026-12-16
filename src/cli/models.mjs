@@ -166,7 +166,8 @@ export function printEffortChoices(ctx) {
   console.log("    low     faster / cheaper");
   console.log("    medium  balanced default");
   console.log("    high    deeper reasoning");
-  console.log("    xhigh   maximum effort where supported (sent as high to OpenAI-compatible APIs)");
+  console.log("    xhigh   maximum effort where supported (sent as high unless the model lists xhigh in reasoningLevels)");
+  console.log(c.dim("    a model that lists its own reasoningLevels (or a llama.cpp template that reports them) gets the nearest one"));
   console.log(c.dim("    usage: /effort off|low|medium|high|xhigh"));
 }
 

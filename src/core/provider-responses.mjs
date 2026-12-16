@@ -13,6 +13,7 @@
 // <think>…</think>.
 
 import { sseEvents } from "./provider-anthropic.mjs";
+import { effortFor } from "./effort.mjs";
 
 const stripThinkText = (s) => String(s || "").replace(/<think>[\s\S]*?<\/think>\s*/g, "").replace(/<think>[\s\S]*$/, "");
 
@@ -70,7 +71,7 @@ export function buildResponsesBody({ model, messages, tools, nativeTools = true 
   const tier = String(model.reasoning || "").toLowerCase();
   const param = model.provider?.reasoningParam;
   if (tier && tier !== "off" && param && param !== "none") {
-    body.reasoning = { effort: tier === "extra" || tier === "xhigh" ? "high" : tier, summary: "auto" };
+    body.reasoning = { effort: effortFor(tier, model.reasoningLevels ?? model.provider?.reasoningLevels) || "medium", summary: "auto" };
   } else {
     body.temperature = 0.2;
   }
@@ -116,7 +117,7 @@ export async function readResponsesStream(res, onToken) {
       calls.set(data.item.id, { ...c, call_id: data.item.call_id, name: data.item.name || c.name, arguments: data.item.arguments ?? c.arguments });
     } else if (type === "response.completed" || type === "response.incomplete") {
       const r = data.response || {};
-      if (r.usage) usage = { prompt_tokens: r.usage.input_tokens || 0, completion_tokens: r.usage.output_tokens || 0, total_tokens: r.usage.total_tokens || 0 };
+      if (r.usage) usage = { prompt_tokens: r.usage.input_tokens || 0, completion_tokens: r.usage.output_tokens || 0, total_tokens: r.usage.total_tokens || 0, cached_tokens: r.usage.input_tokens_details?.cached_tokens || 0 };
       finishReason = type === "response.incomplete" ? "length" : null;
     } else if (type === "response.failed" || type === "error") {
       const e = data.response?.error || data.error || data;

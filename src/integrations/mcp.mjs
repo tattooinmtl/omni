@@ -35,6 +35,15 @@ import { authHeaderFor, authHeaderSync, refreshSignIn } from "./mcp-auth.mjs";
 const CACHE_PATH = path.join(HOME, "mcp-cache.json");
 const TRUST_PATH = path.join(HOME, "mcp-trust.json");
 // OMNI_MCP_RPC_TIMEOUT_MS changes it (tests use a short one).
+// The MCP revision Omni asks for. A server that speaks an older one answers
+// with that (2024-11-05, 2025-03-26, 2025-06-18), and Omni goes on in it:
+// nothing Omni sends depends on the newer revisions. Asking for 2024-11-05,
+// as Omni did, told servers it couldn't take elicitation (a 2025-06-18
+// feature) even though it offers it.
+export const MCP_PROTOCOL_VERSION = "2025-11-25";
+const OMNI_VERSION = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(INSTALL_ROOT, "package.json"), "utf8")).version || "0.0.0"; } catch { return "0.0.0"; }
+})();
 const RPC_TIMEOUT = Number(process.env.OMNI_MCP_RPC_TIMEOUT_MS) > 0 ? Number(process.env.OMNI_MCP_RPC_TIMEOUT_MS) : 30000;
 
 let servers = {}; // { name: def }
@@ -99,6 +108,22 @@ export async function answerServerRequest(serverName, msg) {
 }
 
 const isRequest = (m) => m && typeof m.method === "string" && m.id != null;
+const isNotification = (m) => m && typeof m.method === "string" && m.id == null;
+
+// A server's notification. Only one changes anything here: the tool list
+// changed (a server that loads tools late, a plugin enabled), so it is read
+// again and the cache updated. Before this, Omni kept the tools of the
+// moment it connected until the next reconnect.
+function handleNotification(conn, msg) {
+  if (msg.method !== "notifications/tools/list_changed" || !conn.ready || conn.dead) return;
+  rpc(conn, "tools/list", {})
+    .then((list) => {
+      if (conn.dead || !Array.isArray(list?.tools)) return;
+      conn.tools = list.tools;
+      cacheTools(conn.name, conn.tools);
+    })
+    .catch(() => { /* keep the list we had */ });
+}
 
 // Answer a server's request on whichever way back the transport has.
 async function replyToServer(conn, msg) {
@@ -357,6 +382,10 @@ function handleIncoming(conn, msg) {
     replyToServer(conn, msg).catch(() => {});
     return;
   }
+  if (isNotification(msg)) {
+    handleNotification(conn, msg);
+    return;
+  }
   if (msg.id != null && conn.pending?.has(msg.id)) {
     const { resolve, reject } = conn.pending.get(msg.id);
     conn.pending.delete(msg.id);
@@ -459,6 +488,7 @@ async function httpHeaders(conn, extra) {
     if (auth) headers.Authorization = auth;
   }
   if (conn.sessionId) headers["Mcp-Session-Id"] = conn.sessionId;
+  if (conn.protocolVersion) headers["MCP-Protocol-Version"] = conn.protocolVersion;
   return headers;
 }
 
@@ -469,6 +499,7 @@ function httpHeadersSync(conn, extra) {
     if (auth) headers.Authorization = auth;
   }
   if (conn.sessionId) headers["Mcp-Session-Id"] = conn.sessionId;
+  if (conn.protocolVersion) headers["MCP-Protocol-Version"] = conn.protocolVersion;
   return headers;
 }
 
@@ -542,6 +573,7 @@ async function rpcHttp(conn, method, params, retried = false) {
       let msg;
       try { msg = JSON.parse(raw); } catch { return false; }
       if (isRequest(msg)) { await replyToServer(conn, msg); return false; }
+      if (isNotification(msg)) { handleNotification(conn, msg); return false; }
       if (msg.id === id) { data = msg; return true; }
       if (msg.id != null) last = msg;
       return false;
@@ -623,11 +655,14 @@ async function openConnection(name) {
   const conn = !def.url ? connectStdio(name, def) : usesSseTransport(def) ? connectSse(name, def) : connectHttp(name, def);
   connections.set(name, conn);
   try {
-    await rpc(conn, "initialize", {
-      protocolVersion: "2024-11-05",
+    const init = await rpc(conn, "initialize", {
+      protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: clientCapabilities(),
-      clientInfo: { name: "Omni Agent", version: "0.1.0" },
+      clientInfo: { name: "Omni Agent", version: OMNI_VERSION },
     });
+    // The server answers with the revision it speaks (the one asked for, or
+    // an older one): every later HTTP request names it (MCP-Protocol-Version).
+    conn.protocolVersion = typeof init?.protocolVersion === "string" ? init.protocolVersion : "2024-11-05";
     await notify(conn, "notifications/initialized", {});
     const list = await rpc(conn, "tools/list", {});
     conn.tools = list?.tools || [];
@@ -756,8 +791,15 @@ function extractText(result) {
   for (const c of result.content || []) {
     if (c.type === "text") parts.push(c.text);
     else if (c.type === "resource" && c.resource?.text) parts.push(c.resource.text);
+    else if (c.type === "resource_link") parts.push(`[resource_link: ${c.name || c.title || ""} ${c.uri || ""}]`.replace(/\s+]/, "]"));
     else parts.push(`[${c.type}]`);
   }
+  // A tool with an outputSchema returns its result as structuredContent. The
+  // spec asks for a text copy too, but a server that sends only the
+  // structured form used to come back as "(no result)" or raw JSON with the
+  // envelope: show the structured result itself when there is no text.
+  const hasText = parts.some((p) => !/^\[[a-z_]+\]$/.test(p));
+  if (!hasText && result.structuredContent !== undefined) parts.push(JSON.stringify(result.structuredContent, null, 2));
   return parts.join("\n");
 }
 

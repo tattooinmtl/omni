@@ -13,7 +13,7 @@ import { readGgufMetadata, isThinkingModel } from "./gguf.mjs";
 import { profileFor, profileArgs, officialModelFile, normalizeThink } from "./model-profiles.mjs";
 import { installedBuild, recoverInterruptedUpdate, variantDir } from "./llama-build.mjs";
 import { cjkBanList, logitBiasBody } from "./language-guard.mjs";
-import { setRequestExtras, clearRequestExtras } from "./request-extras.mjs";
+import { setRequestExtras, clearRequestExtras, setThinkingFixed } from "./request-extras.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INSTALL_ROOT = path.resolve(__dirname, "..", "..");
@@ -377,6 +377,8 @@ export async function startServer(settings, modelName, { onLog, backend, threads
     throw new Error("llama server did not become ready within 180s (large model still loading?) — stopped it");
   }
   if (banned.length) setRequestExtras(url, { logit_bias: logitBiasBody(banned) });
+  // Started with its profile's thinking level: /effort leaves it alone.
+  if (thinkLevel) setThinkingFixed(url);
   return { ...current };
 }
 

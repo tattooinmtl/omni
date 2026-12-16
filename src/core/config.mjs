@@ -1167,6 +1167,10 @@ export function resolveModel(settings, modelKey) {
     // And the request field that carries it, when this model takes one its
     // provider doesn't (MiniMax-M4's reasoning_effort). Unset = the provider's.
     reasoningParam: m.reasoningParam,
+    // The efforts this model takes, when it doesn't take the usual
+    // low/medium/high (a model with xhigh, or without low): provider.mjs
+    // sends the nearest one. Unset = the usual ones.
+    reasoningLevels: Array.isArray(m.reasoningLevels) ? m.reasoningLevels : (Array.isArray(provider.reasoningLevels) ? provider.reasoningLevels : undefined),
     nativeTools: m.nativeTools !== false && provider.nativeTools !== false,
     // Whether this model can actually see images. Separate from nativeTools:
     // tool-calling support says nothing about vision, and conflating the two
@@ -1483,6 +1487,18 @@ export function stableEventId() {
   return crypto.randomUUID();
 }
 
+// Prompt tokens the provider served from its cache, in whichever field it
+// reports them: OpenAI's prompt_tokens_details.cached_tokens, DeepSeek's
+// prompt_cache_hit_tokens, a plain cached_tokens (Moonshot, the Anthropic
+// and Responses readers). 0 when the reply doesn't say.
+export function cachedPromptTokens(usage) {
+  if (!usage) return 0;
+  const n = usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens ?? 0;
+  return Number.isFinite(Number(n)) ? Number(n) : 0;
+}
+
+const emptyCost = () => ({ promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, sideTokens: 0 });
+
 export class Session {
   // Log names handed out in this process whose first write may not have
   // landed yet (the constructor's append is not awaited).
@@ -1491,7 +1507,12 @@ export class Session {
   // kind: "main" for the conversation you type into, "subagent" / "review"
   // for the logs spawn_agent and self_review write next to it. /resume and
   // session_search only offer the main ones.
-  constructor({ kind = "main" } = {}) {
+  // `parent`: the session whose totals this one's spend also counts toward
+  // (a sub-agent's or self_review's, which run on sessions of their own).
+  // A function, so it is read when the usage arrives: /clear or /resume can
+  // swap the session in between.
+  constructor({ kind = "main", parent = null } = {}) {
+    this._parent = parent;
     ensureHome();
     const dir = path.join(SESSIONS_DIR, cwdSlug());
     fs.mkdirSync(dir, { recursive: true });
@@ -1502,7 +1523,7 @@ export class Session {
     Session._claimed.add(`${dir}|${ms}`);
     this.file = path.join(dir, `${new Date(ms).toISOString().replace(/[:.]/g, "-")}.jsonl`);
     this.kind = kind;
-    this._cost = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+    this._cost = emptyCost();
     this._contextTokens = 0; // tokens in the CURRENT conversation (last request)
     this.append({ type: "session_start", cwd: process.cwd(), time: new Date().toISOString(), kind });
     // Live-layer session + project nodes for /neuralview — one per launch
@@ -1593,19 +1614,38 @@ export class Session {
 
   addCost(usage) {
     if (!usage) return;
-    this._cost.promptTokens += usage.prompt_tokens || 0;
-    this._cost.completionTokens += usage.completion_tokens || 0;
-    this._cost.totalTokens += usage.total_tokens || 0;
+    this._add(usage);
     const ctx = (usage.prompt_tokens || 0) + (usage.completion_tokens || 0);
     if (ctx > 0) this._contextTokens = ctx;
+    const parent = typeof this._parent === "function" ? this._parent() : this._parent;
+    if (parent && parent !== this) parent.addSideUsage?.(usage);
+  }
+
+  // Spend outside this conversation's own steps: a sub-agent, self_review,
+  // a compaction summary. It counts toward the totals (and is shown apart as
+  // sideTokens) but says nothing about how full this conversation is.
+  addSideUsage(usage) {
+    if (!usage) return;
+    const before = this._cost.totalTokens;
+    this._add(usage);
+    this._cost.sideTokens += this._cost.totalTokens - before;
+  }
+
+  _add(usage) {
+    const p = usage.prompt_tokens || 0;
+    const c = usage.completion_tokens || 0;
+    this._cost.promptTokens += p;
+    this._cost.completionTokens += c;
+    this._cost.totalTokens += usage.total_tokens || p + c;
+    this._cost.cachedTokens += cachedPromptTokens(usage);
   }
 
   get cost() {
-    return { ...this._cost };
+    return { ...emptyCost(), ...this._cost };
   }
 
   resetCost() {
-    this._cost = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+    this._cost = emptyCost();
     this._contextTokens = 0;
   }
 
