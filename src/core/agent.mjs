@@ -446,6 +446,8 @@ async function chatStreamWithRetry({ model, settings, session, messages, tools, 
   };
 
   while (true) {
+    // Name the model this attempt goes to (a failover hop changes it).
+    if (messages) syncModelGuidance(messages, model);
     try {
       const out = _templatePrompt != null
         ? await completionStream({ model, prompt: _templatePrompt, signal, onToken, onTokenCap, timeoutMs })
@@ -630,6 +632,35 @@ export function systemPrompt() {
     "# Skill invocation",
     "Before improvising a multi-step workflow, call `find_skill(query)` once to see if one fits — no bodies are ambient. Then `invoke_skill(command)` loads that skill's instructions for the current turn only (evicted after). Users can also type `/<command>`. Full enforcement: `/using-superpowers`.",
   ].join("\n");
+}
+
+// The model this request goes to, named in the system message. Without it a
+// model knows only what it guesses about itself (pi.dev measured Qwen 35B
+// skipping its reasoning on about half of its agent steps without such a
+// line). Kept current like the mode and backend notes: refreshed every step
+// and on every attempt, so /model, a failover hop and a vision hop each send
+// the name of the model that actually gets the request. The line only
+// changes when the model does, so the cached prompt prefix holds.
+const MODEL_START = "<!-- omni:model -->";
+const MODEL_END = "<!-- /omni:model -->";
+const MODEL_BLOCK_RE = /\n*<!-- omni:model -->[\s\S]*?<!-- \/omni:model -->\n*/g;
+
+export function modelNote(model) {
+  if (!model?.id && !model?.key) return "";
+  const via = model.provider?.label || model.providerName;
+  const key = model.key && model.key !== model.id ? `Omni model ${model.key}` : "";
+  const detail = [key, via ? `served by ${via}` : ""].filter(Boolean).join(", ");
+  return `# Model\nThis request is answered by the model ${model.id || model.key}${detail ? ` (${detail})` : ""}.`;
+}
+
+export function syncModelGuidance(messages, model) {
+  const sys = messages?.[0];
+  if (!sys || sys.role !== "system" || typeof sys.content !== "string") return false;
+  const base = sys.content.replace(MODEL_BLOCK_RE, "\n").replace(/\n+$/, "");
+  const note = modelNote(model);
+  const content = note ? `${base}\n\n${MODEL_START}\n${note}\n${MODEL_END}` : base;
+  if (content !== sys.content) messages[0] = { ...sys, content };
+  return Boolean(note);
 }
 
 // ── Context-window management ────────────────────────────────────────────
@@ -1213,6 +1244,8 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
     syncModeGuidance(messages);
     // Likewise where its commands run (/backend: local, Docker or SSH).
     syncBackendGuidance(messages);
+    // And which model it is talking to (/model can change it between turns).
+    syncModelGuidance(messages, model);
 
     // Notes the user sent with /btw while this turn was running: hand them to
     // the model before its next step, so it can steer without being stopped.
