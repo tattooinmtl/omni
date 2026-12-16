@@ -658,6 +658,9 @@ export function syncModelGuidance(messages, model) {
   if (!sys || sys.role !== "system" || typeof sys.content !== "string") return false;
   const base = sys.content.replace(MODEL_BLOCK_RE, "\n").replace(/\n+$/, "");
   const note = modelNote(model);
+  // Already naming this model: leave it where it is, so what a PreModelCall
+  // hook added after it stays last and the prompt doesn't change.
+  if (note && sys.content.includes(`${MODEL_START}\n${note}\n${MODEL_END}`)) return true;
   const content = note ? `${base}\n\n${MODEL_START}\n${note}\n${MODEL_END}` : base;
   if (content !== sys.content) messages[0] = { ...sys, content };
   return Boolean(note);

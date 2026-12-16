@@ -8,6 +8,16 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.81 — 2026-12-16
+
+- **Shipped:** this PR · — · TattooAI/pidev-harness-changelog-review-7cd9ec · 0597ddac-87ee-4ec7-9425-4359cc26ca5c
+- Four fixes found by comparing Omni with the pi.dev agent harness changelog (1.8.0 to 1.10.0).
+- **An error sent inside a chat stream is retried instead of ending on an empty reply.** A gateway that loses the upstream after its 200 (OpenRouter's "upstream SSE stream failed") reports it as an SSE chunk `{"error": …}` with no choices. The reader skipped every such chunk, so the turn ended on an empty reply. It now throws `Provider <status> stream error: …`, using the error's own code, else 429 for a rate limit and 500 otherwise, which failover retries like any other server error. Lines written as `data:{…}` without the space (allowed by the SSE spec) were also dropped and are now read. Both the chat and the `/completions` stream readers are fixed.
+- **Gemini thought signatures and OpenRouter reasoning survive to the next request.** Tool calls were rebuilt from id, name and arguments only, so Gemini's `extra_content` (its thought signature, which Gemini 3 wants back on the next request) was lost. Reasoning was read only from `reasoning_content`, so OpenRouter's `reasoning` field never showed and its `reasoning_details` (signed thinking) never went back. All three are kept now. `reasoning_details` pieces are merged by index, with the signature kept. Both fields go back only to the endpoint that produced them (stored as `reasoning_origin`, which is never sent), so a strict provider never sees them. Not yet tested against Gemini or OpenRouter live.
+- **A "too long for the model" refusal compacts and resends instead of ending the turn.** Omni compacted only ahead of a request, at a mark based on the configured window. When the window was unknown or wrong, or one step added more than the room left, the provider's 400 (`maximum context length`, `prompt is too long`, Gemini's input token count, llama.cpp's context size, a 413) ended the turn. Now the turn compacts and resends the step once. If it still doesn't fit, it ends with the provider's error, with no loop. Such a refusal is also no longer retried or failed over as a server error. A refused `max_tokens` and Bedrock's "Too many tokens" throttle are not treated as overflow.
+- **The system message names the model each request goes to.** Omni never said which model was answering. A `# Model` note (model id, Omni key, provider) is now kept current like the mode and backend notes: every step, and every attempt inside the retry loop, so `/model`, a failover hop and a vision hop each send the right name. It changes only when the model does, so the cached prompt prefix holds. pi.dev found Qwen skipped its reasoning on about half its steps without such a line.
+- Tests: new `stream-errors.test.mjs`, `reasoning-state.test.mjs`, `context-overflow.test.mjs`, `model-in-prompt.test.mjs`.
+
 ## 3.6.80 — 2026-12-14
 
 - **Shipped:** this PR · — · TattooAI/minimax-missing-models-c80860 · 93a914eb-ef9f-4dbd-a99a-eebacc9d0a05
