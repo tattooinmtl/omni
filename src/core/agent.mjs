@@ -27,7 +27,7 @@ import { syntheticUser, recordFor } from "./synthetic.mjs";
 import { evictOldImages, imageLabel, toolResultContent } from "./image-context.mjs";
 import { UNTRUSTED_RULE } from "./untrusted.mjs";
 import { syncBackendGuidance } from "./shell-backend.mjs";
-import { classifyFailure, triggerOf, fallbackConfig, buildChain, nextHop, hopLabel, hopMatchesModel, accountOf, rotateReadyAccount, coolDown, cooldownOf, clearCooldown, fmtWait } from "./failover.mjs";
+import { classifyFailure, isContextOverflow, triggerOf, fallbackConfig, buildChain, nextHop, hopLabel, hopMatchesModel, accountOf, rotateReadyAccount, coolDown, cooldownOf, clearCooldown, fmtWait } from "./failover.mjs";
 import {
   appendMetrics, writeState, toolBodyPath, hashToolBody, sessionStateDir,
 } from "./context-mode.mjs";
@@ -1152,6 +1152,10 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
   // Set when a vision-fallback request fails: the rest of the turn stays on
   // the user's model (images omitted) instead of stopping.
   let visionFallbackFailed = false;
+  // Set while a step is being resent after compacting for a "too long"
+  // refusal, so a conversation that still doesn't fit ends with the error
+  // instead of compacting in a loop. Cleared by the next reply.
+  let overflowCompacted = false;
 
   // Hitting the cap: wait, then give the model a fresh budget and let it pick
   // up where it stopped. A provider that still refuses after the wait is left
@@ -1378,12 +1382,36 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
         i--;
         continue;
       }
+      // The provider refused the request as too long for the model: the
+      // window is unknown or smaller than configured, or one step added more
+      // than the room left. Compact now and resend the step, once.
+      if (isContextOverflow(e) && !overflowCompacted) {
+        overflowCompacted = true;
+        const why = (e.message || String(e)).split(/\r?\n/)[0].slice(0, 120);
+        const r = await forgeCompact(messages, {
+          model, settings, sessionGoal, trigger: "overflow", signal, source: session?.file || "session",
+        });
+        for (const err of r.hookErrors || []) warnLine(`hook ${err}`);
+        if (r.done) {
+          compactionsRun++;
+          session.setContextTokens(estimateTokens(messages));
+          warnLine(
+            `${model.key} refused the request as too long (${why}) — ` +
+            (r.mode === "forge" ? `summarized ${r.dropped} older message(s) with ${r.summarizer}` : `compacted ${r.dropped} older message(s)`) +
+            ", resending",
+          );
+          i--;
+          continue;
+        }
+        warnLine(`${model.key} refused the request as too long, and compacting could not help (${r.reason || "nothing to drop"})`);
+      }
       errorLine(e.message || String(e));
       session.append({ type: "error", message: e.message || String(e) });
       return { stop: "error", error: e.message || String(e) };
     }
 
     const msg = resp.message;
+    overflowCompacted = false;
 
     // PostModelCall (extensions): see the reply; a { content } answer changes
     // what is kept in the history (what was streamed is already on screen).

@@ -69,11 +69,35 @@ export function providerStatus(msg) {
   return m ? Number(m[1]) : null;
 }
 
+// The provider refused the request as longer than the model's window (or its
+// body limit). Another try or another account won't fix that; a smaller
+// conversation will, so the turn compacts and resends (agent.mjs). The
+// wordings, by provider: OpenAI "maximum context length" /
+// context_length_exceeded, Anthropic "prompt is too long", Gemini "input
+// token count ... exceeds the maximum number of tokens", llama.cpp "exceeds
+// the available context size", gateways' 413 "request entity too large".
+// A refused max_tokens ("max tokens > 524288") is a different problem,
+// handled where it happens (provider.mjs), and so is Bedrock's "Too many
+// tokens" (a throttle), which this leaves alone.
+const OVERFLOW = /context_length_exceeded|maximum context length|context (?:length|window|size)[^.\n]{0,40}\b(?:exceed|limit)|exceed[^.\n]{0,60}\b(?:context (?:length|window|size)|available context|maximum number of tokens)|prompt is too long|input (?:is )?too long|reduce the length of the (?:messages|prompt|input)|request entity too large|payload too large|request body too large|body exceeds/i;
+const TOKEN_CAP = /\bmax(?:imum)?[_ ](?:completion_|output_|new_)?tokens\b/i;
+export function isContextOverflow(err) {
+  if (!err || err.name === "AbortError") return false;
+  const msg = err.message || String(err);
+  const status = providerStatus(msg) ?? (Number.isInteger(err.status) ? err.status : null);
+  if (status === 429) return false;
+  if (status === 413) return true;
+  if (!OVERFLOW.test(msg)) return false;
+  return !TOKEN_CAP.test(msg) || /context (?:length|window)|prompt is too long/i.test(msg);
+}
+
 // → "rate-limit" | "quota" | "server" | "timeout" | "network" | "auth" | null
 // (null: not something another try or another provider would fix).
 export function classifyFailure(err) {
   if (!err || err.name === "AbortError") return null;
   if (err.failoverKind) return err.failoverKind;
+  // Too long for the model: no retry or failover; the turn compacts instead.
+  if (isContextOverflow(err)) return null;
   const msg = err.message || String(err);
   const status = providerStatus(msg) ?? (Number.isInteger(err.status) ? err.status : null);
   if (status !== null) {
