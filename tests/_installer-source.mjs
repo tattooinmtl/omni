@@ -2,7 +2,7 @@
 //
 // install.sh / install.ps1 clone with `--branch <name>`, so they need a real
 // branch. A CI pull-request checkout has none (HEAD is detached on the PR's
-// merge commit): `git rev-parse --abbrev-ref HEAD` says "HEAD", and the clone
+// merge commit, fetched shallow): `git rev-parse --abbrev-ref HEAD` says "HEAD", and the clone
 // failed with "Remote branch HEAD not found". Then the current commit is
 // copied into a throwaway repo under the test's own temp folder, on a named
 // branch, and the installer clones from there. The checkout itself is never
@@ -33,7 +33,11 @@ export function installerSource(root, tmpDir) {
   if (!fs.existsSync(path.join(src, ".git"))) {
     fs.mkdirSync(src, { recursive: true });
     git(["init", "--quiet"], src);
-    git(["fetch", "--quiet", root, `HEAD:refs/heads/${DETACHED_TEST_BRANCH}`], src);
+    // CI's checkout is also shallow. Without --update-shallow git prints
+    // "rejected ... shallow roots are not allowed to be updated", creates no
+    // branch, and still exits 0 — so the branch is checked for below.
+    git(["fetch", "--quiet", "--update-shallow", root, `HEAD:refs/heads/${DETACHED_TEST_BRANCH}`], src);
+    git(["rev-parse", "--verify", "--quiet", `refs/heads/${DETACHED_TEST_BRANCH}`], src);
   }
   return { url: src, branch: DETACHED_TEST_BRANCH };
 }
