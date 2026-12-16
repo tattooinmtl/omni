@@ -27,7 +27,7 @@ import { syntheticUser, recordFor } from "./synthetic.mjs";
 import { evictOldImages, imageLabel, toolResultContent } from "./image-context.mjs";
 import { UNTRUSTED_RULE } from "./untrusted.mjs";
 import { syncBackendGuidance } from "./shell-backend.mjs";
-import { classifyFailure, triggerOf, fallbackConfig, buildChain, nextHop, hopLabel, hopMatchesModel, accountOf, rotateReadyAccount, coolDown, cooldownOf, clearCooldown, fmtWait } from "./failover.mjs";
+import { classifyFailure, isContextOverflow, triggerOf, fallbackConfig, buildChain, nextHop, hopLabel, hopMatchesModel, accountOf, rotateReadyAccount, coolDown, cooldownOf, clearCooldown, fmtWait } from "./failover.mjs";
 import {
   appendMetrics, writeState, toolBodyPath, hashToolBody, sessionStateDir,
 } from "./context-mode.mjs";
@@ -446,6 +446,8 @@ async function chatStreamWithRetry({ model, settings, session, messages, tools, 
   };
 
   while (true) {
+    // Name the model this attempt goes to (a failover hop changes it).
+    if (messages) syncModelGuidance(messages, model);
     try {
       const out = _templatePrompt != null
         ? await completionStream({ model, prompt: _templatePrompt, signal, onToken, onTokenCap, timeoutMs })
@@ -630,6 +632,38 @@ export function systemPrompt() {
     "# Skill invocation",
     "Before improvising a multi-step workflow, call `find_skill(query)` once to see if one fits — no bodies are ambient. Then `invoke_skill(command)` loads that skill's instructions for the current turn only (evicted after). Users can also type `/<command>`. Full enforcement: `/using-superpowers`.",
   ].join("\n");
+}
+
+// The model this request goes to, named in the system message. Without it a
+// model knows only what it guesses about itself (pi.dev measured Qwen 35B
+// skipping its reasoning on about half of its agent steps without such a
+// line). Kept current like the mode and backend notes: refreshed every step
+// and on every attempt, so /model, a failover hop and a vision hop each send
+// the name of the model that actually gets the request. The line only
+// changes when the model does, so the cached prompt prefix holds.
+const MODEL_START = "<!-- omni:model -->";
+const MODEL_END = "<!-- /omni:model -->";
+const MODEL_BLOCK_RE = /\n*<!-- omni:model -->[\s\S]*?<!-- \/omni:model -->\n*/g;
+
+export function modelNote(model) {
+  if (!model?.id && !model?.key) return "";
+  const via = model.provider?.label || model.providerName;
+  const key = model.key && model.key !== model.id ? `Omni model ${model.key}` : "";
+  const detail = [key, via ? `served by ${via}` : ""].filter(Boolean).join(", ");
+  return `# Model\nThis request is answered by the model ${model.id || model.key}${detail ? ` (${detail})` : ""}.`;
+}
+
+export function syncModelGuidance(messages, model) {
+  const sys = messages?.[0];
+  if (!sys || sys.role !== "system" || typeof sys.content !== "string") return false;
+  const base = sys.content.replace(MODEL_BLOCK_RE, "\n").replace(/\n+$/, "");
+  const note = modelNote(model);
+  // Already naming this model: leave it where it is, so what a PreModelCall
+  // hook added after it stays last and the prompt doesn't change.
+  if (note && sys.content.includes(`${MODEL_START}\n${note}\n${MODEL_END}`)) return true;
+  const content = note ? `${base}\n\n${MODEL_START}\n${note}\n${MODEL_END}` : base;
+  if (content !== sys.content) messages[0] = { ...sys, content };
+  return Boolean(note);
 }
 
 // ── Context-window management ────────────────────────────────────────────
@@ -1152,6 +1186,10 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
   // Set when a vision-fallback request fails: the rest of the turn stays on
   // the user's model (images omitted) instead of stopping.
   let visionFallbackFailed = false;
+  // Set while a step is being resent after compacting for a "too long"
+  // refusal, so a conversation that still doesn't fit ends with the error
+  // instead of compacting in a loop. Cleared by the next reply.
+  let overflowCompacted = false;
 
   // Hitting the cap: wait, then give the model a fresh budget and let it pick
   // up where it stopped. A provider that still refuses after the wait is left
@@ -1209,6 +1247,8 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
     syncModeGuidance(messages);
     // Likewise where its commands run (/backend: local, Docker or SSH).
     syncBackendGuidance(messages);
+    // And which model it is talking to (/model can change it between turns).
+    syncModelGuidance(messages, model);
 
     // Notes the user sent with /btw while this turn was running: hand them to
     // the model before its next step, so it can steer without being stopped.
@@ -1378,12 +1418,36 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
         i--;
         continue;
       }
+      // The provider refused the request as too long for the model: the
+      // window is unknown or smaller than configured, or one step added more
+      // than the room left. Compact now and resend the step, once.
+      if (isContextOverflow(e) && !overflowCompacted) {
+        overflowCompacted = true;
+        const why = (e.message || String(e)).split(/\r?\n/)[0].slice(0, 120);
+        const r = await forgeCompact(messages, {
+          model, settings, sessionGoal, trigger: "overflow", signal, source: session?.file || "session",
+        });
+        for (const err of r.hookErrors || []) warnLine(`hook ${err}`);
+        if (r.done) {
+          compactionsRun++;
+          session.setContextTokens(estimateTokens(messages));
+          warnLine(
+            `${model.key} refused the request as too long (${why}) — ` +
+            (r.mode === "forge" ? `summarized ${r.dropped} older message(s) with ${r.summarizer}` : `compacted ${r.dropped} older message(s)`) +
+            ", resending",
+          );
+          i--;
+          continue;
+        }
+        warnLine(`${model.key} refused the request as too long, and compacting could not help (${r.reason || "nothing to drop"})`);
+      }
       errorLine(e.message || String(e));
       session.append({ type: "error", message: e.message || String(e) });
       return { stop: "error", error: e.message || String(e) };
     }
 
     const msg = resp.message;
+    overflowCompacted = false;
 
     // PostModelCall (extensions): see the reply; a { content } answer changes
     // what is kept in the history (what was streamed is already on screen).
