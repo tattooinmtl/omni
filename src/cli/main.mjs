@@ -52,6 +52,23 @@ function stopBackgroundChildren() {
 }
 
 export async function main(args) {
+  // The terminal can go away without a SIGHUP (a console host that exits, a
+  // closed pipe): the next write fails with EPIPE or EIO, and with no handler
+  // that error crashed Omni without its cleanup. Same cleanup as SIGHUP,
+  // without writing to the terminal again. Any other stream error is left
+  // alone, as before. Registered before Omni's first write (the hardware
+  // scan notice, a warning): set up later, that first write's EPIPE escaped
+  // and Omni exited 1. saveOnExit is defined further down and plugged in then.
+  let saveOnTerminalGone = () => {};
+  const terminalGone = (e) => {
+    if (e?.code !== "EPIPE" && e?.code !== "EIO") throw e;
+    saveOnTerminalGone();
+    stopBackgroundChildren();
+    process.exit(129);
+  };
+  process.stdout.on("error", terminalGone);
+  process.stderr.on("error", terminalGone);
+
   // Runtime-pack tools (vendor/: ffmpeg, rg, fd, jq, language servers) win
   // over PATH, for Omni's own lookups and every child process it starts.
   addVendorToPath();
@@ -361,19 +378,8 @@ export async function main(args) {
   // button; the OS kills the process a few seconds later regardless, so tear
   // down now (neural view, MCP servers, sidecars) instead of being cut off.
   process.on("SIGHUP", () => { saveOnExit(); stopBackgroundChildren(); process.exit(129); });
-  // The terminal can go away without a SIGHUP (a console host that exits, a
-  // closed pipe): the next write fails with EPIPE or EIO, and with no handler
-  // that error crashed Omni without its cleanup. Same cleanup as SIGHUP,
-  // without writing to the terminal again. Any other stream error is left
-  // alone, as before.
-  const terminalGone = (e) => {
-    if (e?.code !== "EPIPE" && e?.code !== "EIO") throw e;
-    saveOnExit();
-    stopBackgroundChildren();
-    process.exit(129);
-  };
-  process.stdout.on("error", terminalGone);
-  process.stderr.on("error", terminalGone);
+  // The terminal-gone handler (top of main) saves the model from here on.
+  saveOnTerminalGone = saveOnExit;
 
   // The mutable CLI context shared by the REPL and every command handler.
   const ctx = {

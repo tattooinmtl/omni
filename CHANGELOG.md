@@ -8,6 +8,12 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.83 — 2026-12-16
+
+- **Shipped:** this PR · — · TattooAI/reaudit-3-6-82 · acf167b9-d172-42c4-938e-dce3edf8b5e6
+- **The terminal-gone fix from 3.6.82 now covers startup too (main CI was red on Node 20).** The EPIPE/EIO handler was set up after Omni's first writes (the one-time hardware scan notice, early warnings). A terminal that was already gone made that first write fail, `main()` rejected and Omni exited 1 without cleanup. The handler is now registered at the top of `main()`; the model save plugs in once it exists. It passed on Node 24 only by write timing: a small check showed a late handler exits 1 on both Node 20 and 24.
+- Tests: `robustness-8.test.mjs` passes on Node 20.20.2 and 24.18.0.
+
 ## 3.6.82 — 2026-12-16
 
 - **Shipped:** this PR · — · TattooAI/pidev-gaps-5-8 · 0597ddac-87ee-4ec7-9425-4359cc26ca5c
