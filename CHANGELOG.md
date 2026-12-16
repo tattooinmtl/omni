@@ -8,9 +8,19 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.85 — 2026-12-16
+
+- **Shipped:** this PR · — · TattooAI/pr-ci-green · 13f78c08-3342-4ecc-8c4e-1f1c7fd66bef
+- Makes a PR's GitHub CI able to pass, so merges can wait for it. On PR #147 it failed on both Node versions, for three different reasons.
+- **The browser tool waits for a page that is still loading before it reads it or acts on it.** A click or a submit starts a navigation and returns. Reading right after it (`snapshot`, `text`, `html`, `extract`, `screenshot`) or acting on the new page (click, type, press, scroll, select) ran on a page that had only just arrived: empty, with no `<body>`, so `snap()` crashed ("Cannot read properties of null (reading 'childNodes')") and lookups said "no element matches". They now wait until the page is parsed, up to 10 s, then read it anyway as before. `browser_wait`'s `url` matches the page that is actually showing, once it is parsed, not the address the moment a navigation starts. `snap()` on a page with no root element yet says it has no content instead of crashing. The timings are named constants (`PAGE_POLL_MS`, `READY_TIMEOUT_MS`, `ACTION_SETTLE_MS`). The user's own JavaScript (`eval`, `browser_evaluate`) does not wait, on purpose: it may mean to run on a loading page, and `wait()` is there when it doesn't.
+- **The installer tests work on a PR checkout.** A PR checkout has no branch, so they passed `OMNI_BRANCH=HEAD` and the clone failed with "Remote branch HEAD not found" on every PR. A shared helper, `tests/_installer-source.mjs`, then copies the commit into a throwaway repo on a named branch (the checkout itself is not touched). The installers did nothing wrong: a real install always has a branch.
+- **router-bridge: diagnostics, not a fix.** Once in 28 CI jobs (Windows, Node 24) the first reply from `service.py` took over 15 s, stderr empty, while every later reply was fine. It never happens locally (first reply in about 100 ms), and it isn't the model load (no model file ships). The cause is unknown, so the test now reports the process state on a timeout and logs when a late reply arrives. The user waived this one failure; it is listed in AGENTS.md.
+- **AGENTS.md, step 6:** wait for the PR's CI, then the agent merges it, never the user. CI failures the user has waived are listed there; anything else blocks.
+- Tests: `browser-run.test.mjs` (a slow page: `wait({url})`, and `snap()`, `text()` and `type()` right after a click; on the old code these fail with the CI errors), `termux-installer` / `unix-installer-deps` pass on a detached HEAD.
+
 ## 3.6.84 — 2026-12-16
 
-- **Shipped:** this PR · — · TattooAI/security-findings-review-f7780f · 13f78c08-3342-4ecc-8c4e-1f1c7fd66bef
+- **Shipped:** #147 · c66f245 · TattooAI/security-findings-review-f7780f · 13f78c08-3342-4ecc-8c4e-1f1c7fd66bef
 - Three fixes from a security review.
 - **Auto mode (/yolo) asks before every high-risk command again, not only deletes.** Registry edits, scheduled tasks, services, `Set-ExecutionPolicy`, Defender, firewall, `bcdedit`, `shutdown`, force-push and shell writes into Omni's own folder used to run without a prompt in auto mode. Now they ask, the same as in default mode, and turning /yolo on at that question doesn't answer it. A non-interactive auto session refuses them. `create_tool` and "ask" tools still run without asking. The /mode, /yolo and README wording says so.
 - **Git commands that throw away work or overwrite the remote now count as high risk:** `git checkout -- <path>`, `git checkout .`, `git checkout -f`, `git restore` (unless it only unstages with `--staged`) and `git push --force` / `-f` / `--force-with-lease` / `+branch`. A bare `git checkout file.js` still isn't caught, because its text looks like switching to a branch.
