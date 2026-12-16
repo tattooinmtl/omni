@@ -258,7 +258,7 @@ export const COMMANDS = [
       try { extractAtomsFromMessages(ctx.messages, { source: ctx.session?.file || "session" }); } catch { /* best-effort */ }
       const r = await forgeCompact(ctx.messages, {
         model: ctx.model, settings: ctx.settings, keepTail: force ? 2 : 8, focus: rest, trigger: "manual",
-        source: ctx.session?.file || "session",
+        source: ctx.session?.file || "session", session: ctx.session,
       });
       for (const err of r.hookErrors || []) warnLine(`hook ${err}`);
       if (!r.done) {

@@ -133,7 +133,7 @@ export function buildResult({ stop = "done", error = null, messages = [], sessio
     mode,
     turns: assistants.length,
     toolCalls: assistants.reduce((n, m) => n + (m.tool_calls?.length || 0), 0),
-    usage: { promptTokens: cost.promptTokens || 0, completionTokens: cost.completionTokens || 0, totalTokens: cost.totalTokens || 0 },
+    usage: { promptTokens: cost.promptTokens || 0, completionTokens: cost.completionTokens || 0, totalTokens: cost.totalTokens || 0, cachedTokens: cost.cachedTokens || 0 },
     durationMs: Date.now() - startedAt,
   };
 }

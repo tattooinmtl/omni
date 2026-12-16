@@ -890,7 +890,7 @@ async function maybeAutoCompact({ model, settings, messages, session, sessionGoa
   const used = session.contextTokens || estimateTokens(messages);
   if (used < threshold) return false;
   const r = await forgeCompact(messages, {
-    model, settings, sessionGoal, trigger: "auto", signal, source: session?.file || "session",
+    model, settings, sessionGoal, trigger: "auto", signal, source: session?.file || "session", session,
   });
   for (const err of r.hookErrors || []) warnLine(`hook ${err}`);
   if (!r.done) {
@@ -1425,7 +1425,7 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
         overflowCompacted = true;
         const why = (e.message || String(e)).split(/\r?\n/)[0].slice(0, 120);
         const r = await forgeCompact(messages, {
-          model, settings, sessionGoal, trigger: "overflow", signal, source: session?.file || "session",
+          model, settings, sessionGoal, trigger: "overflow", signal, source: session?.file || "session", session,
         });
         for (const err of r.hookErrors || []) warnLine(`hook ${err}`);
         if (r.done) {

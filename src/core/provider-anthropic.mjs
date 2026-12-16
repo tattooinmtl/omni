@@ -153,6 +153,7 @@ export async function readAnthropicStream(res, onToken) {
       const u = data.message?.usage || {};
       usage.prompt_tokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
       usage.completion_tokens = u.output_tokens || 0;
+      usage.cached_tokens = u.cache_read_input_tokens || 0;
     } else if (type === "content_block_start") {
       const b = data.content_block || {};
       blocks.set(data.index, { type: b.type, id: b.id, name: b.name, json: "" });

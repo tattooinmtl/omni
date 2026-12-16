@@ -116,7 +116,7 @@ export async function readResponsesStream(res, onToken) {
       calls.set(data.item.id, { ...c, call_id: data.item.call_id, name: data.item.name || c.name, arguments: data.item.arguments ?? c.arguments });
     } else if (type === "response.completed" || type === "response.incomplete") {
       const r = data.response || {};
-      if (r.usage) usage = { prompt_tokens: r.usage.input_tokens || 0, completion_tokens: r.usage.output_tokens || 0, total_tokens: r.usage.total_tokens || 0 };
+      if (r.usage) usage = { prompt_tokens: r.usage.input_tokens || 0, completion_tokens: r.usage.output_tokens || 0, total_tokens: r.usage.total_tokens || 0, cached_tokens: r.usage.input_tokens_details?.cached_tokens || 0 };
       finishReason = type === "response.incomplete" ? "length" : null;
     } else if (type === "response.failed" || type === "error") {
       const e = data.response?.error || data.error || data;
