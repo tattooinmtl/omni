@@ -13,6 +13,7 @@
 // <think>…</think>.
 
 import { sseEvents } from "./provider-anthropic.mjs";
+import { effortFor } from "./effort.mjs";
 
 const stripThinkText = (s) => String(s || "").replace(/<think>[\s\S]*?<\/think>\s*/g, "").replace(/<think>[\s\S]*$/, "");
 
@@ -70,7 +71,7 @@ export function buildResponsesBody({ model, messages, tools, nativeTools = true 
   const tier = String(model.reasoning || "").toLowerCase();
   const param = model.provider?.reasoningParam;
   if (tier && tier !== "off" && param && param !== "none") {
-    body.reasoning = { effort: tier === "extra" || tier === "xhigh" ? "high" : tier, summary: "auto" };
+    body.reasoning = { effort: effortFor(tier, model.reasoningLevels ?? model.provider?.reasoningLevels) || "medium", summary: "auto" };
   } else {
     body.temperature = 0.2;
   }

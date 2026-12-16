@@ -9,10 +9,13 @@
 // Sends stream:true, parses the SSE response, calls onToken for each text delta,
 // and returns { message, finishReason, usage } once the stream ends.
 import { providerKeyEnvVar } from "./env-keys.mjs";
-import { applyRequestExtras, normalizeBaseUrl } from "../local/request-extras.mjs";
+import { applyRequestExtras, normalizeBaseUrl, isThinkingFixed, templateReasoningLevels, loadTemplateReasoningLevels } from "../local/request-extras.mjs";
 import { recordRateLimits, noteRefusal } from "./rate-limits.mjs";
 import { ANTHROPIC_VERSION, buildAnthropicBody, readAnthropicStream } from "./provider-anthropic.mjs";
 import { buildResponsesBody, readResponsesStream } from "./provider-responses.mjs";
+import { effortFor } from "./effort.mjs";
+
+export { effortFor };
 
 // Which wire a provider speaks: "chat" (OpenAI chat completions, the
 // default), "anthropic" (Anthropic Messages: provider-anthropic.mjs) or
@@ -38,10 +41,47 @@ export function authHeaders(provider) {
   return headers;
 }
 
+// A llama.cpp server (the "local" provider, or one marked llamaCpp: true).
+function isLlamaCpp(model) {
+  return model?.providerName === "local" || model?.provider?.llamaCpp === true;
+}
+
+// The levels a llama.cpp template reports for this model, when the effort
+// is to be sent per request (not for a server started with a fixed level).
+function llamaLevels(model) {
+  const base = model?.provider?.baseUrl;
+  if (!isLlamaCpp(model) || isThinkingFixed(base)) return null;
+  return templateReasoningLevels(base, model.id);
+}
+
+// Read the template's levels before the first request (cached after).
+async function ensureLlamaLevels(model) {
+  const base = model?.provider?.baseUrl;
+  if (!isLlamaCpp(model) || isThinkingFixed(base) || !base) return;
+  await loadTemplateReasoningLevels(base, model.id);
+}
+
 function applyReasoning(body, model) {
   const tier = String(model.reasoning || "").toLowerCase();
-  if (!tier || tier === "off") return;
-  const effort = tier === "extra" || tier === "xhigh" ? "high" : tier;
+  // llama.cpp: the level goes in the template's own switches, so a level
+  // turns thinking on even where the server was started with it off, and
+  // off turns it off.
+  const templ = llamaLevels(model);
+  if (templ) {
+    const effort = effortFor(tier, templ);
+    const kw = { ...(body.chat_template_kwargs || {}) };
+    if (!effort) {
+      kw.enable_thinking = false;
+    } else {
+      kw.enable_thinking = true;
+      kw.reasoning_effort = effort;
+      body.reasoning_effort = effort;
+    }
+    body.chat_template_kwargs = kw;
+    return;
+  }
+  const effort = effortFor(tier, model.reasoningLevels ?? model.provider?.reasoningLevels);
+  if (!effort) return;
   // The model's own field wins (MiniMax-M4 takes reasoning_effort while the
   // rest of minimax.io sends none), then the provider's, then the standard one.
   const own = model.reasoningParam ?? model.provider.reasoningParam;
@@ -407,6 +447,7 @@ export async function chatStream({ model, messages, tools, signal, onToken, onTo
     return kind === "anthropic" ? await readAnthropicStream(res, onToken) : await readResponsesStream(res, onToken);
   }
   const url = base + "/chat/completions";
+  await ensureLlamaLevels(model);
   const body = buildChatBody({ model, messages, tools });
   const res = guardIdle(await postWithTokenCap(url, model, body, { signal, onTokenCap, timeoutMs }), model);
   const out = await consumeStream(res, onToken);
@@ -423,6 +464,7 @@ export async function chatStream({ model, messages, tools, signal, onToken, onTo
 // Tool definitions are baked into the prompt; the caller parses <tool_call> XML.
 export async function completionStream({ model, prompt, signal, onToken, onTokenCap, timeoutMs = 0 }) {
   const url = ensureValidBaseUrl(model.provider, `model ${model.key}`) + "/completions";
+  await ensureLlamaLevels(model);
   const body = {
     model: model.id,
     prompt,

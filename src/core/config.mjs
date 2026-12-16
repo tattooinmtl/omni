@@ -1167,6 +1167,10 @@ export function resolveModel(settings, modelKey) {
     // And the request field that carries it, when this model takes one its
     // provider doesn't (MiniMax-M4's reasoning_effort). Unset = the provider's.
     reasoningParam: m.reasoningParam,
+    // The efforts this model takes, when it doesn't take the usual
+    // low/medium/high (a model with xhigh, or without low): provider.mjs
+    // sends the nearest one. Unset = the usual ones.
+    reasoningLevels: Array.isArray(m.reasoningLevels) ? m.reasoningLevels : (Array.isArray(provider.reasoningLevels) ? provider.reasoningLevels : undefined),
     nativeTools: m.nativeTools !== false && provider.nativeTools !== false,
     // Whether this model can actually see images. Separate from nativeTools:
     // tool-calling support says nothing about vision, and conflating the two
