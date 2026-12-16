@@ -184,6 +184,25 @@ function extractZip(zip, destDir) {
   throw new Error("unzip failed: need `unzip` or `tar` on PATH");
 }
 
+// After unpacking, everything in the package must be a plain file or folder.
+// A symlink or junction could point anywhere (~/.ssh, Omni's own install), and
+// placePackage's copy follows links, so the target's contents would be copied
+// in, or written through. The walk never follows a link, so anything it
+// accepts lies inside `dir`. Exported for testing.
+export function assertExtractedTreeSafe(dir) {
+  const walk = (d) => {
+    for (const name of fs.readdirSync(d)) {
+      const full = path.join(d, name);
+      const st = fs.lstatSync(full);
+      const rel = path.relative(dir, full);
+      if (st.isSymbolicLink()) throw new Error(`package contains a link (${rel}) — refusing to install`);
+      if (st.isDirectory()) walk(full);
+      else if (!st.isFile()) throw new Error(`package contains something that is not a file or folder (${rel}) — refusing to install`);
+    }
+  };
+  walk(dir);
+}
+
 // The zip may extract flat or under a single top-level folder. Find omni-pkg.json
 // at the root or one level down, and return that directory as the payload root.
 function findManifestRoot(dir) {
@@ -290,6 +309,7 @@ export async function installPackage(name, opts = {}) {
 
     const extractDir = path.join(tmp, "x");
     extractZip(zipPath, extractDir);
+    assertExtractedTreeSafe(extractDir);
     const root = findManifestRoot(extractDir);
     const manifest = readManifest(root);
     if (manifest.name !== pkg.name) {
