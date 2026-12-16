@@ -36,15 +36,17 @@ is how it gets its follow-up: the next session finds it. (From 3.6.62 to
 4. **Add an entry to [CHANGELOG.md](CHANGELOG.md)** for that version in the
    same PR (see below). No change reaches `main` without one.
 5. Commit and push to a branch.
-6. Open a PR into `main`, wait for its GitHub CI (the `tests` workflow) to
-   finish, then **merge it yourself**. Never leave the merge to the user:
-   they won't remember to do it. Don't poll the checks in a loop: if your
-   harness wakes you when CI finishes or fails, wait for that; otherwise look
-   once the run has had time to finish (it takes about 10 minutes). Merge
-   when CI is green, or when the only failures are ones the user has waived
-   (below). Any other failing check blocks the merge: fix it on the branch,
-   push, and wait for CI again. (Until 3.6.84 this step said to merge right
-   away without waiting; PR #147 merged before its CI had even run.)
+6. Open a PR into `main` and turn on auto-merge for it:
+   `gh pr merge <number> --auto --merge`. `main` is protected (since
+   3.6.85): both CI test jobs, `test (20)` and `test (24)`, must pass, and
+   GitHub then merges the PR by itself. Never leave the merge to the user:
+   they won't remember to do it. Don't poll the checks.
+   - **CI fails:** if the only failures are ones the user has waived (below),
+     merge it with the admin override, `gh pr merge <number> --admin --merge`,
+     and report what the waived test printed. Any other failure blocks: fix
+     it on the branch and push; auto-merge waits for the new run.
+   - (Until 3.6.84 this step said to merge right away without waiting; PR
+     #147 merged before its CI had even run.)
 
 Pushing and merging on this repo (`tattooinmtl/omni`) is pre-authorized, so do
 it without stopping to ask. Ask only when the local suite fails, CI fails with
