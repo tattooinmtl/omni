@@ -8,6 +8,23 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.82 — 2026-12-16
+
+- **Shipped:** this PR · — · TattooAI/pidev-gaps-5-8 · 0597ddac-87ee-4ec7-9425-4359cc26ca5c
+- The second half of the pi.dev changelog comparison (gaps 5 to 8).
+- **MCP speaks a current protocol revision.** Omni asked every server for 2024-11-05 while offering elicitation, a 2025-06-18 feature, so a server going by the revision would never send it a form. It now asks for 2025-11-25, goes on in whichever revision the server answers with, and names it on every later HTTP request (`MCP-Protocol-Version`, required since 2025-06-18). `clientInfo` carries Omni's real version instead of `0.1.0`.
+  - A server's `notifications/tools/list_changed` reads the tool list again (stdio, SSE, and notifications inside an HTTP reply). Tools a server added later stayed invisible until a reconnect.
+  - A tool result sent only as `structuredContent` is shown as its JSON, and a `resource_link` names what it links to (it was a bare `[resource_link]`).
+- **`/cost` counts everything the session spent.** Only the conversation's own steps were counted. Now self_review, in-process sub-agents (their sessions name the main one as parent, looked up when the usage arrives, so `/clear` in between is fine), worktree sub-agents (from their result line) and compaction summaries (`/compact`, auto, and the overflow recovery) all count in the totals. They are shown apart as "of which … by sub-agents, reviews and summaries" and never make the conversation look fuller.
+  - Cached prompt tokens are read from each provider's field (OpenAI `prompt_tokens_details.cached_tokens`, DeepSeek `prompt_cache_hit_tokens`, Anthropic `cache_read_input_tokens`, Responses `input_tokens_details.cached_tokens`). `/cost` shows how many came from cache, with a percentage, so MiniMax's automatic prefix cache can finally be measured. A headless run's `usage` carries `cachedTokens`.
+- **Thinking levels follow what the model takes.** A model or provider entry can list `reasoningLevels`. The effort sent is the `/effort` tier if listed, else the nearest listed one (a tie goes up). So `xhigh` is sent as `xhigh` where a model lists it, and a model without `low` or `medium` is never sent one. Without a list nothing changes: `xhigh` still goes out as `high`. Both chat and Responses requests use it (new leaf `core/effort.mjs`).
+  - **llama.cpp:** when a local server's chat template reports its levels (`GET /props` → `chat_template_caps.reasoning_effort_levels`, asked once per model, only for the `local` provider or one marked `llamaCpp: true`), `/effort` goes with each request (`reasoning_effort` plus `chat_template_kwargs.enable_thinking`/`reasoning_effort`), without restarting the server. `off` turns thinking off. A server Omni started with a profile's fixed level (Spark) keeps that level and is not asked. Not yet tried against a live llama-server that reports levels.
+- **Two crashes fixed.**
+  - The MCP sign-in callback answers 400 to a request target that isn't a path (`//[`) instead of throwing inside its handler and taking Omni down.
+  - When the terminal goes away without a SIGHUP (a console host that exits, a closed pipe), the next write's EPIPE/EIO crashed Omni with exit 1 and no cleanup. It now runs the SIGHUP cleanup (saves the model, stops background children) and exits 129.
+- Not done: ending a stdio MCP server's helper processes when the server exits on its own. On Windows the server runs under `cmd.exe`, which keeps the pipe open, so the exit can't be seen in time, and the process tree is gone once it can. A Linux-only fix could not be tested here or in CI (Windows).
+- Tests: new `mcp-protocol.test.mjs`, `usage-accounting.test.mjs`, `thinking-levels.test.mjs`, `robustness-8.test.mjs`.
+
 ## 3.6.81 — 2026-12-16
 
 - **Shipped:** this PR · — · TattooAI/pidev-harness-changelog-review-7cd9ec · 0597ddac-87ee-4ec7-9425-4359cc26ca5c
