@@ -346,7 +346,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
       default: "default mode: your permission settings apply",
       "accept-edits": "accept edits: file edits run without asking",
       plan: "plan mode: read-only until you approve a plan",
-      auto: "auto (yolo): nothing asks except deleting or removing things",
+      auto: "auto (yolo): nothing asks except deletes and high-risk commands",
     }[m] || m;
     if (footer) flashNote(text);
     else { process.stdout.write("\n"); infoLine(text); if (promptActive) rl.prompt(true); }
@@ -509,7 +509,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
 
   // Permission "ask" confirmation, asked in the prompt itself mid-turn.
   // `info.autoOk`: turning auto mode on (/yolo) while this is asked answers
-  // it yes. A delete never has it, so it is asked again.
+  // it yes. A delete or high-risk command never has it, so it is asked again.
   ctx.confirmToolUse = async function confirmToolUse(name, summary, info = {}) {
     return ctx.askLine(c.yellow(`  allow ${name}${summary ? ` (${String(summary).slice(0, 80)})` : ""}? [y/N/a=always] `), {
       recheck: () => (info?.autoOk && getPermissionMode() === "auto" ? "y" : null),

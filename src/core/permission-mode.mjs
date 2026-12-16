@@ -7,7 +7,9 @@
 //                 exit_plan_mode; nothing changes until you approve it
 //   auto          /yolo. Nothing asks ("ask" counts as "allow"; "deny" still
 //                 denies) except a command that deletes or removes something
-//                 (isDeleteCommand in tools/index.mjs).
+//                 (isDeleteCommand in tools/index.mjs) or any other high-risk
+//                 command (commandRisk level "blocked": registry, services,
+//                 firewall, boot config, force-push…).
 //
 // Shift+Tab cycles default → accept-edits → plan. auto is only set on
 // purpose (/yolo, /mode auto, --mode auto, settings.permissionMode).
