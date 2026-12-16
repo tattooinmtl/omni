@@ -108,6 +108,19 @@ await test("commandRisk marks deletes; a single-file rm still isn't blocked in d
   assert.equal(commandRisk("reg add HKCU\\X").destructive, false);
 });
 
+await test("git commands that throw away work or overwrite the remote are high risk", () => {
+  for (const cmd of [
+    "git checkout -- .", "git checkout -- src/a.js", "git checkout .", "git checkout HEAD -- a.txt", "git checkout -f main",
+    "git restore .", "git restore src/a.js", "git restore --staged --worktree a.js", "git restore -s HEAD~1 a.js",
+    "git push --force", "git push -f origin main", "git push --force-with-lease", "git push origin +main", "git push -uf origin x",
+    "cd repo && git checkout -- .",
+  ]) assert.equal(commandRisk(cmd).level, "blocked", cmd);
+  for (const cmd of [
+    "git checkout -b feature", "git checkout main", "git restore --staged a.js", "git push", "git push -u origin main",
+    "git push --follow-tags", "git status",
+  ])assert.notEqual(commandRisk(cmd).level, "blocked", cmd);
+});
+
 const never = async () => { throw new Error("asked, but should not have"); };
 
 await test("auto mode: a high-risk command that deletes nothing runs without asking", async () => {

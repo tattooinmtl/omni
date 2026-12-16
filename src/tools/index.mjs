@@ -264,6 +264,17 @@ const BLOCKED_PATTERNS = [
   { re: /\brmdir\b[^\n]*(\/s|-r|--recursive)/, reason: "recursively deletes a directory — irreversible" },
   { re: /\bdel\b[^\n]*(\/s|\/q)/, reason: "force/recursively deletes files — irreversible" },
   { re: /\bgit\s+(reset\s+--hard|clean\s+-[^\n]*[xfd])/, reason: "discards uncommitted work irreversibly" },
+  // `git checkout -- <path>`, `git checkout .` and `git checkout -f` overwrite
+  // working-tree changes; `git checkout -b x` or `git checkout main` don't.
+  // (A bare `git checkout file.js` also discards, but can't be told apart
+  // from a branch name by its text.)
+  { re: /\bgit\s+checkout\b[^\n;&|]*(?:\s--(?:\s|$)|\s\.(?:\s|$)|\s(?:-f|--force)\b)/, reason: "overwrites uncommitted changes in the working tree — irreversible" },
+  // `git restore` rewrites the working tree unless it only unstages
+  // (--staged without --worktree). The command is lowercased before matching,
+  // so -S (staged) can't be told from -s (source): only --staged counts as safe.
+  { re: /\bgit\s+restore\b(?![^\n;&|]*\s--staged\b)|\bgit\s+restore\b(?=[^\n;&|]*\s(?:--worktree|-w)\b)/, reason: "overwrites uncommitted changes in the working tree — irreversible" },
+  // Force-push replaces the remote branch; commits only the remote had are lost.
+  { re: /\bgit\s+push\b[^\n;&|]*(?:\s--force\b|\s-[a-z]*f[a-z]*\b|\s\+\S)/, reason: "force-pushes, overwriting the remote branch's history" },
   { re: /\bformat\b\s+[a-z]:/, reason: "formats a disk volume — irreversible data loss" },
   { re: /\bshutdown\b/, reason: "shuts down or restarts the computer" },
   // Windows Registry — autostart entries, security settings, installed-software
