@@ -7,9 +7,11 @@
 //                 exit_plan_mode; nothing changes until you approve it
 //   auto          /yolo. Nothing asks ("ask" counts as "allow"; "deny" still
 //                 denies) except a command that deletes or removes something
-//                 (isDeleteCommand in tools/index.mjs) or any other high-risk
+//                 (isDeleteCommand in tools/index.mjs), any other high-risk
 //                 command (commandRisk level "blocked": registry, services,
-//                 firewall, boot config, force-push…).
+//                 firewall, boot config, force-push…), a tool call that
+//                 amounts to one (toolCallCommand: delete_path, git_*), and
+//                 create_tool.
 //
 // Shift+Tab cycles default → accept-edits → plan. auto is only set on
 // purpose (/yolo, /mode auto, --mode auto, settings.permissionMode).
@@ -133,7 +135,7 @@ const NOTES = {
     "If the request is still vague, ask the user (ask_user) instead of guessing.",
   ].join("\n"),
   "accept-edits": "# Mode: accept edits\nFile edits run without asking the user. Shell commands still follow their permission settings.",
-  auto: "# Mode: auto\nTools run without asking the user, except commands that delete or remove something. Be deliberate: check before you change or delete anything the user did not point you at.",
+  auto: "# Mode: auto\nTools run without asking the user, except deleting or removing something, other high-risk commands (registry, services, firewall, force-push, discarding uncommitted work) and create_tool. Be deliberate: check before you change or delete anything the user did not point you at.",
 };
 
 export function syncModeGuidance(messages, m = mode) {
