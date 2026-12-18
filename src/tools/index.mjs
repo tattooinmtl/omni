@@ -329,7 +329,8 @@ export function touchesOmniInstall(command, { cwd = process.cwd(), installRoot =
 // ; & | ( or sudo / xargs / -exec), so "git commit -m 'del x'" isn't one.
 const DELETE_PATTERNS = [
   /(?:^|[;&|(`]|\$\(|\b(?:sudo|doas|xargs|-exec|exec|call|cmd(?:\.exe)?\s+\/c|powershell(?:\.exe)?(?:\s+-\w+)*\s+(?:-command\s+)?["']?))\s*(?:rm|del|erase|rd|rmdir|unlink|shred|remove-item|ri|trash|trash-put|gio\s+trash)(?:\.exe)?(?=[\s;&|)"']|$)/,
-  /\bgit\s+(?:rm|clean|reset\s+--hard|branch\s+-d|push\s+[^\n;&|]*(?:--delete|\s:\S)|stash\s+(?:drop|clear)|worktree\s+remove)\b/,
+  // tag -d / -f drop or replace a tag; remote remove drops its tracking branches.
+  /\bgit\s+(?:rm|clean|reset\s+--hard|branch\s+-d|push\s+[^\n;&|]*(?:--delete|\s:\S)|stash\s+(?:drop|clear)|worktree\s+remove|tag\s+(?:-d|--delete|-f|--force)|remote\s+(?:remove|rm))\b/,
   /\breg(?:\.exe)?\s+delete\b/,
   /\bremove-itemproperty\b/,
   /\bclear-content\b/,
@@ -385,6 +386,20 @@ export function toolCallCommand(name, args = {}, { cwd = process.cwd() } = {}) {
       try { dir = fs.lstatSync(full).isDirectory(); } catch { /* missing: treat as a file */ }
       return dir ? "rm -r x" : "rm x";
     }
+    // extensions/git-ops.js: the command each call runs, minus its names.
+    case "git_push":
+      return a.force ? "git push --force-with-lease" : null;
+    case "git_checkout":
+      return a.path ? "git checkout -- x" : null;
+    case "git_stash":
+      return ["drop", "clear"].includes(a.action) ? `git stash ${a.action}` : null;
+    case "git_branch":
+      return a.action === "delete" ? `git branch ${a.force ? "-D" : "-d"} x` : null;
+    case "git_tag":
+      if (a.action === "delete") return "git tag -d x";
+      return a.action === "create" && a.force ? "git tag -f x" : null;
+    case "git_remote":
+      return a.action === "remove" ? "git remote remove x" : null;
     default:
       return null;
   }
