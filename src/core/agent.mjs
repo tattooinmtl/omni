@@ -4,7 +4,7 @@
 import { chatStream, completionStream } from "./provider.mjs";
 import { activateAccount, resolveModel, redactForModel, saveSettings, SETTINGS_PATH } from "./config.mjs";
 import { renderTemplate } from "../integrations/router.mjs";
-import { tools, runTool, commandRisk } from "../tools/index.mjs";
+import { tools, runTool, commandRisk, toolCallCommand } from "../tools/index.mjs";
 import {
   parseTextToolCalls, buildParamRegistry, hasToolIntent, leakedToolCallText,
   stripThink, stripToolCallText, textToolInstructions, recoveryMessage,
@@ -985,17 +985,28 @@ export async function checkPermission(name, summary, permissions, confirmTool, a
 // execution policy, Defender, firewall, boot config, shutdown, writes into
 // Omni's own install), and so does any delete (isDeleteCommand), even a
 // single file. Turning /yolo on at this question doesn't answer it.
+//
+// Tools that do the same as such a command (delete_path, the git_* tools)
+// go through it too, judged as the command they amount to (toolCallCommand
+// in tools/index.mjs): the same call must not ask through run_shell and run
+// silently through a tool.
+export const SHELL_GATED_TOOLS = new Set(["run_shell", "run_test", "start_process"]);
 export async function checkCommandRisk(name, args, confirmTool) {
-  if (name !== "run_shell" && name !== "run_test" && name !== "start_process") return null;
-  const risk = commandRisk(args?.command);
+  const shell = SHELL_GATED_TOOLS.has(name);
+  const command = shell ? args?.command : toolCallCommand(name, args);
+  if (!shell && !command) return null;
+  const risk = commandRisk(command);
   const auto = getPermissionMode() === "auto";
   if (auto) {
     if (risk.level !== "blocked" && !risk.destructive) return null;
   } else if (risk.level !== "blocked") return null;
   if (!confirmTool) {
-    return { allowed: false, message: `DENIED: this command ${risk.reason}, which requires interactive confirmation, but this session is non-interactive.` };
+    return { allowed: false, message: `DENIED: this ${shell ? "command" : "call"} ${risk.reason}, which requires interactive confirmation, but this session is non-interactive.` };
   }
-  const answer = String((await confirmTool(name, `⚠ ${risk.level === "blocked" ? "HIGH RISK" : "DELETE"} — ${risk.reason}`, { gate: "risk", autoOk: false })) || "").trim().toLowerCase();
+  // A tool call names its target in the question (a shell command's text
+  // is the target itself).
+  const target = shell ? "" : `${argSummary(name, args || {}).slice(0, 40)}: `;
+  const answer = String((await confirmTool(name, `⚠ ${risk.level === "blocked" ? "HIGH RISK" : "DELETE"} — ${target}${risk.reason}`, { gate: "risk", autoOk: false })) || "").trim().toLowerCase();
   if (answer === "y" || answer === "yes" || answer === "a" || answer === "always") {
     return { allowed: true, approvedUnsafe: true };
   }
@@ -1020,7 +1031,8 @@ export async function gateToolCall(name, args = {}, { permissions = null, confir
     const riskGate = await checkCommandRisk(name, args, confirmTool);
     if (riskGate) {
       permission = riskGate;
-      if (riskGate.approvedUnsafe) args.allow_unsafe = true;
+      // allow_unsafe is run_shell's own argument; other tools have none.
+      if (riskGate.approvedUnsafe && SHELL_GATED_TOOLS.has(name)) args.allow_unsafe = true;
     } else {
       const createGate = await checkCreateToolRisk(name, confirmTool);
       if (createGate) permission = createGate;

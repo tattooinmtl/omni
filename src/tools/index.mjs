@@ -365,6 +365,31 @@ export function commandRisk(command) {
   return { level: "normal", reason: "no high-risk pattern detected" };
 }
 
+// The shell command a non-shell tool call amounts to, so the risk gate
+// (checkCommandRisk in agent.mjs) judges delete_path and the git_* tools by
+// the same patterns as run_shell. Without this, `delete_path` on a folder and
+// `git_push force:true` ran with no prompt in any mode while `rm -r` and
+// `git push --force` asked. Names and paths become a neutral "x": only the
+// command's shape is judged, so a file called shutdown.txt can't match an
+// unrelated pattern. Null means the call has no risky shell equivalent.
+export function toolCallCommand(name, args = {}, { cwd = process.cwd() } = {}) {
+  const a = args || {};
+  switch (name) {
+    case "delete_path": {
+      if (typeof a.path !== "string" || !a.path.trim()) return null;
+      const full = path.resolve(cwd, a.path);
+      // The workspace itself: delete_path refuses it outright, so there is
+      // nothing to ask about.
+      if (path.relative(path.resolve(cwd), full) === "") return null;
+      let dir = false;
+      try { dir = fs.lstatSync(full).isDirectory(); } catch { /* missing: treat as a file */ }
+      return dir ? "rm -r x" : "rm x";
+    }
+    default:
+      return null;
+  }
+}
+
 // Kill a process and everything it started. On Windows killing the shell
 // alone leaves cargo/rustc/node running — and a leftover cargo holds the
 // target/ lock, so the next build blocks on it.

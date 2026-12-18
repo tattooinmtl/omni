@@ -125,7 +125,13 @@ export default {
       return `Copied ${from} -> ${to}`;
     },
     delete_path({ path: p }) {
-      fs.rmSync(resolve(p), { recursive: true, force: true });
+      const full = resolve(p);
+      // "." (or "src/..") is inside the workspace by the containment check,
+      // and deleting it wiped every file in the project.
+      if (path.relative(path.resolve(process.cwd()), full) === "") {
+        throw new Error("delete_path: refusing to delete the workspace folder itself; name what inside it to delete");
+      }
+      fs.rmSync(full, { recursive: true, force: true });
       return `Deleted ${p}`;
     },
     make_dir({ path: p }) {
