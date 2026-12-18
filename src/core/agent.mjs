@@ -1054,12 +1054,13 @@ export async function gateToolCall(name, args = {}, { permissions = null, confir
 
 async function checkCreateToolRisk(name, confirmTool) {
   if (name !== "create_tool") return null;
-  // Auto mode (/yolo) asks only before deleting things.
-  if (getPermissionMode() === "auto") return null;
+  // Every mode asks, auto mode (/yolo) too, and turning /yolo on at this
+  // question doesn't answer it: an extension runs on every launch, so it is
+  // at least as risky as the high-risk commands auto mode asks about.
   if (!confirmTool) {
     return { allowed: false, message: `DENIED: create_tool installs a persistent extension and requires interactive confirmation, but this session is non-interactive.` };
   }
-  const answer = String((await confirmTool(name, "installs a NEW extension that runs on every future launch until removed", { gate: "create_tool", autoOk: true })) || "").trim().toLowerCase();
+  const answer = String((await confirmTool(name, "installs a NEW extension that runs on every future launch until removed", { gate: "create_tool", autoOk: false })) || "").trim().toLowerCase();
   if (answer === "y" || answer === "yes" || answer === "a" || answer === "always") return { allowed: true };
   return { allowed: false, message: `DENIED: the user declined to install this extension.` };
 }

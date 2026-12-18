@@ -269,6 +269,12 @@ const BLOCKED_PATTERNS = [
   // (A bare `git checkout file.js` also discards, but can't be told apart
   // from a branch name by its text.)
   { re: /\bgit\s+checkout\b[^\n;&|]*(?:\s--(?:\s|$)|\s\.(?:\s|$)|\s(?:-f|--force)\b)/, reason: "overwrites uncommitted changes in the working tree — irreversible" },
+  // `git switch -f` / `--discard-changes` do the same as `checkout -f`.
+  { re: /\bgit\s+switch\b[^\n;&|]*\s(?:-f|--force|--discard-changes)\b/, reason: "overwrites uncommitted changes in the working tree — irreversible" },
+  // `switch -C` / `--force-create` and `checkout -B` reset a branch that
+  // already exists; commits only it had are lost. Matched on the original
+  // text (caseSensitive): lowercased, -C and -B read as the safe -c and -b.
+  { re: /\bgit\s+(?:switch\b[^\n;&|]*\s(?:-[a-zA-Z]*C\b|--force-create\b)|checkout\b[^\n;&|]*\s-[a-zA-Z]*B\b)/, caseSensitive: true, reason: "resets an existing branch to another commit; commits only that branch had are lost" },
   // `git restore` rewrites the working tree unless it only unstages
   // (--staged without --worktree). The command is lowercased before matching,
   // so -S (staged) can't be told from -s (source): only --staged counts as safe.
@@ -350,7 +356,8 @@ export function isDeleteCommand(command) {
 export function commandRisk(command) {
   const c = String(command || "").toLowerCase();
   const destructive = isDeleteCommand(c);
-  const hit = BLOCKED_PATTERNS.find(({ re }) => re.test(c));
+  const raw = String(command || "");
+  const hit = BLOCKED_PATTERNS.find(({ re, caseSensitive }) => re.test(caseSensitive ? raw : c));
   if (hit) return { level: "blocked", reason: hit.reason, destructive };
   if (touchesOmniInstall(command)) return { level: "blocked", reason: "writes into Omni's own install or settings (extensions, omni.config.json, keys) from the shell", destructive };
   if (destructive) return { level: "caution", reason: "deletes or removes something", destructive };
