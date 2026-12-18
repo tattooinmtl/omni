@@ -71,7 +71,8 @@ Anything not listed here blocks.
 `CHANGELOG.md` is the single source of truth for every change that reached
 `main`. Don't keep a separate push log or bug list; a bug report file (such as
 `NEWBUGS_*.md`) is retired by moving its items into the changelog entry that
-fixes them.
+fixes them. The one other record is the short local work log below, which
+points into the changelog rather than repeating it.
 
 For every PR, before merging, add a `## <version> — <YYYY-MM-DD>` section at
 the top (below the intro), matching the version you bumped to:
@@ -85,6 +86,60 @@ the top (below the intro), matching the version you bumped to:
     changelog edit. Every entry must be traceable to a PR.
 - Then list what changed in plain words: user-visible behaviour first, then
   the tests that pin it.
+
+## The work log: what each job did, kept after its worktree is gone
+
+`docs/WORKLOG.md` in the **main checkout** (`~/.omni/docs/WORKLOG.md`) is a
+short, local summary of every job done on Omni. `docs/` is gitignored, so it
+never reaches GitHub and it doesn't exist in a worktree: read and write it by
+that full path. It is what lets an old worktree be removed without losing how
+to understand, repair or revert its work.
+
+- Add an entry when a job lands on `main` (or stops unmerged), in the same
+  turn, newest first, in this shape:
+
+  ```
+  ## <version> — <YYYY-MM-DD> — <what it was, in a few words>
+  - PR #N · merge <commit> · branch <branch> · worktree <name> · session <id>
+  - Changed: 1 to 3 lines, user-visible first.
+  - Files: the main files touched.
+  - Revert: git revert -m 1 <merge commit>
+  - Open: gaps left (or "none").
+  ```
+- Before a worktree is removed (see Worktrees below), make sure it has an
+  entry, adding one from its branch's log and the changelog if it hasn't, and
+  add `removed <YYYY-MM-DD>, <size>` to that entry's first line.
+- Keep each entry to those lines. The detail stays in `CHANGELOG.md` and git.
+
+## Worktrees
+
+Agent worktrees live in `~/.omni/.claude/worktrees/`. This PC runs Omni in
+production, so keep them few and small.
+
+- Keep the worktrees of the **5 most recent merges** into `main`, for going
+  back after a critical error. An older one may be removed only once its
+  branch is fully merged, it has no uncommitted or unmerged work, and its
+  work-log entry exists (the exact checks are in the user's global
+  `CLAUDE.md`). Any doubt: it stays, and you say why.
+- Loose files in that folder that aren't worktrees (old test logs, scratch)
+  and stale `git worktree prune` entries can go in the same sweep; list them
+  in the report.
+- Measure the folder before and after each sweep. **Over 10 GB: stop and warn
+  the user** with the total and the size of each worktree, before doing any
+  other work there.
+
+## Finish what you start, and check everything you touched
+
+One change at a time, each finished to the end before the next:
+
+- Every function you change or add gets a test that fails without the
+  change, and is also run for real: the command, page or tool driven the way
+  a user would, with its output read.
+- Every link in a file you change is checked: relative links and anchors
+  point to something that exists, URLs answer.
+- Run the full suite after the change, not only the suites next to it.
+- Nothing is left unknown: whatever couldn't be tested or checked is named in
+  the report, the changelog entry and the work log's `Open:` line.
 
 ## The version number is public in two places
 
