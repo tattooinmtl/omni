@@ -991,19 +991,30 @@ Shift+Tab cycles the mode; the prompt box shows which one is on.
 | `default` | your `/perm` settings, exactly as they are |
 | `accept-edits` | file edits run without asking; shell commands still follow your settings |
 | `plan` | read-only: the agent investigates, then shows you a plan to approve |
-| `auto` | `/yolo`: nothing asks, except deleting or removing something and other high-risk commands (registry, services, scheduled tasks, Defender, firewall, boot config, shutdown, force-push) (`/mode auto` confirms first, `/yolo` doesn't; `/yolo off` goes back to default) |
+| `auto` | `/yolo`: nothing asks, except deleting or removing something, other high-risk commands (registry, services, scheduled tasks, Defender, firewall, boot config, shutdown, force-push) and `create_tool` (`/mode auto` confirms first, `/yolo` doesn't; `/yolo off` goes back to default) |
 
 High-risk shell commands include recursive deletes, Registry, firewall and
-boot changes, scheduled tasks and services, and writing into Omni's own
-install or home (its extensions, `omni.config.json`, settings and keys) from
-another folder. Outside auto mode they always ask, and a run with no one to
-ask refuses them.
+boot changes, scheduled tasks and services, force-push, git commands that
+throw away uncommitted work or reset a branch (`git checkout -- <path>` / `.` /
+`-f` / `-B`, `git restore`, `git switch -f` / `--discard-changes` / `-C`), and
+writing into Omni's own install or home (its extensions, `omni.config.json`,
+settings and keys) from another folder. They ask in every mode, auto mode
+included, and a run with no one to ask refuses them. `create_tool` asks in
+every mode too.
 
-In auto mode the only thing that asks is a command that deletes or removes
-something, even one file: `rm`, `del`, `Remove-Item`, `rmdir`, `git rm` /
-`clean` / `reset --hard` / `branch -D`, `reg delete`, `find -delete`,
-uninstalling a package, `docker rm`, `DROP TABLE`… Everything else, high-risk
-or not (and `create_tool`), runs without asking.
+In auto mode a command that deletes or removes something asks as well, even
+one file: `rm`, `del`, `Remove-Item`, `rmdir`, `git rm` / `clean` /
+`reset --hard` / `branch -D` / `stash drop` / `tag -d`, `reg delete`,
+`find -delete`, uninstalling a package, `docker rm`, `DROP TABLE`… Everything
+else runs without asking. Answering `/yolo` at one of these questions doesn't
+answer it.
+
+The tools that do the same thing are judged the same way: `delete_path` on a
+folder asks like `rm -r` (on one file, like `rm`), and the git tools ask like
+the command they run (`git_push` with `force`, `git_checkout` with `path`,
+`git_stash` drop/clear, `git_branch` / `git_tag` delete, `git_tag` with
+`force`, `git_remote` remove). `delete_path` never deletes the workspace
+folder itself.
 
 No mode overrides a `deny`. In plan mode, reads, searches and read-only shell
 commands (`git status`, `ls`, `rg`, …) run; anything else is refused. When the

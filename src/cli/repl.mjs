@@ -346,7 +346,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
       default: "default mode: your permission settings apply",
       "accept-edits": "accept edits: file edits run without asking",
       plan: "plan mode: read-only until you approve a plan",
-      auto: "auto (yolo): nothing asks except deletes and high-risk commands",
+      auto: "auto (yolo): nothing asks except deletes, high-risk commands and create_tool",
     }[m] || m;
     if (footer) flashNote(text);
     else { process.stdout.write("\n"); infoLine(text); if (promptActive) rl.prompt(true); }

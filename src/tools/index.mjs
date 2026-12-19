@@ -269,6 +269,12 @@ const BLOCKED_PATTERNS = [
   // (A bare `git checkout file.js` also discards, but can't be told apart
   // from a branch name by its text.)
   { re: /\bgit\s+checkout\b[^\n;&|]*(?:\s--(?:\s|$)|\s\.(?:\s|$)|\s(?:-f|--force)\b)/, reason: "overwrites uncommitted changes in the working tree — irreversible" },
+  // `git switch -f` / `--discard-changes` do the same as `checkout -f`.
+  { re: /\bgit\s+switch\b[^\n;&|]*\s(?:-f|--force|--discard-changes)\b/, reason: "overwrites uncommitted changes in the working tree — irreversible" },
+  // `switch -C` / `--force-create` and `checkout -B` reset a branch that
+  // already exists; commits only it had are lost. Matched on the original
+  // text (caseSensitive): lowercased, -C and -B read as the safe -c and -b.
+  { re: /\bgit\s+(?:switch\b[^\n;&|]*\s(?:-[a-zA-Z]*C\b|--force-create\b)|checkout\b[^\n;&|]*\s-[a-zA-Z]*B\b)/, caseSensitive: true, reason: "resets an existing branch to another commit; commits only that branch had are lost" },
   // `git restore` rewrites the working tree unless it only unstages
   // (--staged without --worktree). The command is lowercased before matching,
   // so -S (staged) can't be told from -s (source): only --staged counts as safe.
@@ -329,7 +335,8 @@ export function touchesOmniInstall(command, { cwd = process.cwd(), installRoot =
 // ; & | ( or sudo / xargs / -exec), so "git commit -m 'del x'" isn't one.
 const DELETE_PATTERNS = [
   /(?:^|[;&|(`]|\$\(|\b(?:sudo|doas|xargs|-exec|exec|call|cmd(?:\.exe)?\s+\/c|powershell(?:\.exe)?(?:\s+-\w+)*\s+(?:-command\s+)?["']?))\s*(?:rm|del|erase|rd|rmdir|unlink|shred|remove-item|ri|trash|trash-put|gio\s+trash)(?:\.exe)?(?=[\s;&|)"']|$)/,
-  /\bgit\s+(?:rm|clean|reset\s+--hard|branch\s+-d|push\s+[^\n;&|]*(?:--delete|\s:\S)|stash\s+(?:drop|clear)|worktree\s+remove)\b/,
+  // tag -d / -f drop or replace a tag; remote remove drops its tracking branches.
+  /\bgit\s+(?:rm|clean|reset\s+--hard|branch\s+-d|push\s+[^\n;&|]*(?:--delete|\s:\S)|stash\s+(?:drop|clear)|worktree\s+remove|tag\s+(?:-d|--delete|-f|--force)|remote\s+(?:remove|rm))\b/,
   /\breg(?:\.exe)?\s+delete\b/,
   /\bremove-itemproperty\b/,
   /\bclear-content\b/,
@@ -349,7 +356,8 @@ export function isDeleteCommand(command) {
 export function commandRisk(command) {
   const c = String(command || "").toLowerCase();
   const destructive = isDeleteCommand(c);
-  const hit = BLOCKED_PATTERNS.find(({ re }) => re.test(c));
+  const raw = String(command || "");
+  const hit = BLOCKED_PATTERNS.find(({ re, caseSensitive }) => re.test(caseSensitive ? raw : c));
   if (hit) return { level: "blocked", reason: hit.reason, destructive };
   if (touchesOmniInstall(command)) return { level: "blocked", reason: "writes into Omni's own install or settings (extensions, omni.config.json, keys) from the shell", destructive };
   if (destructive) return { level: "caution", reason: "deletes or removes something", destructive };
@@ -363,6 +371,45 @@ export function commandRisk(command) {
   ].some((re) => re.test(c));
   if (elevated) return { level: "caution", reason: "may change dependencies, external services, or network state" };
   return { level: "normal", reason: "no high-risk pattern detected" };
+}
+
+// The shell command a non-shell tool call amounts to, so the risk gate
+// (checkCommandRisk in agent.mjs) judges delete_path and the git_* tools by
+// the same patterns as run_shell. Without this, `delete_path` on a folder and
+// `git_push force:true` ran with no prompt in any mode while `rm -r` and
+// `git push --force` asked. Names and paths become a neutral "x": only the
+// command's shape is judged, so a file called shutdown.txt can't match an
+// unrelated pattern. Null means the call has no risky shell equivalent.
+export function toolCallCommand(name, args = {}, { cwd = process.cwd() } = {}) {
+  const a = args || {};
+  switch (name) {
+    case "delete_path": {
+      if (typeof a.path !== "string" || !a.path.trim()) return null;
+      const full = path.resolve(cwd, a.path);
+      // The workspace itself: delete_path refuses it outright, so there is
+      // nothing to ask about.
+      if (path.relative(path.resolve(cwd), full) === "") return null;
+      let dir = false;
+      try { dir = fs.lstatSync(full).isDirectory(); } catch { /* missing: treat as a file */ }
+      return dir ? "rm -r x" : "rm x";
+    }
+    // extensions/git-ops.js: the command each call runs, minus its names.
+    case "git_push":
+      return a.force ? "git push --force-with-lease" : null;
+    case "git_checkout":
+      return a.path ? "git checkout -- x" : null;
+    case "git_stash":
+      return ["drop", "clear"].includes(a.action) ? `git stash ${a.action}` : null;
+    case "git_branch":
+      return a.action === "delete" ? `git branch ${a.force ? "-D" : "-d"} x` : null;
+    case "git_tag":
+      if (a.action === "delete") return "git tag -d x";
+      return a.action === "create" && a.force ? "git tag -f x" : null;
+    case "git_remote":
+      return a.action === "remove" ? "git remote remove x" : null;
+    default:
+      return null;
+  }
 }
 
 // Kill a process and everything it started. On Windows killing the shell

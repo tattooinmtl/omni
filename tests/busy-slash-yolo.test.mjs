@@ -10,8 +10,9 @@
 // something.
 // Since 3.6.84 auto mode also asks before every high-risk command again
 // (registry, services, scheduled tasks, execution policy, Defender, firewall,
-// boot config, shutdown, force-push, writes into Omni's folder). create_tool
-// and "ask" tools still run without asking.
+// boot config, shutdown, force-push, writes into Omni's folder). "ask" tools
+// still run without asking. Since 3.6.86 create_tool asks too, and git switch
+// -f/--discard-changes/-C and git checkout -B count as high risk.
 //
 // Run: node tests/busy-slash-yolo.test.mjs
 
@@ -118,10 +119,13 @@ await test("git commands that throw away work or overwrite the remote are high r
     "git restore .", "git restore src/a.js", "git restore --staged --worktree a.js", "git restore -s HEAD~1 a.js",
     "git push --force", "git push -f origin main", "git push --force-with-lease", "git push origin +main", "git push -uf origin x",
     "cd repo && git checkout -- .",
+    "git switch -f main", "git switch --force main", "git switch --discard-changes main", "git switch -C main",
+    "git switch --force-create main origin/main", "git checkout -B main", "git checkout -B main origin/main", "git switch -qC x",
   ]) assert.equal(commandRisk(cmd).level, "blocked", cmd);
   for (const cmd of [
     "git checkout -b feature", "git checkout main", "git restore --staged a.js", "git push", "git push -u origin main",
     "git push --follow-tags", "git status",
+    "git switch main", "git switch -c feature", "git switch -c feature-C", "git checkout -b feature-B", "git -C repo switch main",
   ])assert.notEqual(commandRisk(cmd).level, "blocked", cmd);
 });
 
@@ -163,10 +167,18 @@ await test("default mode is unchanged: a single-file rm doesn't ask, rm -rf does
   assert.equal((await checkCommandRisk("run_shell", { command: "reg add HKCU\\X" }, null)).allowed, false, "headless default still refuses");
 });
 
-await test("auto mode: create_tool and an \"ask\" tool run without asking", async () => {
+await test("auto mode: create_tool still asks, and /yolo at that question doesn't answer it", async () => {
   setPermissionMode("auto");
-  const g = await gateToolCall("create_tool", { name: "x" }, { permissions: { create_tool: "ask" }, confirmTool: never });
-  assert.equal(g.permission.allowed, true);
+  let info = null;
+  const g = await gateToolCall("create_tool", { name: "x" }, { permissions: null, confirmTool: async (_n, _s, i) => { info = i; return "n"; } });
+  assert.equal(g.permission.allowed, false);
+  assert.deepEqual(info, { gate: "create_tool", autoOk: false });
+  assert.equal((await gateToolCall("create_tool", { name: "x" }, { permissions: null, confirmTool: async () => "y" })).permission.allowed, true);
+  assert.equal((await gateToolCall("create_tool", { name: "x" }, { permissions: null, confirmTool: null })).permission.allowed, false, "headless auto refuses");
+});
+
+await test("auto mode: an \"ask\" tool runs without asking", async () => {
+  setPermissionMode("auto");
   const w = await gateToolCall("write_file", { path: "a.txt", content: "x" }, { permissions: { write_file: "ask" }, confirmTool: never });
   assert.equal(w.permission.allowed, true);
 });
