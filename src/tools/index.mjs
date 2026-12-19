@@ -477,6 +477,63 @@ const NATIVE_STDERR_NOTE =
   "That text is the program's normal output (cargo/git/npm write progress there) — judge success by the exit code, " +
   "and don't add 2>&1: stderr is already captured.]";
 
+// Browser sign-ins (`vercel login`, `gh auth login`, `npm login`…): the CLI
+// shows a link or code, then waits for the user to approve it in a browser.
+// run_shell can't carry that: its output only comes back when the command
+// ends, and its timeout kills the CLI that owns the code. On 2026-12-18
+// `npx vercel login 2>&1 | Select-Object -Last 20` gave the user only dead
+// links, every retry made a new code, and Vercel rate-limited the account.
+// So run_shell hands these back. Returns "vercel login" etc., or null.
+const SIGN_IN_TOOLS = [
+  { re: /^(?:vercel|vc)$/, sub: /^login\b/, name: "vercel login" },
+  { re: /^gh$/, sub: /^auth\s+login\b/, name: "gh auth login" },
+  { re: /^npm$/, sub: /^(login|adduser)\b/, name: (s) => `npm ${/^adduser/.test(s) ? "adduser" : "login"}` },
+  { re: /^az$/, sub: /^login\b/, name: "az login" },
+  { re: /^gcloud$/, sub: /^auth\s+(application-default\s+)?login\b/, name: (s) => `gcloud auth ${/^auth\s+application-default/.test(s) ? "application-default " : ""}login` },
+  { re: /^(?:firebase|firebase-tools)$/, sub: /^login\b/, name: "firebase login" },
+  { re: /^wrangler$/, sub: /^login\b/, name: "wrangler login" },
+  { re: /^(?:netlify|netlify-cli)$/, sub: /^login\b/, name: "netlify login" },
+  { re: /^supabase$/, sub: /^login\b/, name: "supabase login" },
+  { re: /^railway$/, sub: /^login\b/, name: "railway login" },
+  { re: /^heroku$/, sub: /^login\b/, name: "heroku login" },
+  { re: /^(?:fly|flyctl)$/, sub: /^auth\s+login\b/, name: "fly auth login" },
+  { re: /^aws$/, sub: /^sso\s+login\b/, name: "aws sso login" },
+];
+// Flags that make a login non-interactive (a token or a service identity).
+const NON_INTERACTIVE_LOGIN = /(^|\s)--(with-token|token|service-principal|identity|cred-file|federated-token)\b/;
+// Launchers in front of the CLI itself.
+const LAUNCHER = /^(?:npx(?:\s+(?:-y|--yes))?|pnpm\s+(?:dlx|exec)|yarn\s+dlx|yarn|bunx|npm\s+exec(?:\s+--)?|cmd(?:\.exe)?\s+\/c|call|start)\s+/i;
+
+export function signInCommand(command) {
+  for (let seg of String(command || "").split(/&&|\|\||[;|&\r\n]/)) {
+    seg = seg.trim();
+    while (LAUNCHER.test(seg)) seg = seg.replace(LAUNCHER, "");
+    const m = /^(\S+)\s*([\s\S]*)$/.exec(seg);
+    if (!m) continue;
+    // ".\node_modules\.bin\vercel.cmd" → "vercel"; "vercel@latest" → "vercel".
+    const bin = m[1].replace(/^["']|["']$/g, "").split(/[\\/]/).pop()
+      .replace(/\.(cmd|exe|ps1|bat)$/i, "").replace(/(.)@[^@\s]*$/, "$1").toLowerCase();
+    const rest = m[2].trim();
+    if (NON_INTERACTIVE_LOGIN.test(rest)) continue;
+    for (const t of SIGN_IN_TOOLS) {
+      if (t.re.test(bin) && t.sub.test(rest)) return typeof t.name === "function" ? t.name(rest) : t.name;
+    }
+  }
+  return null;
+}
+
+function signInNotRun(command, which) {
+  return [
+    `NOT RUN: \`${which}\` is a browser sign-in. It shows a link or code and then waits for the user to approve it in a browser.`,
+    "run_shell can't carry that: its output comes back only when the command ends, and its timeout stops the CLI that owns the code, which leaves the user with a dead link.",
+    "Do one of these instead:",
+    `  1. Best: ask the user to run \`${which}\` in their own terminal and tell you when it's done.`,
+    "  2. Or run it once with start_process (no pipes, no 2>&1, no Select-Object/tail), read its output with process_status, and give the user the link or code exactly once. Then wait for them.",
+    "Don't start it again while one is waiting, and don't retry on your own: every new attempt makes the previous code useless, and repeated attempts get the account rate-limited.",
+    `Command: ${command}`,
+  ].join("\n");
+}
+
 // Helper to run a shell command (used by run_shell, run_test, deps, lint…).
 //
 // Asynchronous on purpose. The old spawnSync blocked Omi's event loop for the
@@ -506,6 +563,8 @@ async function runShellCommand({ command, timeout_ms = 120000, allow_unsafe = fa
       `Command: ${command}`,
     ].join("\n");
   }
+  const signIn = signInCommand(command);
+  if (signIn) return signInNotRun(command, signIn);
   let inv = null;
   if (backend.kind !== "local") {
     inv = await remoteInvocation(command, { cwd: process.cwd(), backend });
@@ -1007,7 +1066,8 @@ export const tools = [
         "from cargo/git/npm into fake errors). Judge success by the [exit code] line, not by text on stderr. " +
         "The default timeout is 120s — raise timeout_ms for scaffolding and dependency installs " +
         "(npx create-*, npm/pnpm install, cargo build, docker build routinely exceed it); a timeout kills the " +
-        "command mid-run and can leave a half-written project directory.",
+        "command mid-run and can leave a half-written project directory. " +
+        "Browser sign-ins (vercel login, gh auth login, npm login…) are not run here: ask the user to run them in their own terminal.",
       parameters: {
         type: "object",
         properties: {
