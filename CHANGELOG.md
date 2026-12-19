@@ -8,9 +8,30 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.86 — 2026-12-18
+
+- **Shipped:** this PR · — · TattooAI/codebase-audit-fixes-3f72f3 · 9d947f43-78c2-49f6-92ce-4af78f4455d8
+- Fixes A1–A3 of the 3.6.85 re-audit: tools that do what a high-risk shell command does now ask like that command.
+- **`delete_path` can no longer wipe the project, and asks like `rm`.** `delete_path({path:"."})` (or `src/..`, or the workspace's own path) passed the containment check as "inside the workspace" and deleted every file in it, with no prompt in any mode. It is now refused outright. Deleting a folder asks in every mode, auto mode included, like `rm -r`; deleting one file asks in auto mode, like `rm`. A run with no one to ask refuses a folder delete.
+- **The git tools ask like the git command they run.** `git_push` with `force` and `git_checkout` with `path` (= `git checkout -- <path>`) ran with no prompt in any mode, while the same commands through `run_shell` asked. Now they ask in every mode. `git_stash` drop/clear, `git_branch` delete (`-d`/`-D`), `git_tag` delete or `force`, and `git_remote` remove ask in auto mode, as their shell commands do. The shell got the same rule for `git tag -d`/`-f` and `git remote remove`.
+  - How: one helper, `toolCallCommand` (`src/tools/index.mjs`), turns such a tool call into the shell command it amounts to, with names and paths replaced by `x`, and `checkCommandRisk` judges that with the shell's own patterns. A tool and its shell command can't drift apart, and a file called `shutdown.txt` can't trip an unrelated pattern. The question names the target (`⚠ HIGH RISK — src: recursively deletes files`). `allow_unsafe` is only added to shell tools.
+- **More git commands count as high risk:** `git switch -f` / `--force` / `--discard-changes` (they discard uncommitted changes) and `git switch -C` / `--force-create`, `git checkout -B` (they reset an existing branch). `-C` and `-B` are matched case-sensitively: lowercased, they read as the safe `-c` and `-b`.
+- **`create_tool` asks in auto mode too**, and turning /yolo on at that question doesn't answer it.
+- README, `/mode`, `/yolo` and the model's auto-mode note say what auto mode asks about now. The README's auto-mode paragraph had contradicted its own table since 3.6.84.
+- **Agent rules:** AGENTS.md describes the local work log (`~/.omni/docs/WORKLOG.md`, gitignored, main checkout only: one short entry per job so a worktree can be removed without losing how to revert its work), the worktree rules (keep the 5 most recent merges, stop and warn over 10 GB, loose files can go) and "finish what you start, and check everything you touched". `CLAUDE.md` points to the work log.
+- Filled in the Shipped lines of 3.6.79–3.6.85 (#142–#148).
+- Tests: new `tool-risk-gate.test.mjs` (`delete_path` on the workspace, folder or file in default/auto/headless, every git tool call against its shell command, safe git calls never ask); `busy-slash-yolo.test.mjs` (the new git switch/checkout patterns and their safe look-alikes, `create_tool` asks in auto mode). Run against the old code, 11 of the new suite's 15 tests and the 2 changed `busy-slash-yolo` tests fail.
+- Still open (unchanged from 3.6.85 unless noted):
+  - B1–B3, C1, C2 of the re-audit: a broken `omni.config.json` is overwritten by package installs and `create_tool`; `/uninstall` deletes `packages.json` paths unchecked; `move_file`/`copy_file` overwrite; cron `every 90m` runs hourly; a `http://[::1]` registry is refused.
+  - In default mode a single-file `delete_path` and the git deletes (`stash clear`, `branch -D`, `tag -d`) still don't ask, the same as `rm file` and `git branch -D` through the shell. That is the existing default-mode rule, not changed here.
+  - `git_merge`/`git_rebase` `abort` and `git_pull` aren't judged (their shell commands aren't either).
+  - Command checks match text: they can't see inside `node -e`, `python -c`, a script or a variable, and quoted text can trigger them (`git commit -m 'git push --force notes'`).
+  - Archive checks, unsigned `registry.json`, unpinned `main` installs, LSP through the shell on Windows, browser-use bare timeouts, stdio MCP helper processes, the waived router-bridge timeout: as listed in 3.6.85.
+  - The website fallback version (`v3.6.59` in `~/.omni/website`): AGENTS.md step 3 says to update it, but the user's standing instruction is to leave it alone. Not touched; the user decides.
+
 ## 3.6.85 — 2026-12-16
 
-- **Shipped:** this PR · — · TattooAI/pr-ci-green · 13f78c08-3342-4ecc-8c4e-1f1c7fd66bef
+- **Shipped:** [#148](https://github.com/tattooinmtl/omni/pull/148) · 437efd3 · TattooAI/pr-ci-green · 13f78c08-3342-4ecc-8c4e-1f1c7fd66bef
 - Makes a PR's GitHub CI able to pass, so merges can wait for it. On PR #147 it failed on both Node versions, for three different reasons.
 - **The browser tool waits for a page that is still loading before it reads it or acts on it.** A click or a submit starts a navigation and returns. Reading right after it (`snapshot`, `text`, `html`, `extract`, `screenshot`) or acting on the new page (click, type, press, scroll, select) ran on a page that had only just arrived: empty, with no `<body>`, so `snap()` crashed ("Cannot read properties of null (reading 'childNodes')") and lookups said "no element matches". They now wait until the page is parsed, up to 10 s, then read it anyway as before. `browser_wait`'s `url` matches the page that is actually showing, once it is parsed, not the address the moment a navigation starts. `snap()` on a page with no root element yet says it has no content instead of crashing. `back`/`forward` (`history()`) use the same page-wait helper instead of their own copy of the loop. `goto()` also waits for a page committed after it started: Chrome's load event carries no page id, so a page still loading when a navigation begins could end the wait early. That one could not be reproduced (two tries; CI's `snap()` crash turned out to be reading right after a click), so it is a safeguard, not a proven fix. Every fixed wait in the file is a named constant now (`PAGE_POLL_MS`, `READY_TIMEOUT_MS`, `ACTION_SETTLE_MS`, `LAUNCH_TIMEOUT_MS`, `LAUNCH_POLL_MS`, `DEVTOOLS_PROBE_TIMEOUT_MS`, `PORT_RELEASE_MS`, `DOWNLOAD_START_MS`, `DIALOG_SETTLE_MS`), same values as before. The user's own JavaScript (`eval`, `browser_evaluate`) does not wait, on purpose: it may mean to run on a loading page, and `wait()` is there when it doesn't.
 - **The installer tests work on a PR checkout.** A PR checkout has no branch, so they passed `OMNI_BRANCH=HEAD` and the clone failed with "Remote branch HEAD not found" on every PR. A shared helper, `tests/_installer-source.mjs`, then copies the commit into a throwaway repo on a named branch (the checkout itself is not touched). The installers did nothing wrong: a real install always has a branch.
@@ -46,7 +67,7 @@ entries were rebuilt from git history).
 
 ## 3.6.82 — 2026-12-16
 
-- **Shipped:** this PR · — · TattooAI/pidev-gaps-5-8 · 0597ddac-87ee-4ec7-9425-4359cc26ca5c
+- **Shipped:** [#145](https://github.com/tattooinmtl/omni/pull/145) · 422df38 · TattooAI/pidev-gaps-5-8 · 0597ddac-87ee-4ec7-9425-4359cc26ca5c
 - The second half of the pi.dev changelog comparison (gaps 5 to 8).
 - **MCP speaks a current protocol revision.** Omni asked every server for 2024-11-05 while offering elicitation, a 2025-06-18 feature, so a server going by the revision would never send it a form. It now asks for 2025-11-25, goes on in whichever revision the server answers with, and names it on every later HTTP request (`MCP-Protocol-Version`, required since 2025-06-18). `clientInfo` carries Omni's real version instead of `0.1.0`.
   - A server's `notifications/tools/list_changed` reads the tool list again (stdio, SSE, and notifications inside an HTTP reply). Tools a server added later stayed invisible until a reconnect.
@@ -63,7 +84,7 @@ entries were rebuilt from git history).
 
 ## 3.6.81 — 2026-12-16
 
-- **Shipped:** this PR · — · TattooAI/pidev-harness-changelog-review-7cd9ec · 0597ddac-87ee-4ec7-9425-4359cc26ca5c
+- **Shipped:** [#144](https://github.com/tattooinmtl/omni/pull/144) · b0d4a21 · TattooAI/pidev-harness-changelog-review-7cd9ec · 0597ddac-87ee-4ec7-9425-4359cc26ca5c
 - Four fixes found by comparing Omni with the pi.dev agent harness changelog (1.8.0 to 1.10.0).
 - **An error sent inside a chat stream is retried instead of ending on an empty reply.** A gateway that loses the upstream after its 200 (OpenRouter's "upstream SSE stream failed") reports it as an SSE chunk `{"error": …}` with no choices. The reader skipped every such chunk, so the turn ended on an empty reply. It now throws `Provider <status> stream error: …`, using the error's own code, else 429 for a rate limit and 500 otherwise, which failover retries like any other server error. Lines written as `data:{…}` without the space (allowed by the SSE spec) were also dropped and are now read. Both the chat and the `/completions` stream readers are fixed.
 - **Gemini thought signatures and OpenRouter reasoning survive to the next request.** Tool calls were rebuilt from id, name and arguments only, so Gemini's `extra_content` (its thought signature, which Gemini 3 wants back on the next request) was lost. Reasoning was read only from `reasoning_content`, so OpenRouter's `reasoning` field never showed and its `reasoning_details` (signed thinking) never went back. All three are kept now. `reasoning_details` pieces are merged by index, with the signature kept. Both fields go back only to the endpoint that produced them (stored as `reasoning_origin`, which is never sent), so a strict provider never sees them. Not yet tested against Gemini or OpenRouter live.
@@ -73,13 +94,13 @@ entries were rebuilt from git history).
 
 ## 3.6.80 — 2026-12-14
 
-- **Shipped:** this PR · — · TattooAI/minimax-missing-models-c80860 · 93a914eb-ef9f-4dbd-a99a-eebacc9d0a05
+- **Shipped:** [#143](https://github.com/tattooinmtl/omni/pull/143) · fa83933 · TattooAI/minimax-missing-models-c80860 · 93a914eb-ef9f-4dbd-a99a-eebacc9d0a05
 - **`/provider minimax.io` shows every model MiniMax serves now, not just the three shipped ones.** The card opened on the models saved in `settings.json` and never asked MiniMax, so `DeepSeek-Flash`, which MiniMax's `/v1/models` lists, could not be picked there. It now loads the live list first (saving new models, retired pre-M3 ones still filtered out) and falls back to the saved list when MiniMax can't be reached or returns nothing. Other providers are unchanged.
 - Tests: `provider-card.test.mjs` (a live-only MiniMax model shows up and is saved; the saved list when MiniMax is unreachable).
 
 ## 3.6.79 — 2026-12-13
 
-- **Shipped:** this PR · — · TattooAI/omni-output-quality-8543e3 · 8affa584-7a29-4151-b934-1b555fa5ff77
+- **Shipped:** [#142](https://github.com/tattooinmtl/omni/pull/142) · 61a4156 · TattooAI/omni-output-quality-8543e3 · 8affa584-7a29-4151-b934-1b555fa5ff77
 - **MiniMax thinks with its earlier reasoning again, and M4 gets its effort back.** The 3.6.75 revert took these out together with the token-saving work, and answers got noticeably worse: in a Three.js session the model reasoned in a line or two per step, guessed a sword's rotation four times and never checked it. Only these two parts come back; the prompt-cache bookkeeping, Claude `cache_control` and in-place skill bodies stay out.
   - `minimax.io` sends each reply's reasoning back with it (`echoReasoning: "if-present"`), as MiniMax's tool-use guide requires. A reply without reasoning is sent as it is, never refused.
   - `minimax.io/m4` ships again with its own effort, `reasoning_effort: "medium"`, whatever `/effort` says; `/effort` names it. M3 and M3.1 Flash still send no effort. The MiniMax default model is unchanged (M3.1 Flash).
