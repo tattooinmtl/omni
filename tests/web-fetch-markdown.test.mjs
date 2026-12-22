@@ -160,10 +160,23 @@ await ok("web_fetch returns a Title/URL header and the Markdown body", async () 
   assert.ok(out.includes(`[the downloads page](${base}/dl?v=1)`), "links resolve against the page URL");
 });
 
-await ok("a second fetch of the same page is served from the cache", async () => {
+await ok("a dev page is read again after a fix, and paging through it still uses one copy", async () => {
+  await web.web_fetch({ url: base + "/doc", allow_internal: true });
   const before = hits["/doc"];
   await web.web_fetch({ url: base + "/doc", allow_internal: true });
-  assert.equal(hits["/doc"], before, "no second request");
+  assert.equal(hits["/doc"], before + 1, "the local page was asked for again");
+});
+
+await ok("a second fetch of the same page is served from the cache", async () => {
+  // A public address (nothing leaves the PC: fetch is replaced).
+  const realFetch = globalThis.fetch;
+  let asked = 0;
+  globalThis.fetch = async () => { asked++; return new Response(DOC, { headers: { "content-type": "text/html" } }); };
+  try {
+    const first = await web.web_fetch({ url: "http://93.184.215.14/doc" });
+    assert.equal(await web.web_fetch({ url: "http://93.184.215.14/doc" }), first);
+  } finally { globalThis.fetch = realFetch; }
+  assert.equal(asked, 1, "no second request");
   const files = fs.readdirSync(path.join(home, "cache", "web"));
   assert.ok(files.length >= 1, "cache file written under OMNI_HOME");
 });

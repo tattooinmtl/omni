@@ -133,6 +133,31 @@ export async function assertPublicUrl(urlStr, { allowInternal = false } = {}) {
 // http://127.0.0.1:<port>/ and reaching a local service. A dev server the
 // agent started does not redirect to itself via a public host, so first-hop
 // only costs the legitimate case nothing.
+//
+// The caller's headers may hold a key or a cookie meant for the first site: a
+// redirect to another one gets only those that can't (as browsers do for
+// Authorization). http to https on the same host is not another site.
+const CROSS_SITE_HEADERS = new Set(["user-agent", "accept", "accept-language", "accept-encoding", "content-type", "content-language", "range", "cache-control", "pragma"]);
+function sameSite(from, to) {
+  if (from.origin === to.origin) return true;
+  return from.hostname === to.hostname && from.protocol === "http:" && to.protocol === "https:" && !from.port && !to.port;
+}
+function redirectOptions(options, status, from, to) {
+  const next = { ...options };
+  const method = String(options?.method || "GET").toUpperCase();
+  let headers = [...new Headers(options?.headers || {})];
+  // What every browser does: 303 is "now GET the result", and 301/302 mean
+  // the same after a POST. 307/308 repeat the request as it was.
+  if ((status === 303 && method !== "GET" && method !== "HEAD") || ((status === 301 || status === 302) && method === "POST")) {
+    next.method = "GET";
+    delete next.body;
+    headers = headers.filter(([k]) => !k.startsWith("content-"));
+  }
+  if (!sameSite(from, to)) headers = headers.filter(([k]) => CROSS_SITE_HEADERS.has(k));
+  next.headers = Object.fromEntries(headers);
+  return next;
+}
+
 export async function safeFetch(url, options, maxRedirects = 5, { allowInternal = false } = {}) {
   let current = url;
   for (let i = 0; i <= maxRedirects; i++) {
@@ -142,7 +167,10 @@ export async function safeFetch(url, options, maxRedirects = 5, { allowInternal 
       const loc = res.headers.get("location");
       if (!loc) return res;
       if (i === maxRedirects) throw new Error("too many redirects");
-      current = new URL(loc, current).toString();
+      const target = new URL(loc, current);
+      options = redirectOptions(options, res.status, new URL(current), target);
+      current = target.toString();
+      res.body?.cancel().catch(() => {});
       continue;
     }
     return res;
@@ -460,10 +488,17 @@ export function needsRender(html, text) {
 
 const RENDER_SESSION = "web-fetch";
 let renderIdle = null;
+let rendering = Promise.resolve();
 
 // The page's HTML after its scripts ran, from a headless browser session of
-// web_fetch's own (never the user's connected browser).
-async function renderHtml(url, allowInternal) {
+// web_fetch's own (never the user's connected browser). One page at a time:
+// they share that session, so a second one would replace the first.
+function renderHtml(url, allowInternal) {
+  const mine = rendering.then(() => renderNow(url, allowInternal));
+  rendering = mine.catch(() => {});
+  return mine;
+}
+async function renderNow(url, allowInternal) {
   const mod = await import("./browser-use.js");
   const b = mod.default.impl;
   clearTimeout(renderIdle);
@@ -492,8 +527,10 @@ function convert(html, fmt, baseUrl) {
 // Fetch and convert a page, or return it from cache. Returns
 // { url, finalUrl, title, text, at, cached, note } or an error string.
 // render: "auto" (when the page needs JavaScript), "always" or "never".
-async function getPage(url, fmt, allowInternal, render = "auto") {
-  const cached = readCachedPage(url, fmt);
+// A page of the user's own dev server is read again each time (it may have just
+// been fixed), except while paging through it (paging: true).
+async function getPage(url, fmt, allowInternal, render = "auto", paging = false) {
+  const cached = allowInternal && !paging ? null : readCachedPage(url, fmt);
   if (cached && !(render === "always" && !cached.rendered && cached.kind !== "pdf")) return { ...cached, cached: true };
   const key = fmt + "\u0000" + render + "\u0000" + (allowInternal ? "i" : "") + url;
   const inflight = pageMemo.get(key);
@@ -617,7 +654,7 @@ async function fetchOne(url, { cap, start, fmt, allowInternal, mode }) {
     if (isYoutubeUrl(url) && extractVideoId(url)) {
       return fenceUntrusted(await youtubeTranscript({ url, max_chars: cap }), "youtube.com");
     }
-    const page = await getPage(url, fmt, allowInternal, mode);
+    const page = await getPage(url, fmt, allowInternal, mode, Number(start) > 0);
     if (typeof page === "string") return page; // an error message
     return presentPage(page, cap, start);
   } catch (e) {

@@ -95,6 +95,7 @@ const server = http.createServer((req, res) => {
   if (u === "/doc.pdf") { res.writeHead(200, { "content-type": "application/pdf" }); return res.end(pdf(["Hello from page one", "Second page text"])); }
   if (u === "/download?id=7.pdf") { res.writeHead(200, { "content-type": "application/octet-stream" }); return res.end(pdf(["Octet stream PDF"])); }
   if (u === "/fake.pdf") { res.writeHead(200, { "content-type": "application/pdf" }); return res.end("<html>not a pdf</html>"); }
+  if (u.startsWith("/js/")) { res.writeHead(200, { "content-type": "text/html" }); return res.end('<html><body><div id="root"></div><script src="x.js"></script></body></html>'); }
   if (u === "/spa") { res.writeHead(200, { "content-type": "text/html" }); return res.end(SPA); }
   if (u === "/wall") { res.writeHead(200, { "content-type": "text/html" }); return res.end(WALL); }
   res.writeHead(404); res.end("nope");
@@ -136,8 +137,8 @@ try {
       assert.match(out, /--- page 1 ---\nHello from page one/);
       assert.match(out, /--- page 2 ---\nSecond page text/);
       assert.match(out, /\[untrusted content from 127\.0\.0\.1 begins/);
-      await web.web_fetch({ url: base + "/doc.pdf", allow_internal: true });
-      assert.equal(hits["/doc.pdf"], 1, "served from the cache the second time");
+      await web.web_fetch({ url: base + "/doc.pdf", allow_internal: true, start: 1 });
+      assert.equal(hits["/doc.pdf"], 1, "paging through it reads the copy already fetched");
     });
     await ok("a PDF sent as octet-stream is read too; a fake one is refused", async () => {
       assert.match(await web.web_fetch({ url: base + "/download?id=7.pdf", allow_internal: true }), /Octet stream PDF/);
@@ -194,6 +195,55 @@ try {
       globalThis.fetch = realFetch;
     }
   });
+  await ok("JavaScript pages fetched together each return their own text", async () => {
+    const browser = (await import("../extensions/browser-use.js")).default.impl;
+    const saved = { ...browser };
+    let at = "";
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+    Object.assign(browser, {
+      browser_navigate: async ({ url }) => { await nap(5); at = url; await nap(20); },
+      browser_wait: async () => { await nap(20); },
+      browser_evaluate: async ({ expression }) => (/href/.test(expression) ? at : `<html><body><article><p>${`I am ${at.split("/").pop()}. `.repeat(30)}</p></article></body></html>`),
+      browser_close: async () => {},
+    });
+    try {
+      const outs = await Promise.all(["one", "two", "three"].map((n) => web.web_fetch({ url: `${base}/js/${n}`, allow_internal: true })));
+      ["one", "two", "three"].forEach((n, i) => assert.ok(outs[i].includes(`I am ${n}.`), `${n}: ${outs[i].slice(0, 200)}`));
+    } finally { Object.assign(browser, saved); }
+  });
+
+  await ok("a redirect to another site gets no credentials, and 303 becomes a plain GET", async () => {
+    const { safeFetch } = await import("../extensions/web-search.js");
+    const realFetch = globalThis.fetch;
+    const run = async (from, status, to, method = "POST") => {
+      const seen = [];
+      globalThis.fetch = async (u, o) => {
+        seen.push({ u: String(u), method: o.method, body: o.body, headers: Object.fromEntries(new Headers(o.headers)) });
+        return seen.length === 1 ? new Response(null, { status, headers: { location: to } }) : new Response("ok");
+      };
+      try {
+        await safeFetch(from, { method, headers: { Authorization: "Bearer fake", "X-Api-Key": "fake", Cookie: "a=b", Accept: "*/*", "Content-Type": "application/json" }, ...(method === "POST" ? { body: "{}" } : {}) });
+      } finally { globalThis.fetch = realFetch; }
+      return seen[1];
+    };
+    const A = "https://93.184.215.14", B = "https://93.184.215.15";
+    const away = await run(A + "/x", 307, B + "/y");
+    assert.deepEqual(away.headers, { accept: "*/*", "content-type": "application/json" }, "no key goes to the other site");
+    assert.equal(away.method, "POST"); assert.equal(away.body, "{}");
+    const same = await run(A + "/x", 307, "/y");
+    assert.equal(same.headers.authorization, "Bearer fake", "the same site keeps them");
+    assert.equal(same.headers["x-api-key"], "fake");
+    assert.equal((await run("http://93.184.215.14/x", 308, A + "/x")).headers.authorization, "Bearer fake", "http to https on the same host keeps them");
+    assert.equal((await run(A + "/x", 307, "http://93.184.215.14/x")).headers.authorization, undefined, "never down to http");
+    for (const st of [301, 302, 303]) {
+      const r = await run(A + "/x", st, "/done");
+      assert.equal(r.method, "GET", String(st)); assert.equal(r.body, undefined); assert.equal(r.headers["content-type"], undefined);
+      assert.equal(r.headers.authorization, "Bearer fake");
+    }
+    assert.equal((await run(A + "/x", 303, "/y", "HEAD")).method, "HEAD");
+    assert.equal((await run(A + "/x", 302, "/y", "DELETE")).method, "DELETE");
+  });
+
 } finally {
   server.close();
   try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* */ }
