@@ -181,6 +181,15 @@ await ok("Hailuo 2.3 uses the v1 flow: task, file id, retrieve, download", async
   assert.equal(fs.readFileSync(path.join(work, "clips", "hai.mp4"), "utf8"), "MP4DATA");
 });
 
+await ok("a model that can't take references is never used for them", async () => {
+  const only = { providers: { o: { baseUrl: "https://api.openai.com/v1", apiKey: "k" }, m: { baseUrl: "https://api.minimax.io/v1", apiKey: "k" } } };
+  assert.equal(M.chooseModel(only, "image", {}).id, "gpt-image-1", "without references the best one is still picked");
+  assert.equal(M.chooseModel(only, "image", { needs: { references: true } }).id, "MiniMax-H3-Image");
+  assert.throws(() => M.chooseModel(only, "image", { model: "gpt-image-1", needs: { references: true } }), /gpt-image-1 can't use reference images.*MiniMax-H3-Image/);
+  delete only.providers.m;
+  assert.throws(() => M.chooseModel(only, "image", { needs: { references: true } }), /can use reference images/);
+});
+
 srv.close();
 process.chdir(root);
 try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* in use */ }
