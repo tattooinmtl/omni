@@ -81,11 +81,18 @@ export function availableModels(settings, kind = null) {
 
 export const PREFERENCES = ["quality", "fast", "cheap", "text"];
 
+// Image models that take reference images here. The others would ignore them,
+// and the user would pay for an unrelated picture.
+const takesReferences = (m) => m.family === "minimax" && m.id !== "image-01";
+
 // The best available model for the job, or a model the agent named.
 export function chooseModel(settings, kind, { model = null, prefer = "quality", needs = {} } = {}) {
   const avail = availableModels(settings, kind);
+  const withRefs = kind === "image" && needs.references;
+  const refModels = () => avail.filter(takesReferences).map((x) => x.id).join(", ") || "none: it takes a MiniMax key (/apikey)";
   if (model) {
     const m = avail.find((x) => x.id.toLowerCase() === String(model).toLowerCase());
+    if (m && withRefs && !takesReferences(m)) throw new Error(`${m.id} can't use reference images (available models that can: ${refModels()})`);
     if (m) return m;
     const known = MEDIA_MODELS.find((x) => x.id.toLowerCase() === String(model).toLowerCase());
     throw new Error(known
@@ -94,7 +101,8 @@ export function chooseModel(settings, kind, { model = null, prefer = "quality", 
   }
   if (!avail.length) throw new Error(`no ${kind} generation model is available: add a key for MiniMax${kind === "image" ? ", OpenAI or xAI" : ""} (/apikey)`);
   const p = PREFERENCES.includes(prefer) ? prefer : "quality";
-  const fit = avail.filter((m) => (!needs.audio || m.audio) && (!needs.references || m.family !== "xai" && m.id !== "image-01"));
+  const fit = avail.filter((m) => (!needs.audio || m.audio) && (!withRefs || takesReferences(m)));
+  if (!fit.length && withRefs) throw new Error(`no available model can use reference images (${refModels()})`);
   const pool = fit.length ? fit : avail;
   return [...pool].sort((a, b) => (b.score[p] - a.score[p]) || (b.score.quality - a.score.quality))[0];
 }
@@ -250,7 +258,17 @@ export function loadTasks() {
   try { return JSON.parse(fs.readFileSync(TASKS, "utf8")).tasks || []; } catch { return []; }
 }
 
+// A record that is there but can't be read holds the ids of paid videos: keep
+// it beside the new one rather than write over it.
+function keepDamagedTasks() {
+  let raw;
+  try { raw = fs.readFileSync(TASKS, "utf8"); } catch (e) { if (e.code === "ENOENT") return; throw e; }
+  try { if (Array.isArray(JSON.parse(raw)?.tasks)) return; } catch { /* damaged */ }
+  if (raw.trim()) fs.renameSync(TASKS, `${TASKS}.damaged-${stamp()}`);
+}
+
 export function saveTask(task) {
+  keepDamagedTasks();
   const tasks = loadTasks().filter((t) => t.task_id !== task.task_id);
   tasks.push(task);
   fs.mkdirSync(MEDIA_DIR, { recursive: true });

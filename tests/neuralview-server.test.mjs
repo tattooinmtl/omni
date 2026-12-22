@@ -76,6 +76,17 @@ await test("starts on 127.0.0.1 with a per-run key in its URL", () => {
   assert.match(st.url, /^http:\/\/localhost:\d+\/\?k=[0-9a-f]{32}$/);
 });
 
+// new URL("//") throws. It ran before the key check and outside any try, so
+// any page or program on this PC could end the Omni session with one request.
+await test("an address that isn't one gets a 400, and the server lives on", async () => {
+  for (const p of ["//", "//?k=" + key, "http://[", "/\\\\"]) {
+    const r = await get(port, p);
+    assert.ok(r.status === 400 || r.status === 403, `${p}: ${r.status}`);
+  }
+  assert.equal((await get(port, "//")).status, 400);
+  assert.equal((await get(port, `/?k=${key}`)).status, 200, "still serving");
+});
+
 await test("a second start shares the running server", async () => {
   const again = await nv.startNeuralView({ port: 0 });
   assert.equal(again.url, st.url);

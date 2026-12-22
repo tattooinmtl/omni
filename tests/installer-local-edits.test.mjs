@@ -62,14 +62,14 @@ function setup() {
 
 // Define the installer's git helpers from the real script without running
 // its main block, then update `install`.
-function update(install) {
+function update(install, { force = false } = {}) {
   const q = (s) => s.replace(/'/g, "''");
   const cmd = [
     "Set-StrictMode -Version Latest",
     `$ast = [System.Management.Automation.Language.Parser]::ParseFile('${q(script)}', [ref]$null, [ref]$null)`,
     `$fns = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Info','Ensure-Command','Invoke-External','Invoke-Git','Read-Git','Set-FilesFrom','Update-FromGit') }, $true)`,
     `foreach ($f in $fns) { . ([ScriptBlock]::Create($f.Extent.Text)) }`,
-    `$Branch = 'main'; $Force = $false; $NoUpdate = $false`,
+    `$Branch = 'main'; $Force = $${force}; $NoUpdate = $false`,
     `Update-FromGit '${q(install)}' 3>&1`,
   ].join("; ");
   const r = spawnSync(ps, ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8" });
@@ -103,6 +103,21 @@ if (!ps || !hasGit) {
     assert.equal(git(install, "rev-parse", "HEAD"), before, "tree not moved");
     assert.equal(fs.readFileSync(path.join(install, "ui.mjs"), "utf8"), "my local hack\n", "edit untouched");
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  ok("-Force on a branch with its own commits keeps them on a backup branch", () => {
+    const { seed, install } = setup();
+    git(install, "config", "user.name", "t"); git(install, "config", "user.email", "t@example.com");
+    fs.writeFileSync(path.join(install, "mine.mjs"), "my work\n");
+    git(install, "add", "."); git(install, "commit", "-q", "-m", "my own commit");
+    const mine = git(install, "rev-parse", "HEAD");
+    assert.match(update(install), /NOT updating/);
+    const out = update(install, { force: true });
+    assert.equal(git(install, "rev-parse", "HEAD"), git(seed, "rev-parse", "HEAD"), out);
+    const backup = git(install, "branch", "--list", "omni-backup-*", "--format=%(refname:short)");
+    assert.match(backup, /^omni-backup-[\d-]+$/, out);
+    assert.equal(git(install, "rev-parse", backup), mine, "the commit is on it");
+    assert.ok(out.replace(/\s+/g, " ").includes(backup), "and the output names it");
   });
 
   ok("a staged edit counts the same as an unstaged one", () => {

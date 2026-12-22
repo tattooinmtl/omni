@@ -94,8 +94,13 @@ const MAIN = `<!doctype html><html><head><title>Actions</title>
   setTimeout(() => { throw new Error('uncaught boom'); }, 0);
 </script></body></html>`;
 
+let seenSecret = 0;
 const server = http.createServer((req, res) => {
   const u = req.url;
+  if (u === "/secret") { seenSecret++; res.writeHead(200, { "content-type": "text/html" }); return res.end("<title>Secret</title>"); }
+  if (u === "/to-lan") { res.writeHead(302, { location: "http://10.255.255.1/admin" }); return res.end(); }
+  if (u === "/to-next") { res.writeHead(302, { location: "/next" }); return res.end(); }
+  if (u === "/smooth") { res.writeHead(200, { "content-type": "text/html" }); return res.end("<!doctype html><title>Smooth</title><style>html{scroll-behavior:smooth}</style><div style='height:6000px'></div><button id='far' onclick=\"document.title='hit'\">Far</button><div style='height:3000px'></div>"); }
   if (u === "/onload") { res.writeHead(200, { "content-type": "text/html" }); return res.end("<title>Loading</title><script>alert('while loading')</script><p>loaded</p>"); }
   if (u === "/popup") { res.writeHead(200, { "content-type": "text/html" }); return res.end("<title>Popup</title><p>I am the popup</p>"); }
   if (u.startsWith("/next")) { res.writeHead(200, { "content-type": "text/html" }); return res.end("<title>Next</title><p>Second page</p><a href='/'>Home</a>"); }
@@ -301,6 +306,30 @@ try {
     assert.equal(o.tabs[1].title, "Next");
     await assert.rejects(ext.browser_tabs({ action: "open", url: base + "/" }), /refusing to fetch loopback/);
     await ext.browser_tabs({ action: "close" });
+  });
+
+  await ok("a page can't lead the browser to this PC or the local network: redirects, links and scripts are checked", async () => {
+    // A tab that never got allow_internal (what a public page's tab is).
+    await ext.browser_tabs({ action: "open" });
+    seenSecret = 0;
+    await js(`location.href = ${JSON.stringify(base + "/secret")}`).catch(() => {});
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal(seenSecret, 0, "a script's navigation to localhost never left the browser");
+    await ext.browser_tabs({ action: "close" });
+    // allow_internal opens localhost, not the LAN, even through a redirect.
+    await assert.rejects(ext.browser_navigate({ url: base + "/to-lan", allow_internal: true }), /refusing to fetch private/);
+    // The user's own dev server keeps working: redirects and links on it.
+    await ext.browser_navigate({ url: base + "/to-next", allow_internal: true, snapshot: false });
+    assert.equal(await js("document.title"), "Next");
+    await js("document.querySelector('a').click()");
+    await until(async () => (await js("document.title").catch(() => "")) === "Actions");
+  });
+
+  await ok("a click on a smooth-scrolling page lands on its target", async () => {
+    await ext.browser_navigate({ url: base + "/smooth", allow_internal: true, snapshot: false });
+    await ext.browser_click({ selector: "#far" });
+    await until(async () => (await js("document.title")) === "hit", 2000);
+    await home();
   });
 
   await ok("browser_console lists the page's console, errors first", async () => {

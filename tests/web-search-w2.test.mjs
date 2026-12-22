@@ -81,6 +81,16 @@ try {
     assert.equal(wb.blockedReason(200, LITE), null);
   });
 
+  await ok("results that only mention a CAPTCHA are results", async () => {
+    reset({ "ddg-lite": { status: 200, body: LITE.replace("A stream is an abstract interface.", "How to solve a captcha when automated requests are blocked") } });
+    assert.match(await web.web_search({ query: "captcha solving" }), /^Results from ddg-lite:/);
+    wb._setWebSettings({ order: ["searxng"], searxngUrl: "http://searx.local:8080" });
+    try {
+      reset({ searxng: { status: 200, body: JSON.stringify({ results: [{ title: "T", url: "https://t.example/", content: "about captcha" }], unresponsive_engines: [["google", "CAPTCHA"]] }) } });
+      assert.match(await web.web_search({ query: "captcha searx" }), /^Results from searxng/);
+    } finally { wb._setWebSettings({}); }
+  });
+
   await ok("the same page twice (www, a trailing slash, utm_) is one result", () => {
     assert.equal(wb.dedupe(wb.parseDdgLite(LITE)).length, 1);
   });

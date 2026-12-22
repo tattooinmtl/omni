@@ -547,6 +547,22 @@ await test("server: a taken port falls back to a free one", async () => {
   }
 });
 
+await test("an OmniOne .gwn-mcp.json that can't be read is refused, never overwritten", async () => {
+  const home = makePc();
+  installAll(home);
+  const env = envFor(home);
+  const file = path.join(home, ".omnione", "app", ".gwn-mcp.json");
+  const broken = '{ "mcpServers": { "mine": { "url": "http://127.0.0.1:9/mcp" }, } }';
+  fs.writeFileSync(file, broken);
+  await assert.rejects(products.linkProducts("omnione", "globalbrain", env), /\.gwn-mcp\.json.*nothing was changed/);
+  await assert.rejects(products.unlinkProducts("omnione", "globalbrain", env), /nothing was changed/);
+  assert.equal(fs.readFileSync(file, "utf8"), broken);
+  await products.productsStatus(env); // the dashboard still opens
+  fs.writeFileSync(file, JSON.stringify({ theme: "dark" }));
+  await products.linkProducts("omnione", "globalbrain", env);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).theme, "dark", "its other settings stay");
+});
+
 fs.rmSync(scratch, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

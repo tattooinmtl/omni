@@ -234,9 +234,10 @@ function takeLock(binDir, { heartbeatMs = LOCK_HEARTBEAT_MS } = {}) {
   return () => { clearInterval(beat); fs.rmSync(lock, { force: true }); };
 }
 
-// A stalled connection must not leave /llama update hanging forever; the
-// signal also bounds the body stream.
-export const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+// A stalled connection must not leave /llama update hanging forever. This is
+// how long nothing may arrive, not how long the download may take: the CUDA
+// one is 400 MB and more, over any line.
+export const DOWNLOAD_TIMEOUT_MS = 2 * 60 * 1000;
 
 // Download, verify, stage, prove, swap. `binDir` is the folder Omni spawns
 // llama-server from. Returns { from, to, binDir, backup, leftBehind }, where
@@ -270,19 +271,30 @@ async function installLocked(binDir, assets, { onProgress, onStep, fetchImpl, ke
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `omni-llama-${LLAMA_BUILD.tag}-`));
   const staged = `${binDir}.new`;
   const backup = `${binDir}.old`;
-  const timedFetch = (url, opts = {}) => fetchImpl(url, { ...opts, signal: AbortSignal.timeout(timeoutMs) });
+  let stall = null, abort = null;
+  const alive = () => {
+    clearTimeout(stall);
+    stall = setTimeout(() => abort?.abort(new DOMException("no data arrived", "TimeoutError")), timeoutMs);
+  };
+  const timedFetch = (url, opts = {}) => {
+    abort = new AbortController();
+    alive();
+    return fetchImpl(url, { ...opts, signal: abort.signal });
+  };
   try {
     fs.rmSync(staged, { recursive: true, force: true });
     for (const asset of assets) {
       const zip = path.join(tmp, path.basename(new URL(asset.url).pathname));
       onStep?.(`downloading ${path.basename(zip)} (${(asset.size / 1048576).toFixed(1)} MB)`);
       try {
-        await downloadVerified(asset.url, zip, asset.sha256, { onProgress, fetchImpl: timedFetch, maxBytes: asset.size });
+        await downloadVerified(asset.url, zip, asset.sha256, { onProgress: (...p) => { alive(); onProgress?.(...p); }, fetchImpl: timedFetch, maxBytes: asset.size });
       } catch (e) {
         if (e.name === "TimeoutError" || e.name === "AbortError") {
-          throw new Error(`the download stalled and was stopped after ${Math.round(timeoutMs / 60000)} min; nothing was installed — run /llama update${variant === "cuda" ? " cuda" : ""} again`);
+          throw new Error(`the download stalled (nothing arrived for ${Math.round(timeoutMs / 1000)} s) and was stopped; nothing was installed — run /llama update${variant === "cuda" ? " cuda" : ""} again`);
         }
         throw e;
+      } finally {
+        clearTimeout(stall);
       }
       onStep?.("checksum ok — unpacking");
       unpackInto(zip, staged);

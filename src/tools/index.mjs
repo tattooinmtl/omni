@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createReadStream } from "node:fs";
+import { isUtf8 } from "node:buffer";
 import { createInterface } from "node:readline";
 import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -85,6 +86,16 @@ export function refreshAgentCatalog(agents = loadAgents()) {
 function clip(s) {
   s = String(s);
   return s.length > MAX_OUTPUT ? s.slice(0, MAX_OUTPUT) + "\n…[truncated]" : s;
+}
+
+// For a command's output: the end says how it went (the last error, the exit
+// code), so what is too long is cut in the middle.
+const OUTPUT_HEAD = 10000;
+function clipMiddle(s) {
+  s = String(s);
+  if (s.length <= MAX_OUTPUT) return s;
+  const cut = s.length - MAX_OUTPUT;
+  return s.slice(0, OUTPUT_HEAD) + `\n…[truncated: ${cut} characters left out here]\n` + s.slice(OUTPUT_HEAD + cut);
 }
 
 // Atomic file write — see core/atomic-write.mjs. Re-exported here because
@@ -215,6 +226,25 @@ function detectEol(text) {
   return crlf >= bareLf ? "\r\n" : "\n";
 }
 
+// A file's text for editing, and how to write the edited text back. Bytes that
+// aren't valid UTF-8 (a Windows-1252 file) would each be read as "\uFFFD" and
+// saved like that, so such a file is read one character per byte: whatever the
+// edit doesn't touch keeps its bytes.
+function readForEdit(file, name) {
+  const bytes = fs.readFileSync(file);
+  if (isUtf8(bytes)) return { bytes, text: bytes.toString("utf8"), encode: (t) => t, note: "" };
+  return {
+    bytes,
+    text: bytes.toString("latin1"),
+    encode: (t) => {
+      const odd = /[^\x00-\xff]/.exec(t);
+      if (odd) throw new Error(`${name} is not UTF-8 (one byte per character) and can't hold "${odd[0]}"; nothing was changed`);
+      return Buffer.from(t, "latin1");
+    },
+    note: " (the file is not UTF-8, so read_file shows its accented characters as \uFFFD; leave them out of the text to match, or use edit_lines)",
+  };
+}
+
 const toLf = (t) => String(t).replace(/\r\n/g, "\n");
 const fromLf = (t, eol) => (eol === "\r\n" ? String(t).replace(/\n/g, "\r\n") : String(t));
 
@@ -307,13 +337,15 @@ const BLOCKED_PATTERNS = [
 // stops the shell from being the way around them. Reading is fine, and so is
 // working on Omni itself (the workspace is inside the install).
 const SHELL_WRITES = /\b(copy-item|move-item|set-content|add-content|out-file|new-item|remove-item|rename-item|cpi|mi|sc|ac|ni|ri|cp|mv|rm|del|erase|copy|move|ren|xcopy|robocopy|tee|tee-object|install|ln|mklink|writealltext|writeallbytes|appendalltext|writefilesync|writefile|appendfilesync|copyfilesync|renamesync|unlinksync|rmsync)\b|\bsed\s+-i|>/;
+// Every way a shell writes the user's folder: ~, $HOME, $env:USERPROFILE, %USERPROFILE%.
+const HOME_NAMES = /\$\{?(?:env:)?(?:home|userprofile)\b\}?|%(?:userprofile|home)%|%homedrive%%homepath%|(?<![^\s"'`=(>:,])~(?=[\\/])/g;
+const oneSlash = (s) => s.replace(/[\\/]+/g, "/");
 function mentionsDir(c, dir) {
-  const d = path.resolve(dir).toLowerCase().replace(/[\\/]+$/, "");
-  const forms = new Set([d, d.replace(/\\/g, "/"), d.replace(/\\/g, "\\\\"), d.replace(/\//g, "\\")]);
-  for (const f of forms) {
-    const i = c.indexOf(f);
+  const d = oneSlash(path.resolve(dir).toLowerCase()).replace(/\/$/, "");
+  const text = oneSlash(c.replace(HOME_NAMES, () => os.homedir().toLowerCase()));
+  for (let i = text.indexOf(d); i >= 0; i = text.indexOf(d, i + 1)) {
     // The folder itself or something under it, not a longer sibling name.
-    if (i >= 0 && !/[a-z0-9_.-]/.test(c[i + f.length] || "")) return true;
+    if (!/[a-z0-9_.-]/.test(text[i + d.length] || "")) return true;
   }
   return false;
 }
@@ -331,10 +363,11 @@ export function touchesOmniInstall(command, { cwd = process.cwd(), installRoot =
 // A command that deletes or removes something: files and folders (one or
 // many), git work, registry values, packages, containers, tables. Auto mode
 // (/yolo) runs everything else without asking, so this is what it still asks
-// about. A delete is a command in command position (start of the line, after
-// ; & | ( or sudo / xargs / -exec), so "git commit -m 'del x'" isn't one.
+// about. A delete is a command in command position (start of a line, after
+// ; & | ( { or do / then / sudo / xargs / -exec, or first in a nested shell),
+// so "git commit -m 'del x'" isn't one.
 const DELETE_PATTERNS = [
-  /(?:^|[;&|(`]|\$\(|\b(?:sudo|doas|xargs|-exec|exec|call|cmd(?:\.exe)?\s+\/c|powershell(?:\.exe)?(?:\s+-\w+)*\s+(?:-command\s+)?["']?))\s*(?:rm|del|erase|rd|rmdir|unlink|shred|remove-item|ri|trash|trash-put|gio\s+trash)(?:\.exe)?(?=[\s;&|)"']|$)/,
+  /(?:^|[;&|({`\r\n]|\$\(|\b(?:sudo|doas|xargs|-exec|exec|call|do|then|else|cmd(?:\.exe)?(?:\s+\/\w+)*\s+\/c\s*["']?|(?:ba|da|z)?sh(?:\.exe)?(?:\s+-\w+)*\s+-\w*c\s+["']?|(?:powershell|pwsh)(?:\.exe)?(?:\s+-\w+(?:\s+\w+)?)*\s+(?:-c(?:ommand)?\s+)?["']?))\s*(?:rm|del|erase|rd|rmdir|unlink|shred|remove-item|ri|trash|trash-put|gio\s+trash)(?:\.exe)?(?=[\s;&|)"']|$)/,
   // tag -d / -f drop or replace a tag; remote remove drops its tracking branches.
   /\bgit\s+(?:rm|clean|reset\s+--hard|branch\s+-d|push\s+[^\n;&|]*(?:--delete|\s:\S)|stash\s+(?:drop|clear)|worktree\s+remove|tag\s+(?:-d|--delete|-f|--force)|remote\s+(?:remove|rm))\b/,
   /\breg(?:\.exe)?\s+delete\b/,
@@ -348,15 +381,20 @@ const DELETE_PATTERNS = [
   /\bdocker\s+(?:rm|rmi|(?:volume|network|image|container)\s+(?:rm|prune)|system\s+prune)\b/,
   /\bdrop\s+(?:table|database|schema)\b|\btruncate\s+table\b|\bdelete\s+from\b/,
 ];
+// git's own options come before the verb (git -C repo reset --hard) and would
+// hide it from every pattern, so they are dropped before matching.
+const GIT_OPTIONS = /\bgit(?:\.exe)?(?:\s+(?:(?:-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)(?:=|\s+)(?:"[^"]*"|'[^']*'|[^\s"'])+|-p|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|no-optional-locks)\b))*(?=\s)/gi;
+const plainGit = (command) => String(command || "").replace(GIT_OPTIONS, "git");
+
 export function isDeleteCommand(command) {
-  const c = String(command || "").toLowerCase();
+  const c = plainGit(command).toLowerCase();
   return DELETE_PATTERNS.some((re) => re.test(c));
 }
 
 export function commandRisk(command) {
-  const c = String(command || "").toLowerCase();
+  const raw = plainGit(command);
+  const c = raw.toLowerCase();
   const destructive = isDeleteCommand(c);
-  const raw = String(command || "");
   const hit = BLOCKED_PATTERNS.find(({ re, caseSensitive }) => re.test(caseSensitive ? raw : c));
   if (hit) return { level: "blocked", reason: hit.reason, destructive };
   if (touchesOmniInstall(command)) return { level: "blocked", reason: "writes into Omni's own install or settings (extensions, omni.config.json, keys) from the shell", destructive };
@@ -641,7 +679,7 @@ async function runShellCommand({ command, timeout_ms = 120000, allow_unsafe = fa
         if (inv.kind === "docker" && /No such container/i.test(out)) forgetContainer(inv.container);
         out = `[ran in ${inv.where}${inv.created ? "; container just created" : ""}]\n` + out.trim();
       }
-      resolveRun(clip(out.trim()));
+      resolveRun(clipMiddle(out.trim()));
     };
 
     child.on("error", (e) => { spawnError = e; finish(); });
@@ -2014,10 +2052,14 @@ export const impl = {
   async read_many_files({ paths = [], limit_per_file = 400 }) {
     if (!Array.isArray(paths) || paths.length === 0) throw new Error("paths must be a non-empty array");
     const parts = [];
+    if (paths.length > 25) parts.push(`(only the first 25 of ${paths.length} files are read; ask for the rest in another call)`);
     for (const p of paths.slice(0, 25)) {
       try {
-        const content = await impl.read_file({ path: p, offset: 1, limit: limit_per_file });
-        parts.push(`--- ${p} ---\n${content}`);
+        // One line more than asked, to know whether the file goes on.
+        const lines = (await impl.read_file({ path: p, offset: 1, limit: limit_per_file + 1 })).split("\n");
+        const more = lines.length > limit_per_file;
+        const content = (more ? lines.slice(0, limit_per_file) : lines).join("\n");
+        parts.push(`--- ${p} ---\n${content}${more ? `\n(stopped at line ${limit_per_file}, the file goes on: read_file with offset ${limit_per_file + 1})` : ""}`);
       } catch (e) {
         parts.push(`--- ${p} ---\nERROR: ${e.message}`);
       }
@@ -2049,18 +2091,18 @@ export const impl = {
     if (new_string === undefined) throw new Error("new_string is required");
     const full = resolve(p);
     if (!fs.existsSync(full)) throw new Error(`File not found: ${p}`);
-    const raw = fs.readFileSync(full, "utf8");
+    const { text: raw, encode, note } = readForEdit(full, p);
     // Match on LF-normalized text so a model's "\n" finds a file's "\r\n".
     const eol = detectEol(raw);
     const text = toLf(raw);
     const needle = toLf(old_string);
     const count = text.split(needle).length - 1;
-    if (count === 0) throw new Error("old_string not found in file");
+    if (count === 0) throw new Error("old_string not found in file" + note);
     if (count > 1) throw new Error(`old_string matched ${count} times; make it unique`);
     // Use a function replacer so `$&`, `$\``, `$'`, `$1`, `$$` in new_string are
     // inserted literally instead of being interpreted as replacement patterns.
     const newText = text.replace(needle, () => toLf(new_string));
-    atomicWriteFileSync(full, fromLf(newText, eol));
+    atomicWriteFileSync(full, encode(fromLf(newText, eol)));
     const diff = new_string.length - old_string.length;
     const sign = diff >= 0 ? "+" : "";
     return `Edited ${p} (${sign}${diff} chars)`;
@@ -2072,7 +2114,7 @@ export const impl = {
     if (!Number.isInteger(end_line)) throw new Error("end_line must be an integer (pass end_line < start_line to insert before start_line)");
     const full = resolve(p);
     if (!fs.existsSync(full)) throw new Error(`File not found: ${p}`);
-    const raw = fs.readFileSync(full, "utf8");
+    const { text: raw, encode } = readForEdit(full, p);
     // Normalize to LF for the line math, then write back in the file's own
     // convention. Letting the "\r" ride along on each line (the previous
     // approach) kept untouched lines byte-identical but spliced the model's
@@ -2116,7 +2158,7 @@ export const impl = {
     lines.splice(start_line - 1, removed, ...newLines);
     let out = lines.join("\n");
     if (hadFinalNewline && out !== "") out += "\n"; // preserve trailing-newline state
-    atomicWriteFileSync(full, fromLf(out, eol));
+    atomicWriteFileSync(full, encode(fromLf(out, eol)));
     if (appending) return `Edited ${p}: appended ${newLines.length} line(s) (${total} → ${lines.length} lines)`;
     if (inserting) return `Edited ${p}: inserted ${newLines.length} line(s) before line ${start_line} (${total} → ${lines.length} lines)`;
     if (!newLines.length) return `Edited ${p}: deleted lines ${start_line}-${end_line} (${total} → ${lines.length} lines)`;
@@ -2226,7 +2268,7 @@ export const impl = {
     // not per-line matches.
     const args = ["--files-with-matches", "--color", "never"];
     if (case_insensitive) args.push("-i");
-    if (!regex) args.push("--fixed-strings");
+    args.push(regex ? "--crlf" : "--fixed-strings"); // --crlf: $ matches before \r\n too
     if (glob) args.push("--glob", glob);
     args.push("-e", pattern, root);
     let r = spawnSync(rgPath(), args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 16, timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true });
@@ -2250,16 +2292,23 @@ export const impl = {
 
     let re;
     try {
-      const source = regex ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      re = new RegExp(source, case_insensitive ? "gi" : "g");
+      // m: ^ and $ match at every line, as in the search that picked the files.
+      // A match may not end between \r and \n (JS sees two line ends there), or
+      // a CRLF file would lose or double some; a pattern that names \r may.
+      if (regex) new RegExp(pattern); // its own error message, before it is wrapped
+      const source = !regex ? pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        : /\\r/.test(pattern) ? pattern : `(?:${pattern})(?<!\\r(?=\\n))`;
+      re = new RegExp(source, case_insensitive ? "gim" : "gm");
     } catch (e) {
       throw new Error(`invalid pattern: ${e.message}`);
     }
 
     const results = [];
     for (const file of files) {
-      let content;
-      try { content = fs.readFileSync(file, "utf8"); } catch { continue; }
+      const rel = path.relative(process.cwd(), file).replace(/\\/g, "/");
+      let source;
+      try { source = readForEdit(file, rel); } catch { continue; }
+      const content = source.text;
       if (content.includes("\0")) continue; // binary file — skip
 
       let updated;
@@ -2279,9 +2328,9 @@ export const impl = {
         updated = content.replace(re, () => { count++; return replacement; });
       }
       if (!count) continue;
-      // Keep `content` on the result so the rollback journal below can put
+      // Keep the original bytes on the result so the rollback journal below can put
       // the file back exactly as it was if a later write in the batch fails.
-      results.push({ file, rel: path.relative(process.cwd(), file).replace(/\\/g, "/"), content, updated, count });
+      results.push({ file, rel, original: source.bytes, updated: source.encode(updated), count });
     }
     if (!results.length) return "(no matches)";
 
@@ -2298,9 +2347,9 @@ export const impl = {
 
     // Rollback journal: for every file we touch, keep the original content so
     // a mid-write failure can put the workspace back exactly as it was. The
-    // `original` is the text we read above to compute `updated` — already in
+    // `original` is the bytes we read above to compute `updated` — already in
     // memory, so rollback is cheap.
-    const journal = results.map((r2) => ({ path: r2.file, original: r2.content, updated: r2.updated, rel: r2.rel }));
+    const journal = results.map((r2) => ({ path: r2.file, original: r2.original, updated: r2.updated, rel: r2.rel }));
     const written = [];
     try {
       for (const r2 of journal) {
@@ -2359,7 +2408,7 @@ export const impl = {
     const isGlob = /[*?\[\]{}]/.test(pattern);
     if (isGlob) args.push("--glob");
 
-    args.push(pattern, ".");
+    args.push("--", pattern, "."); // "--": a pattern like --exec=node is not an option
 
     const r = spawnSync(fdPath(), args, {
         timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true,
@@ -2432,7 +2481,7 @@ export const impl = {
     const journal = [];
     for (const f of files) {
       let original = "";
-      try { original = fs.readFileSync(f.absPath, "utf8"); } catch { /* new file */ }
+      try { original = fs.readFileSync(f.absPath); } catch { /* new file */ }
       journal.push({ absPath: f.absPath, relPath: f.relPath, original, newContent: f.newContent });
     }
 
@@ -2658,17 +2707,31 @@ export const impl = {
   git_commit({ message, paths = [], all = false, allow_unsafe = false }) {
     if (!message || !String(message).trim()) throw new Error("commit message is required");
 
-    let candidates;
+    // Both nets below look at the files that are really staged (never the
+    // names passed in: a folder would hide its .env), as paths from the
+    // repository's root, which is what git lists.
+    const top = path.resolve(gitRaw(["rev-parse", "--show-cdup"]).trim() || ".");
+    const staged = (filter) => gitRaw(["diff", "--staged", "--name-only", "--no-renames", "-z", `--diff-filter=${filter}`]).split("\0").filter(Boolean);
+    let candidates, heavy;
     if (all) {
       runGit(["add", "-A"]);
-      candidates = runGit(["diff", "--staged", "--name-only"]).split("\n").map((s) => s.trim()).filter(Boolean);
+      candidates = staged("d"); // all but deletions
+      heavy = candidates.filter(isInHeavyDirectory);
     } else {
       const selected = Array.isArray(paths) ? paths : [];
       if (!selected.length) throw new Error("provide paths or set all=true");
-      for (const p of selected) resolve(p);
+      const prefix = gitRaw(["rev-parse", "--show-prefix"]).trim();
+      const wanted = selected.map((p) => path.posix.join(prefix, path.relative(process.cwd(), resolve(p)).replace(/\\/g, "/")).replace(/\/$/, ""));
       runGit(["add", "--", ...selected]);
-      candidates = selected;
+      const under = (f, w) => w === "." || w === "" || f === w || f.startsWith(w + "/");
+      candidates = staged("d").filter((f) => wanted.some((w) => under(f, w)));
+      // A tracked file in a folder that is only named like a build folder is
+      // the project's own; it is refused only when asked for by that name.
+      const added = new Set(staged("A"));
+      heavy = candidates.filter((f) => isInHeavyDirectory(f) && (added.has(f) || wanted.some((w) => isInHeavyDirectory(w) && under(f, w))));
     }
+    // Over stdin: thousands of names don't fit on a command line.
+    const unstage = (files) => gitRaw(["--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { cwd: top, input: files.join("\0") });
 
     // Heavy-directory safety net for `all=true` (TODO #19). `git add -A`
     // stages everything; if .gitignore is missing or wrong, the entire
@@ -2677,11 +2740,12 @@ export const impl = {
     // the destructive-command path uses (see checkCommandRisk). Listing
     // here matches inspectProject's skip-list so the two tools agree on
     // what counts as a build dir.
-    if (!allow_unsafe) {
-      const heavy = candidates.filter(isInHeavyDirectory);
+    if (allow_unsafe) heavy = [];
+    else {
       if (heavy.length) {
-        runGit(["reset", "--", ...heavy]);
-        candidates = candidates.filter((p) => !heavy.includes(p));
+        unstage(heavy);
+        const refused = new Set(heavy);
+        candidates = candidates.filter((p) => !refused.has(p));
         // Surface the warning — same UX as the secret-file branch below.
         if (!candidates.length) {
           throw new Error(
@@ -2695,8 +2759,8 @@ export const impl = {
     // Secret-looking filenames that aren't gitignored get unstaged before the
     // commit happens — a live key belongs in .gitignore, not in git history
     // forever, and git history is effectively permanent. See security audit L3.
-    const risky = candidates.filter((p) => looksLikeSecretFile(p) && !isGitIgnored(p));
-    if (risky.length) runGit(["reset", "--", ...risky]);
+    const risky = candidates.filter((p) => looksLikeSecretFile(p) && !isGitIgnored(path.join(top, p)));
+    if (risky.length) unstage(risky);
 
     const stagedNow = runGit(["diff", "--staged", "--name-only"]).trim();
     if (!stagedNow) {
@@ -2708,10 +2772,13 @@ export const impl = {
     }
 
     const out = runGit(["commit", "-m", String(message)]);
+    const skipped = heavy.length
+      ? `\n\n⚠ Skipped staging ${heavy.length} file(s) in build folders, not committed: ${heavy.slice(0, 10).join(", ")}${heavy.length > 10 ? ` (+${heavy.length - 10} more)` : ""} — add to .gitignore, or pass allow_unsafe=true to commit them.`
+      : "";
     const warning = risky.length
       ? `\n\n⚠ Skipped staging ${risky.length} secret-looking file(s), not committed: ${risky.join(", ")} — add to .gitignore, or stage explicitly if this is a false positive.`
       : "";
-    return clip(out) + warning;
+    return clip(out) + skipped + warning;
   },
 
   project_todo(args) {
@@ -3042,13 +3109,17 @@ function applyUpdateChunk(text, file, body) {
       throw new Error(`Malformed update line: ${line}`);
     }
   }
-  const oldText = oldLines.join("\n");
-  const newText = newLines.join("\n");
-  const count = oldText ? text.split(oldText).length - 1 : 0;
-  if (!oldText) throw new Error("Update patch has no context/removal lines");
+  // Whole lines only: found as text, "x = 1" also matched inside "max = 1".
+  const lines = text.split("\n");
+  let count = 0, at = -1;
+  for (let i = 0; i + oldLines.length <= lines.length; i++) {
+    if (oldLines.every((l, j) => lines[i + j] === l)) { count++; if (at < 0) at = i; }
+  }
+  if (!oldLines.some(Boolean)) throw new Error("Update patch has no context/removal lines");
   if (count === 0) throw new Error(`Patch context not found in ${path.relative(workspaceRoot(), file)}`);
   if (count > 1) throw new Error(`Patch context matched ${count} times in ${path.relative(workspaceRoot(), file)}; add more context`);
-  return text.replace(oldText, () => newText);
+  lines.splice(at, oldLines.length, ...newLines);
+  return lines.join("\n");
 }
 
 function applyPatchText(patch) {
@@ -3112,20 +3183,20 @@ function applyPatchText(patch) {
         journal.push({ kind: "add", full: op.full, rel: op.rel });
         changed.push(`added ${op.rel}`);
       } else if (op.kind === "update") {
-        const original = fs.readFileSync(op.full, "utf8");
+        const { bytes: original, text: raw, encode } = readForEdit(op.full, op.rel);
         // The patch body was normalized to LF when it was parsed, so the file
         // has to be too or the context never matches on a CRLF checkout.
         // `original` stays raw — rollback must restore the exact bytes.
-        const eol = detectEol(original);
-        let text = toLf(original);
+        const eol = detectEol(raw);
+        let text = toLf(raw);
         for (const chunk of patchChunks(op.body)) {
           text = applyUpdateChunk(text, op.full, chunk);
         }
-        atomicWriteFileSync(op.full, fromLf(text, eol));
+        atomicWriteFileSync(op.full, encode(fromLf(text, eol)));
         journal.push({ kind: "update", full: op.full, rel: op.rel, original });
         changed.push(`updated ${op.rel}`);
       } else if (op.kind === "delete") {
-        const original = fs.readFileSync(op.full, "utf8");
+        const original = fs.readFileSync(op.full);
         fs.unlinkSync(op.full);
         journal.push({ kind: "delete", full: op.full, rel: op.rel, original });
         changed.push(`deleted ${op.rel}`);
@@ -3162,6 +3233,14 @@ function applyPatchText(patch) {
 function isGitIgnored(relPath) {
   const r = spawnSync(gitBinary(), ["check-ignore", "-q", "--", relPath], { cwd: process.cwd(), timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true });
   return r.status === 0;
+}
+
+// git's stdout exactly as it is: never clipped, for lists that are acted on.
+function gitRaw(args, { cwd = process.cwd(), input } = {}) {
+  const r = spawnSync(gitBinary(), args, { cwd, input, encoding: "utf8", maxBuffer: 1024 * 1024 * 256, timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true });
+  if (r.error) throw new Error(`git ${args[0]} failed: ${r.error.message}`);
+  if (r.status !== 0) throw new Error(r.stderr.trim() || `git exited with code ${r.status}`);
+  return r.stdout;
 }
 
 function runGit(args) {
@@ -3372,7 +3451,8 @@ function stopManagedProcess(id) {
   const rec = managedProcesses.get(id);
   if (!rec) throw new Error(`process not found: ${id}`);
   if (rec.status === "running") {
-    rec.child.kill();
+    // The whole tree: the shell is only the parent of the server it started.
+    killTree(rec.child, { signal: "SIGTERM" });
     rec.remoteKill?.().catch?.(() => {});
     rec.status = "stopping";
     return `stopping ${id}`;
@@ -3656,6 +3736,12 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
     controller: new AbortController(),
   };
   let worktree = null;
+  // What the agent left in its worktree goes on its branch, however it ended.
+  let saved = false;
+  const saveWork = () => {
+    saved = true;
+    rec.changes = commitAgentWork({ path: worktree.path, message: `omni sub-agent ${id}${rec.agent ? ` (${rec.agent})` : ""}: ${String(prompt).split(/\r?\n/)[0].slice(0, 60)}` }).changes;
+  };
   if (mode === "worktree") {
     // Made here, not in the background, so a folder that isn't a repo fails
     // the call itself instead of a later status check.
@@ -3700,8 +3786,7 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
           }
         }
         if (out.result?.model) rec.model = out.result.model;
-        const committed = commitAgentWork({ path: worktree.path, message: `omni sub-agent ${id}${rec.agent ? ` (${rec.agent})` : ""}: ${String(prompt).split(/\r?\n/)[0].slice(0, 60)}` });
-        rec.changes = committed.changes;
+        saveWork();
         if (!out.result) throw new Error(`the sub-agent process exited (code ${out.code}) without a result: ${String(out.stderr || "").trim().split(/\r?\n/).slice(-3).join(" ")}`);
         if (!out.result.ok && out.result.error) rec.error = out.result.error;
         rec.result = out.result.result || "(sub-agent finished with no final text)";
@@ -3772,8 +3857,12 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
       if (lastStop === "max_turns") rec.result = `(stopped after ${maxSteps} steps before it finished; this is its last message, which may be partial. Raise subagents.maxSteps or give it a smaller task.)\n\n${rec.result}`;
       await finishRun();
     } catch (e) {
+      let error = e?.message || String(e);
+      if (worktree && !saved) {
+        try { saveWork(); } catch (ce) { error += `; its work is still uncommitted in ${worktree.path} (${ce.message})`; }
+      }
       rec.status = rec.status === "stopping" ? "stopped" : "error";
-      rec.error = e?.message || String(e);
+      rec.error = error;
     }
   })();
 
@@ -3802,7 +3891,8 @@ function summarizeAgent(rec) {
   ];
   if (rec.worktree) {
     base.push(`branch: ${rec.worktree.branch}${rec.merged ? ` (${rec.merged})` : ""}`);
-    if (rec.status === "done" && !rec.merged) {
+    // A stopped or failed agent's work is on its branch too.
+    if ((rec.status === "done" || (rec.changes.length && /^(stopped|error)$/.test(rec.status))) && !rec.merged) {
       base.push(rec.changes.length
         ? `changed ${rec.changes.length} file(s): ${rec.changes.slice(0, 15).map((c) => `${c.status} ${c.path}`).join(", ")}${rec.changes.length > 15 ? ", …" : ""}\nnext: merge_agent({id:"${rec.id}"}) to review and merge, or action:"discard" to drop it`
         : `changed no files (merge_agent with action:"discard" cleans up the worktree)`);
@@ -3859,6 +3949,11 @@ async function mergeAgent({ id, action = "merge", force = false, model } = {}) {
     return `discarded ${id}: removed its worktree and branch ${wt.branch}`;
   }
   if (action !== "merge") throw new Error('action must be "merge" or "discard"');
+  // Work that never reached the branch must not go with the worktree.
+  if (fs.existsSync(wt.path)) {
+    try { commitAgentWork({ path: wt.path, message: `omni sub-agent ${id}: work left uncommitted` }); }
+    catch (e) { throw new Error(`${id} left work in ${wt.path} that could not be committed (${e.message}); nothing was merged or removed. Commit it there and run merge_agent again, or drop it with action:"discard"`); }
+  }
   const diff = branchDiff({ root: wt.root, branch: wt.branch });
   if (!diff.trim()) {
     removeAgentWorktree(wt);

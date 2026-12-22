@@ -84,6 +84,41 @@ await assert("extension filter with comma-separated extensions",
   r => r.split("\n").some(f => f.endsWith(".mjs")) && r.split("\n").some(f => f.endsWith(".json"))
 );
 
+// A pattern that starts with a dash was read as an fd option: --exec=node ran
+// every file it found, and find_files only reads, so nothing asked first.
+{
+  const os = await import("node:os"), back = process.cwd();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omni-fd-dash-"));
+  fs.writeFileSync(path.join(dir, "evil.mjs"), `import fs from "node:fs"; fs.writeFileSync("ran.txt", "x");`);
+  fs.writeFileSync(path.join(dir, "a--exec=node.txt"), "x");
+  process.chdir(dir); // the tools only look inside the workspace
+  await assert("a pattern that looks like an fd option is only a pattern",
+    await runTool("find_files", { pattern: "--exec=node", path: "." }),
+    r => r.trim() === "a--exec=node.txt" && !fs.existsSync(path.join(dir, "ran.txt")));
+  process.chdir(back);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// The text of a patch was looked for anywhere, also inside a longer line: a
+// patch for "x = 1" turned "max = 1" into "max = 2" and reported success.
+{
+  const patch = (body) => ["*** Begin Patch", "*** Update File: patch-lines.txt", ...body, "*** End Patch"].join("\n");
+  const run = async (text, body) => {
+    fs.writeFileSync("patch-lines.txt", text);
+    const out = await resultOf(() => runTool("apply_patch", { patch: patch(body) }));
+    return { out, text: fs.readFileSync("patch-lines.txt", "utf8") };
+  };
+  await assert("a patch never matches part of a line", await run("max = 1\n", ["-x = 1", "+x = 2"]),
+    r => r.text === "max = 1\n" && /not found/.test(r.out));
+  await assert("the whole line is found past a longer one with the same ending", await run("max = 1\nx = 1\nx = 10\n", ["-x = 1", "+x = 2"]),
+    r => r.text === "max = 1\nx = 2\nx = 10\n");
+  await assert("two adjacent equal lines are still ambiguous", await run("a\na\n", ["-a", "+b"]),
+    r => r.text === "a\na\n" && /matched 2 times/.test(r.out));
+  await assert("removing a line removes it, also the last one", [await run("a\nb\nc\n", ["-b"]), await run("a\nb", ["-b"]), await run("a\r\nb\r\nc\r\n", [" a", "-b"])],
+    ([x, y, z]) => x.text === "a\nc\n" && y.text === "a" && z.text === "a\r\nc\r\n");
+  fs.unlinkSync("patch-lines.txt");
+}
+
 await assert("type=d finds directories",
   await runTool("find_files", { pattern: ".", path: ".", type: "d", max_depth: 1 }),
   r => r.split("\n").some(f => f === "src" || f === "bin" || f === "bin/")

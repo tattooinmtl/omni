@@ -373,6 +373,23 @@ async function main() {
       }
     });
 
+    await ok("a slow download that keeps coming is not a stalled one", async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "omni-bin-"));
+      const binDir = path.join(root, "server");
+      fs.mkdirSync(binDir);
+      build.LLAMA_BUILD.builds["win32-test"] = asset();
+      let sent = 0;
+      // 8 small pieces, 100 ms apart: 800 ms in all, with a limit of 300 ms.
+      const slow = async (url, { signal }) => new Response(new ReadableStream({
+        start(c) { signal.addEventListener("abort", () => { try { c.error(signal.reason); } catch { /* closed */ } }); },
+        async pull(c) { await new Promise((r) => setTimeout(r, 100)); if (sent++ < 8) c.enqueue(new Uint8Array(1)); else c.close(); },
+      }));
+      try {
+        await assert.rejects(build.installPinnedBuild(binDir, { fetchImpl: slow, key: "win32-test", probe: () => 1, timeoutMs: 300 }), /checksum mismatch/);
+        assert.equal(sent, 9, "it was read to its end");
+      } finally { build.LLAMA_BUILD.builds["win32-test"] = undefined; }
+    });
+
     await ok("split backend binaries the CPU archive lacks are reported as left behind", async () => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), "omni-bin-"));
       const binDir = path.join(root, "server");

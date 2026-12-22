@@ -129,6 +129,31 @@ await test("git commands that throw away work or overwrite the remote are high r
   ])assert.notEqual(commandRisk(cmd).level, "blocked", cmd);
 });
 
+// Each of these ran without a question: only the first command of a line was
+// looked at, a nested shell hid its own, and git's options before the verb
+// hid the verb.
+await test("deletes are seen on later lines, in blocks and in nested shells", () => {
+  for (const cmd of [
+    "cd build\nrm a.txt", "cd build\r\ndel a.txt", "Get-ChildItem *.log | % { Remove-Item $_ }", "if (Test-Path x) { ri x }",
+    "if (Test-Path x) {rm x}", "for f in *.log; do rm $f; done", "if [ -f x ]; then rm x; fi",
+    "cmd /c \"del a.txt\"", "cmd /s /c \"del a.txt\"", "bash -c \"rm a.txt\"", "sh -lc 'rm a.txt'", "pwsh -NoProfile -Command \"ri a.txt\"",
+    "powershell -ExecutionPolicy Bypass -Command \"Remove-Item a.txt\"", "git -C repo branch -D x", "git -C \"my repo\" clean -fd",
+  ]) assert.ok(isDeleteCommand(cmd), cmd);
+  for (const cmd of [
+    "cd build\nnpm test", "git commit -m \"del x; keep y\"".replace(";", ","), "bash -c \"npm test\"", "cmd /c \"npm run build\"",
+    "Get-ChildItem | % { $_.Name }", "git -C repo status", "bash build.sh rm-cache",
+  ]) assert.ok(!isDeleteCommand(cmd), cmd);
+});
+
+await test("git's own options before the verb don't hide a high-risk one", () => {
+  for (const cmd of [
+    "git -C repo reset --hard", "git -C \"C:\\my repo\" push --force", "git -c user.name=x push -f", "git --no-pager checkout -- .",
+    "git --git-dir=.git --work-tree=. restore .", "git -C repo switch -C main", "git.exe reset --hard",
+  ]) assert.equal(commandRisk(cmd).level, "blocked", cmd);
+  for (const cmd of ["git -C repo push", "git -c core.pager=cat log", "git -C repo switch -c feature", "git --no-pager diff"])
+    assert.equal(commandRisk(cmd).level, "normal", cmd);
+});
+
 const never = async () => { throw new Error("asked, but should not have"); };
 
 await test("auto mode: a high-risk command that deletes nothing still asks, and /yolo at that question doesn't answer it", async () => {

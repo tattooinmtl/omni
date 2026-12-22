@@ -97,6 +97,10 @@ export async function goalCommand(ctx, arg) {
     case "resume":
       if (!ctx.goal) { warnLine("no goal to resume — /goal <objective>"); return { startTurn: false }; }
       if (ctx.goal.status === "complete") { warnLine("goal is already complete — start a new one with /goal <objective>"); return { startTurn: false }; }
+      // Resuming after a limit gives it that much again; what a goal paused by
+      // hand has spent still counts toward its token budget.
+      if (ctx.goal.iterations >= MAX_GOAL_ITERATIONS) ctx.goal.iterations = 0;
+      if (ctx.goal.status === "budget_limited") ctx.goal.tokensAtStart = ctx.session?.totalTokens ?? ctx.goal.tokensAtStart;
       ctx.goal.status = "active";
       infoLine("goal resumed");
       return { startTurn: true, prompt: continuationPrompt(ctx.goal) };

@@ -36,7 +36,7 @@ if (typeof WebSocket === "undefined") {
   process.exit(0);
 }
 
-delete process.env.OMNI_BROWSER_GPU; // default launch: software rendering, no sandbox
+delete process.env.OMNI_BROWSER_GPU; // default launch: software rendering
 const ext = (await import(pathToFileURL(path.join(root, "extensions/browser-use.js")).href)).default.impl;
 
 await ok("a session survives the launcher process exiting and runs page JS", async () => {
@@ -45,7 +45,8 @@ await ok("a session survives the launcher process exiting and runs page JS", asy
   const st = await ext.browser_status();
   assert.equal(st.alive, true);
   assert.equal(st.gpu, false);
-  assert.equal(st.sandbox, false);
+  // Pages are untrusted: Chromium's own sandbox is on (Windows).
+  assert.equal(st.sandbox, process.platform === "win32");
 });
 
 await ok("the session attached to its own about:blank tab", async () => {

@@ -28,7 +28,7 @@
 //     in settings.computerDenyApps): their titles are hidden in the window
 //     list, a screenshot of one is refused, and in a screen shot their
 //     windows are painted black.
-//   - Every screenshot is saved under ~/.omni/image-cache, so the session
+//   - Every screenshot is saved under <home>/image-cache, so the session
 //     log points at exactly what the model was shown.
 //   - Acting on an app needs the user's OK for that app, asked the first
 //     time in this session (any permission mode, auto included). Typing or
@@ -46,11 +46,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveContained } from "./file-tools.js";
 import { warnLine } from "../src/ui.mjs";
-import { HOME } from "../src/core/config.mjs";
+import { HOME, IMAGE_CACHE } from "../src/core/config.mjs";
 
 const HOST_CS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "local", "desktop-host.cs");
-// Must match vision-tools.js's readable roots, so read_media_file can attach it.
-const IMAGE_CACHE = path.join(os.homedir(), ".omni", "image-cache");
 const MAX_IMAGE_PX = 1568;
 
 // Process names (without .exe), compared case-insensitively.
@@ -73,7 +71,6 @@ const state = {
   approved: new Set(), // apps (lowercase) the user OK'd this session
   lastShot: null,      // { x, y, scale } of the last screenshot, for from_screenshot
   stopped: false,      // the user pressed Ctrl+Alt+Esc
-  armed: false,
   enabled: false,
   deny: [...DEFAULT_DENY],
   host: null, // { proc, pending: Map, buf, ready }
@@ -104,7 +101,8 @@ function startHost() {
   const proc = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
     stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
   });
-  const host = { proc, pending: new Map(), buf: "", err: "", ready: null };
+  // armed: this host shows the red banner and listens for Ctrl+Alt+Esc.
+  const host = { proc, pending: new Map(), buf: "", err: "", ready: null, armed: false };
   host.ready = new Promise((resolve, reject) => {
     host.onReady = resolve;
     host.onFail = reject;
@@ -159,6 +157,15 @@ async function call(op, params = {}, timeoutMs = 20000) {
     catch (e) { clearTimeout(t); host.pending.delete(id); reject(e); }
   });
 }
+
+// The banner and the stop key, before any action. They belong to the host
+// process, so one started again (a hung app, a crash) is armed again.
+async function ensureArmed() {
+  if (state.host?.armed) return;
+  await call("arm", {}, 15000);
+  if (state.host) state.host.armed = true;
+}
+export const _host = () => (state.host ? { pid: state.host.proc.pid, armed: state.host.armed } : null); // for tests
 
 // Ctrl+Alt+Esc: every action stops, and computer use is off until /computer on.
 function onStopped() {
@@ -323,11 +330,12 @@ async function act(tool, args, ctx, { targetParams, op, opParams, verb = "contro
   const target = await call("target", targetParams);
   await approve(target, ctx, verb);
   if (typing !== null) await approveTyping(target, typing, ctx);
-  if (!state.armed) { await call("arm", {}, 15000); state.armed = true; }
+  await ensureArmed();
   const stamp = `${Date.now()}-${++actSeq}`;
   const before = await thumb(target.window, "before", stamp);
   let res, error = null;
   try {
+    await ensureArmed();
     res = await call(op, opParams, 30000);
   } catch (e) {
     error = e.message;
@@ -435,7 +443,7 @@ async function launchTool(args, ctx) {
   if (state.deny.some((d) => name.toLowerCase().includes(d.toLowerCase()))) throw new Error(`${name} is on the deny list: Omni doesn't touch it`);
   await approve({ app: name, title: "", denied: false }, ctx, "launch and control");
   const before = new Set((await call("windows", { all: false })).map((w) => w.window));
-  if (!state.armed) { await call("arm", {}, 15000); state.armed = true; }
+  await ensureArmed();
   const res = await call("launch", { app }, 20000);
   // Its window, when one comes up: the user just OK'd this app.
   let win = null;
@@ -470,10 +478,10 @@ export const control = {
     if (deny) control.setDeny(deny);
     state.enabled = true;
     state.stopped = false;
-    state.armed = false;
+    if (state.host) state.host.armed = false;
     return { enabled: true, deny: state.deny };
   },
-  disable() { state.enabled = false; state.approved.clear(); state.armed = false; stopHost(); return { enabled: false }; },
+  disable() { state.enabled = false; state.approved.clear(); stopHost(); return { enabled: false }; },
   setDeny(extra = []) {
     const names = new Map();
     for (const a of [...DEFAULT_DENY, ...extra.map(normApp)]) if (!names.has(a.toLowerCase())) names.set(a.toLowerCase(), a);
@@ -581,7 +589,7 @@ export default {
         window: { type: "string", description: "A window: its handle from computer_windows, its app name (notepad), or part of its title" },
         ref: { type: "string", description: "Just one control, by its ref from computer_ui_tree (e.g. w1:e7)" },
         monitor: { type: "integer", description: "One monitor, from 1 (when no window is given)" },
-        path: { type: "string", description: "Where to save the PNG (default ~/.omni/image-cache/)" },
+        path: { type: "string", description: "Where to save the PNG (default: the image-cache folder in the home of Omni)" },
       }),
   ],
   impl: {

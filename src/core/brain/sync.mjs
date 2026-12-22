@@ -113,6 +113,12 @@ async function putBatch(tool, pages) {
 
 let running = null;
 
+// A run lasts a while: whether sync is on is the user's to change meanwhile.
+function saveProgress(state) {
+  state.enabled = loadSyncState().enabled;
+  saveSyncState(state);
+}
+
 // Sync now. Resolves to { ok, pages, links, left, skipped?, error? } and
 // never throws. `tool` and `healthy` are for tests.
 export function runSync({ force = false, tool = brainTool, healthy = () => brainHealthy(brainBaseUrl()) } = {}) {
@@ -136,7 +142,7 @@ export function runSync({ force = false, tool = brainTool, healthy = () => brain
           const n = bySlug.get(slug);
           if (n) { state.pages[n.id] = n.updated; pages++; }
         }
-        saveSyncState(state); // progress survives a failure later in the run
+        saveProgress(state); // progress survives a failure later in the run
       }
       const known = new Map(listNodes({ limit: 0 }).map((n) => [n.id, n]));
       for (const e of edges) {
@@ -159,7 +165,7 @@ export function runSync({ force = false, tool = brainTool, healthy = () => brain
     }
     const after = pendingWork(state);
     state.last = { time: new Date().toISOString(), ok: !error, pages, links, error, left: after.nodes.length };
-    saveSyncState(state);
+    saveProgress(state);
     // More than one run's worth was waiting: carry on shortly. Anything else
     // left (a page omni.brains lost) waits for the next brain write.
     if (!error && nodes.length > MAX_BATCHES * BATCH && state.enabled) scheduleSync(2000);

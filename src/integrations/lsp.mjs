@@ -8,6 +8,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { isUtf8 } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
@@ -116,6 +117,13 @@ export function createMessageParser(onMessage) {
 
 // ── Client ─────────────────────────────────────────────────────────────────
 
+// Servers may write a file's URI their own way (file:///c%3A/… for file:///C:/…).
+function diagKey(uri) {
+  let u = String(uri);
+  try { u = decodeURIComponent(u); } catch { /* as it is */ }
+  return process.platform === "win32" ? u.toLowerCase() : u;
+}
+
 class LspClient {
   constructor(lang, command) {
     this.lang = lang;
@@ -174,6 +182,8 @@ class LspClient {
           hover: { contentFormat: ["plaintext", "markdown"] },
           documentSymbol: { hierarchicalDocumentSymbolSupport: true },
           rename: { prepareSupport: false },
+          publishDiagnostics: {},
+          diagnostic: { dynamicRegistration: false },
         },
       },
     }, 20000);
@@ -193,7 +203,7 @@ class LspClient {
       return;
     }
     if (msg.method === "textDocument/publishDiagnostics" && msg.params) {
-      this.diagnostics.set(msg.params.uri, msg.params.diagnostics || []);
+      this.diagnostics.set(diagKey(msg.params.uri), msg.params.diagnostics || []);
     }
     // Answer server->client requests we don't implement so servers don't hang.
     if (msg.id !== undefined && msg.method) {
@@ -230,6 +240,7 @@ class LspClient {
     const known = this.openDocs.get(absPath);
     if (known === stat.mtimeMs) return;
     const uri = pathToFileURL(absPath).href;
+    this.diagnostics.delete(diagKey(uri)); // about the old text
     if (known !== undefined) this.notify("textDocument/didClose", { textDocument: { uri } });
     this.notify("textDocument/didOpen", {
       textDocument: {
@@ -240,6 +251,31 @@ class LspClient {
       },
     });
     this.openDocs.set(absPath, stat.mtimeMs);
+  }
+
+  // Bring every document the server has open up to date with the disk. It
+  // answers from the text it was sent, so an edit made since would put a
+  // rename's changes in the wrong place.
+  refreshOpenDocs() {
+    for (const absPath of [...this.openDocs.keys()]) {
+      if (fs.existsSync(absPath)) { this.openDoc(absPath); continue; }
+      this.notify("textDocument/didClose", { textDocument: { uri: pathToFileURL(absPath).href } });
+      this.openDocs.delete(absPath);
+    }
+  }
+
+  // What the server says about a document: its diagnostics, or null if it has
+  // sent none in time. They are pushed, not requested, and a first empty list
+  // may be followed by the real one, so it is given a moment more.
+  async waitForDiagnostics(uri, { settleMs = 1800, timeoutMs = 10000 } = {}) {
+    const start = Date.now();
+    for (;;) {
+      const got = this.diagnostics.get(diagKey(uri));
+      const waited = Date.now() - start;
+      if (got && waited >= settleMs) return got;
+      if (waited >= timeoutMs || !this.proc) return got || null;
+      await new Promise((r) => setTimeout(r, 100));
+    }
   }
 
   stop() {
@@ -405,6 +441,7 @@ export async function lspRenamePlan({ path: p, line, character, newName }) {
   if (client.serverCapabilities?.renameProvider === false) {
     throw new Error(`the ${lang.id} language server does not support rename`);
   }
+  client.refreshOpenDocs();
   client.openDoc(abs);
   const uri = pathToFileURL(abs).href;
   const position = { line: line - 1, character: Math.max(0, (character || 1) - 1) };
@@ -419,7 +456,9 @@ export async function lspRenamePlan({ path: p, line, character, newName }) {
     let filePath;
     try { filePath = fileURLToPath(fileUri); } catch { continue; }
     if (!fs.existsSync(filePath)) throw new Error(`rename touches a file that doesn't exist on disk: ${filePath}`);
-    const oldContent = fs.readFileSync(filePath, "utf8");
+    const bytes = fs.readFileSync(filePath);
+    if (!isUtf8(bytes)) throw new Error(`rename touches ${filePath}, which is not UTF-8: writing it back would destroy its accented characters. Nothing was changed`);
+    const oldContent = bytes.toString("utf8");
     const newContent = applyTextEdits(oldContent, edits);
     files.push({
       absPath: filePath,
@@ -460,9 +499,12 @@ export async function lspRequest({ action, path: p, line, character }) {
     case "symbols":
       return formatSymbols(await client.request("textDocument/documentSymbol", { textDocument: { uri } }));
     case "diagnostics": {
-      // Diagnostics are pushed, not requested — give the server a moment.
-      await new Promise((r) => setTimeout(r, 1800));
-      return formatDiagnostics(client.diagnostics.get(uri));
+      // Newer servers (TypeScript 7) only answer when asked; the others push.
+      const pulled = client.serverCapabilities?.diagnosticProvider
+        ? await client.request("textDocument/diagnostic", { textDocument: { uri } }, 20000).catch(() => null) : null;
+      const diags = Array.isArray(pulled?.items) ? pulled.items : await client.waitForDiagnostics(uri);
+      if (!diags) return `(the ${lang.id} server sent no diagnostics for this file: it may still be loading the project, so this does not mean the file is clean. Try again, or run the build)`;
+      return formatDiagnostics(diags);
     }
     default:
       throw new Error("action must be definition, references, hover, symbols, or diagnostics");

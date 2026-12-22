@@ -258,6 +258,29 @@ await ok("/backend switches, saves, checks an ssh key login first, and removes t
   assert.match(await impl.run_shell({ command: "echo back-home" }), /back-home/);
 });
 
+// The settings Omni ships have // comments. loadSettings accepts them; this
+// file's own reader didn't, and the user's Docker or SSH choice was dropped
+// without a word: every command ran on this PC.
+await ok("a settings.json with comments, or a broken one, never falls back to this PC", async () => {
+  const file = path.join(home, "settings.json");
+  const read = (text) => { fs.writeFileSync(file, text); sb._setShellSettings(null); return sb.currentBackend(); };
+  assert.equal(read('{\n  // run in the sandbox\n  "shell": { "backend": "docker" }\n}').kind, "docker");
+  for (const kind of ["docker", "ssh"]) {
+    const b = read(`{ "shell": { "backend": "${kind}", "ssh": { "host": "devbox" } }, oops }`);
+    assert.notEqual(b.kind, "local", kind);
+    const out = await impl.run_shell({ command: "echo ran-here" });
+    assert.match(out, /settings\.json can't be read.*not run/s, out);
+    assert.ok(!/^ran-here/m.test(out), out);
+    assert.match(await impl.start_process({ command: "echo ran-here" }), /settings\.json can't be read/);
+  }
+  // Nothing remote was asked for: a typo elsewhere doesn't stop the shell.
+  assert.equal(read('{ "shell": { "backend": "local" }, oops }').kind, "local");
+  assert.equal(read("{ oops }").kind, "local");
+  fs.unlinkSync(file);
+  sb._setShellSettings(null);
+  assert.equal(sb.currentBackend().kind, "local", "no settings yet");
+});
+
 process.chdir(root);
 sb._setShellSettings(null);
 try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* a stand-in still exiting */ }

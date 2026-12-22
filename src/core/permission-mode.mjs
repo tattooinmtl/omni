@@ -94,7 +94,30 @@ const READ_ONLY_COMMAND = /^\s*(?:git\s+(?:status|log|diff|show|branch|remote\s+
 export function isReadOnlyCommand(command) {
   const cmd = String(command || "");
   if (!cmd.trim() || /[;&|>`]|\$\(|\r|\n/.test(cmd)) return false;
-  return READ_ONLY_COMMAND.test(cmd);
+  // PowerShell runs ( ) and { } wherever they stand: dir (Remove-Item x)
+  // deletes x. Inside plain quotes they are only text, and @{1} is git's.
+  // Curly quotes also open and close strings there, so they are refused.
+  const bare = cmd.replace(/"[^"]*"|'[^']*'/g, "''").replace(/@\{[\w.-]+\}/g, "");
+  if (/[(){}\u2018-\u201e]/.test(bare) || /[\u2018-\u201e]/.test(cmd)) return false;
+  return READ_ONLY_COMMAND.test(cmd) && !writesAnyway(cmd);
+}
+
+// Options that make a command of the list above write or run something.
+function writesAnyway(cmd) {
+  const words = cmd.replace(/["']/g, "").trim().split(/\s+/);
+  const verb = words[0].toLowerCase(), rest = words.slice(1);
+  if (verb === "rg") return rest.some((w) => /^--(?:pre|hostname-bin)\b/.test(w));
+  if (verb === "tree") return rest.some((w) => /^-\w*o/.test(w));
+  if (verb !== "git") return false;
+  if (rest.some((w) => /^--ou/.test(w))) return true;
+  const sub = rest[0].toLowerCase(), args = rest.slice(1);
+  if (sub === "remote") return args.length > 1; // remote -v add x y adds one
+  if (sub !== "branch") return false;
+  // git branch lists only with these; a bare name creates a branch.
+  const LISTS = /^--(?:list|merged|no-merged|contains|no-contains|points-at)(?:=|$)/;
+  const LOOKS = /^(?:-[arvi]+|--(?:all|remotes|verbose|show-current|ignore-case|(?:no-)?color|(?:no-)?column|(?:sort|format|abbrev|color|column)=.*))$/;
+  const listing = args.some((w) => LISTS.test(w));
+  return !args.every((w) => LISTS.test(w) || LOOKS.test(w) || (listing && !w.startsWith("-")));
 }
 
 // Is this call allowed in plan mode?

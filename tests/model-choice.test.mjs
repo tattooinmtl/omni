@@ -208,6 +208,15 @@ await ok("the shell can't write into Omni's install or home from another folder"
   assert.equal(touchesOmniInstall(`Set-Content C:/Tools/omni/omni.config.json $json`, opts), true);
   assert.equal(touchesOmniInstall(`echo x > "C:\\Users\\me\\.omni-home\\settings.json"`, opts), true);
   assert.equal(touchesOmniInstall(`node -e "require('fs').writeFileSync('C:\\\\Tools\\\\omni\\\\x.js','')"`, opts), true);
+  // The home folder by any of its names is the same place.
+  const inHome = { ...opts, home: path.join(os.homedir(), ".omni", "agent") };
+  for (const h of ["~", "$HOME", "${HOME}", "$env:USERPROFILE", "${env:USERPROFILE}", "%USERPROFILE%"]) {
+    assert.equal(touchesOmniInstall(`echo x > "${h}/.omni/agent/settings.json"`, inHome), true, h);
+    assert.equal(touchesOmniInstall(`Set-Content ${h}\\.omni\\agent\\settings.json x`, inHome), true, h);
+    assert.equal(touchesOmniInstall(`Set-Content ${h}/notes.txt x`, inHome), false, h);
+    assert.equal(touchesOmniInstall(`cat ${h}/.omni/agent/settings.json`, inHome), false, h);
+  }
+  assert.equal(touchesOmniInstall(`cp C:\\Tools\\omni-backup\\a C:\\Tools\\omni\\a`, opts), true, "a sibling's name first doesn't hide it");
   // Reading it, redirecting streams, a sibling folder, or working on Omni itself are fine.
   assert.equal(touchesOmniInstall(`Get-Content C:\\Tools\\omni\\src\\core\\agent.mjs | Select-String spawn 2>&1`, opts), false);
   assert.equal(touchesOmniInstall(`Copy-Item a C:\\Tools\\omni-backup\\a`, opts), false);

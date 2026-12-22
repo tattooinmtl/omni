@@ -24,7 +24,7 @@ import crypto from "node:crypto";
 import { runTurn } from "../core/agent.mjs";
 import { Session, resolveModel, turnMaxIterations } from "../core/config.mjs";
 import { registerHook, clearHooks } from "../core/hooks.mjs";
-import { stripThink } from "../core/toolcalls.mjs";
+import { stripThink, createThinkSplitter } from "../core/toolcalls.mjs";
 
 const MAX_BODY = 5 * 1024 * 1024;
 
@@ -61,34 +61,10 @@ export function clientMessages(list = []) {
 
 // Streams words, leaving out <think>…</think>.
 export function thinkFilter(write) {
-  let inThink = false;
-  let buf = "";
-  const feed = (token) => {
-    buf += token;
-    for (;;) {
-      if (inThink) {
-        const end = buf.indexOf("</think>");
-        if (end === -1) { buf = buf.slice(-8); return; }
-        buf = buf.slice(end + 8);
-        inThink = false;
-      } else {
-        const start = buf.indexOf("<think>");
-        if (start === -1) {
-          // Keep a possible partial "<think" at the end for the next token.
-          const keep = buf.lastIndexOf("<");
-          const safe = keep !== -1 && "<think>".startsWith(buf.slice(keep)) ? keep : buf.length;
-          if (safe) write(buf.slice(0, safe));
-          buf = buf.slice(safe);
-          return;
-        }
-        if (start) write(buf.slice(0, start));
-        buf = buf.slice(start + 7);
-        inThink = true;
-      }
-    }
-  };
+  const splitter = createThinkSplitter();
+  const feed = (token) => { const { answer } = splitter.feed(token); if (answer) write(answer); };
   // The end of the reply: what was held back in case it started <think>.
-  feed.flush = () => { if (!inThink && buf) write(buf); buf = ""; };
+  feed.flush = () => { const { answer } = splitter.flush(); if (answer) write(answer); };
   return feed;
 }
 
@@ -181,23 +157,28 @@ export async function startServe(ctx, opt = {}, { log = (s) => process.stderr.wr
   }
 
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, "http://localhost");
+    let url;
+    try { url = new URL(req.url, "http://localhost"); } catch { return apiError(res, 400, "the address can't be read"); }
     if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { status: "ok" });
     // A web page in a browser sends Origin; a local program doesn't.
     if (req.headers.origin) return apiError(res, 403, "requests from web pages are refused", "permission_error");
     const auth = String(req.headers.authorization || "");
     const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-    const ok = given.length === token.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(token));
+    // Hashes are always the same length, whatever bytes were sent.
+    const hash = (s) => crypto.createHash("sha256").update(s).digest();
+    const ok = crypto.timingSafeEqual(hash(given), hash(token));
     if (!ok) return apiError(res, 401, "missing or wrong bearer token", "authentication_error");
     if (req.method === "GET" && url.pathname === "/v1/models") return send(res, 200, { object: "list", data: modelList() });
     if (req.method !== "POST" || url.pathname !== "/v1/chat/completions") return apiError(res, 404, `no route ${req.method} ${url.pathname}`);
-    let raw = "";
+    // Decoded once whole: a character can be split between two chunks.
+    const chunks = [];
+    let size = 0;
     let tooBig = false;
-    req.on("data", (d) => { if (raw.length + d.length > MAX_BODY) { tooBig = true; req.destroy(); } else raw += d; });
+    req.on("data", (d) => { size += d.length; if (size > MAX_BODY) { tooBig = true; req.destroy(); } else chunks.push(d); });
     req.on("end", () => {
       if (tooBig) return;
       let body;
-      try { body = JSON.parse(raw || "{}"); } catch { return apiError(res, 400, "the body is not JSON"); }
+      try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { return apiError(res, 400, "the body is not JSON"); }
       // One run at a time: they share the folder, and the stream hook.
       queue = queue.then(() => completion(req, res, body)).catch((e) => { if (!res.headersSent) apiError(res, 500, e.message, "api_error"); else res.end(); });
     });

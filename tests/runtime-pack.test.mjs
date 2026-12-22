@@ -222,6 +222,14 @@ await ok("status() reports a part whose files went missing as not installed", ()
   assert.equal(pack.status({ checkSystem: false }).find((s) => s.id === "fd").installed, null);
 });
 
+await ok("a disk error while downloading is an error, not a crash", async () => {
+  const body = () => new ReadableStream({ async pull(c) { await new Promise((r) => setTimeout(r, 5)); if (!(this.n = (this.n || 0) + 1) || this.n > 40) return c.close(); c.enqueue(new Uint8Array(64 * 1024)); } });
+  const fetchImpl = async () => new Response(body(), { status: 200 });
+  // A folder that doesn't exist, and a target that is a folder.
+  await assert.rejects(pack.downloadVerified("https://x.test/a.zip", path.join(tmp, "no", "such", "a.zip"), "0".repeat(64), { fetchImpl }), /ENOENT/);
+  await assert.rejects(pack.downloadVerified("https://x.test/a.zip", tmp, "0".repeat(64), { fetchImpl }), /EISDIR|EPERM|EACCES/);
+});
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -293,6 +293,9 @@ export async function downloadVerified(url, dest, sha256, { onProgress, fetchImp
   if (maxBytes && total > maxBytes) throw new Error(`download refused: ${path.basename(url)} is ${total} bytes, expected ${maxBytes}`);
   const hash = crypto.createHash("sha256");
   const out = fs.createWriteStream(dest);
+  // The disk failing (full, no such folder) ends the download with that error.
+  const diskError = new Promise((_, reject) => out.on("error", reject));
+  diskError.catch(() => {}); // it can come while nothing is waiting on it
   let got = 0;
   let tooBig = false;
   try {
@@ -300,12 +303,13 @@ export async function downloadVerified(url, dest, sha256, { onProgress, fetchImp
       got += chunk.length;
       if (maxBytes && got > maxBytes) { tooBig = true; break; }
       hash.update(chunk);
-      if (!out.write(chunk)) await new Promise((r) => out.once("drain", r));
+      if (!out.write(chunk)) await Promise.race([new Promise((r) => out.once("drain", r)), diskError]);
       onProgress?.(got, total);
     }
   } finally {
-    await new Promise((r) => out.end(r));
+    await Promise.race([new Promise((r) => out.end(r)), diskError.catch(() => {})]);
   }
+  if (out.errored) throw out.errored;
   if (tooBig) {
     try { fs.unlinkSync(dest); } catch { /* ignore */ }
     throw new Error(`download refused: ${path.basename(url)} is larger than the expected ${maxBytes} bytes; nothing was installed`);

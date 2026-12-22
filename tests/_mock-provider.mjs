@@ -4,7 +4,8 @@
 // picks up *.test.mjs).
 //
 // A scripted reply is either a string (a final text answer) or
-// { tool: "name", args: {...} } (one native tool call), or a function
+// { tool: "name", args: {...} } (one native tool call; rawArgs: "..." sends that
+// text as the arguments, broken JSON included), or a function
 // (requestBody) => one of those, or { tools: [{ tool, args }, ...] } (several
 // native tool calls in one reply), or { reasoning: "..." } (thinking only: no
 // answer and no tool call), or { stallAfterFirstChunk: true } (sends one chunk,
@@ -39,7 +40,7 @@ export async function startMockProvider(script = []) {
         send({ choices: [{ delta: { tool_calls: calls }, finish_reason: null }] });
         send({ choices: [{ delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
       } else if (reply && typeof reply === "object" && reply.tool) {
-        send({ choices: [{ delta: { tool_calls: [{ index: 0, id: `call_${requests.length}`, type: "function", function: { name: reply.tool, arguments: JSON.stringify(reply.args || {}) } }] }, finish_reason: null }] });
+        send({ choices: [{ delta: { tool_calls: [{ index: 0, id: `call_${requests.length}`, type: "function", function: { name: reply.tool, arguments: reply.rawArgs ?? JSON.stringify(reply.args || {}) } }] }, finish_reason: null }] });
         send({ choices: [{ delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
       } else {
         send({ choices: [{ delta: { content: String(reply) }, finish_reason: null }] });

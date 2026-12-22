@@ -225,11 +225,11 @@ export function syncInstructions(messages, text) {
   const before = sys.content;
   let next;
   if (INSTRUCTIONS_RE.test(before)) {
-    next = before.replace(INSTRUCTIONS_RE, text || "").replace(/\n{3,}/g, "\n\n");
+    next = before.replace(INSTRUCTIONS_RE, () => text || "").replace(/\n{3,}/g, "\n\n");
   } else if (!text) {
     return false;
   } else if (before.includes("<!-- omni:session-context:end -->")) {
-    next = before.replace("<!-- omni:session-context:end -->", text + "\n<!-- omni:session-context:end -->");
+    next = before.replace("<!-- omni:session-context:end -->", () => text + "\n<!-- omni:session-context:end -->");
   } else {
     next = before + "\n\n" + text;
   }

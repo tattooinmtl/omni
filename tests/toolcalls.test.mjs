@@ -151,6 +151,8 @@ function checkSplit(label, chunks, expected) {
     answer += r.answer;
   }
   const r = s.flush();
+  // A mention that never closed comes back whole in the answer.
+  if (r.notThink) think = think.slice(0, -r.notThink);
   think += r.think;
   answer += r.answer;
   const got = { think, answer };
@@ -200,6 +202,48 @@ checkBool("extractThink treats an unclosed trailing block as reasoning, not a le
 
 checkBool("stripThink drops an unclosed trailing block instead of leaking the tag",
   stripThink("intro<think>cut off mid-thought") === "intro");
+
+// An answer that only talks about the tag was cut at it, on screen and in the
+// history: everything after "the `<think>` tag" was taken for reasoning.
+const FENCE = "```";
+for (const [label, text] of [
+  ["inline code", "Models wrap reasoning in `<think>` and `</think>`. Strip both.\nDone."],
+  ["a code block", `Example:\n${FENCE}xml\n<think>plan</think>\n${FENCE}\nThat is all.`],
+  ["quotes", "The regex looks for \"<think>\" first, then stops."],
+  ["a sentence, never closed", "The <think> tag opens the reasoning.\n\nSecond paragraph."],
+]) {
+  checkSplit(`a tag mentioned in ${label} is part of the answer`, [text], { think: "", answer: text });
+  checkBool(`… and in the stored text (${label})`, stripThink(text) === text && extractThink(text).think === "", stripThink(text));
+}
+{
+  // The same, one character at a time, the way it streams.
+  const text = "Use `<think>` like this.\n<think>real</think>\nEnd: see <think> above.";
+  const s = createThinkSplitter();
+  let answer = "";
+  for (const ch of text) answer += s.feed(ch).answer;
+  answer += s.flush().answer;
+  checkBool("streamed in single characters: only the real block goes", answer === "Use `<think>` like this.\n\nEnd: see <think> above.", answer);
+}
+checkSplit("reasoning cut off at the start of the reply or of a line stays reasoning",
+  ["Hello.\n<think>never closes"], { think: "never closes", answer: "Hello.\n" });
+
+// String values were trimmed: an edit lost its first line's indentation and a
+// written file its final newline, on every provider without native tools.
+check("an edit keeps its indentation",
+  `<tool_call>\n<function=edit_file>\n<parameter=path>a.py</parameter>\n<parameter=old_string>    return 1</parameter>\n<parameter=new_string>        return 2  </parameter>\n</function>\n</tool_call>`,
+  [{ name: "edit_file", args: { path: "a.py", old_string: "    return 1", new_string: "        return 2  " } }]);
+check("a written file keeps its final newline",
+  `<tool_call>\n<function=write_file>\n<parameter=path>a.txt</parameter>\n<parameter=content>\tone\ntwo\n</parameter>\n</function>\n</tool_call>`,
+  [{ name: "write_file", args: { path: "a.txt", content: "\tone\ntwo\n" } }]);
+check("a value on lines of its own loses only those two line breaks",
+  `<tool_call>\n<function=edit_file>\n<parameter=path>\na.py\n</parameter>\n<parameter=old_string>\n    x = 1\n</parameter>\n<parameter=new_string>\n\n    x = 2\n\n</parameter>\n</function>\n</tool_call>`,
+  [{ name: "edit_file", args: { path: "a.py", old_string: "    x = 1", new_string: "\n    x = 2\n" } }]);
+check("removing text by replacing it with nothing still works",
+  `<tool_call>\n<function=edit_file>\n<parameter=path>a.py</parameter>\n<parameter=old_string>  x</parameter>\n<parameter=new_string></parameter>\n</function>\n</tool_call>`,
+  [{ name: "edit_file", args: { path: "a.py", old_string: "  x", new_string: "" } }]);
+check("a search pattern keeps its spaces, not a stray line break; names and commands are trimmed as before",
+  `<tool_call>\n<function=search>\n<parameter=pattern>  foo\n</parameter>\n<parameter=path> src\n</parameter>\n</function>\n</tool_call>`,
+  [{ name: "search", args: { pattern: "  foo", path: "src" } }]);
 
 console.log(`\n  ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

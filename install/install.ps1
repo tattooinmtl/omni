@@ -175,6 +175,11 @@ function Update-FromZip([string]$Root) {
     Info "Already on v$latest - nothing to download. Use -Force to resync anyway."
     return
   }
+  # Same as git mode: -NoUpdate leaves an installed copy alone.
+  if ($NoUpdate -and $current -and $current -ne $latest) {
+    Write-Warning "Update available: v$current -> v$latest (-NoUpdate, not applying)"
+    return
+  }
   if ($current) { Info "Updating v$current -> v$latest in $Root" }
   else { Info "Installing v$latest to $Root" }
 
@@ -199,8 +204,22 @@ function Update-FromZip([string]$Root) {
     # deliberately not /MIR: anything the user owns in the destination stays.
     $excludeDirs = @(".git", "agent", "node_modules", "dist", "site\downloads")
     $excludeFiles = @(".env", ".env.local")
+    # omni.config.json holds the user's installed packages and MCP servers:
+    # merge this release's additions into it instead of copying over it.
+    $config = Join-Path $Root "omni.config.json"
+    $mergedConfig = $null
+    if (Test-Path -LiteralPath $config) {
+      $shippedConfig = Join-Path $repoFolder.FullName "omni.config.json"
+      $excludeFiles += $shippedConfig
+      $mergedConfig = Join-Path $tempRoot "omni.config.json"
+      if ((Invoke-External "node" @((Join-Path $repoFolder.FullName "install\merge-config.mjs"), $config, $shippedConfig, $Root, $mergedConfig)) -ne 0) {
+        $mergedConfig = $null
+        Write-Warning "omni.config.json could not be merged with the update's - yours was left as it is ($config)"
+      }
+    }
     robocopy $repoFolder.FullName $Root /E /R:2 /W:2 /NFL /NDL /NJH /NJS /NP /XD $excludeDirs /XF $excludeFiles | Out-Null
     if ($LASTEXITCODE -gt 7) { throw "robocopy failed with exit code $LASTEXITCODE" }
+    if ($mergedConfig) { Copy-Item -LiteralPath $mergedConfig -Destination $config -Force }
     Info "Files installed"
   }
   finally {
@@ -359,8 +378,16 @@ function Update-FromGit([string]$Root) {
       Write-Warning "$Root is on '$currentBranch' with $($ahead.Count) commit(s) not on ${remoteRef}:"
       $ahead | ForEach-Object { Write-Warning "  $_" }
       Write-Warning "NOT updating - those commits would be left behind on '$currentBranch'."
-      Write-Warning "Merge or push them first, then re-run. (-Force switches to $Branch anyway; the commits stay on '$currentBranch'.)"
+      Write-Warning "Merge or push them first, then re-run. (-Force updates anyway and keeps the commits on a backup branch.)"
       return
+    }
+
+    # -Force from here on with commits of your own: moving the branch (or
+    # leaving a detached HEAD) would drop them, so a branch keeps them.
+    if ($ahead.Count -gt 0) {
+      $backup = "omni-backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+      if ((Invoke-Git @("branch", $backup, "HEAD")) -ne 0) { throw "could not make a backup branch for your $($ahead.Count) commit(s) - NOT updating" }
+      Info "Your $($ahead.Count) commit(s) not on $remoteRef are kept on branch '$backup'"
     }
 
     # Files being merged go back to HEAD for the move (the fast-forward

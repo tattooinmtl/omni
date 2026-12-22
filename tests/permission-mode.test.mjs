@@ -68,6 +68,22 @@ await ok("read-only shell commands: one plain command, no chaining or redirectio
   }
 });
 
+// These counted as read-only, so plan mode ran them. The dir (...) one really
+// deleted the file: PowerShell runs what is in the parentheses first.
+await ok("a command that only starts like a read is not read-only", () => {
+  for (const c of [
+    "git branch -D feature", "git branch newname", "git branch -m old new", "git branch --edit-description", "git branch -f main HEAD~3",
+    "git remote -v add evil https://example.com/x.git", "git diff --output=x.txt", "git log --output x.txt", "git show --output=x HEAD", "git diff --out\"put=x\"",
+    "cat (New-Item made.txt)", "dir (Remove-Item victim.txt)", "where -InputObject 1 {ri victim.txt}", "dir “a (ri victim.txt)", "rg --pre evil.cmd TODO",
+    "tree -o out.txt",
+  ]) assert.ok(!pm.isReadOnlyCommand(c), c);
+  for (const c of [
+    "git branch", "git branch -a", "git branch -vv", "git branch --show-current", "git branch --list \"feat/*\"", "git branch --merged main",
+    "git branch -a --contains abc123", "git branch --sort=-committerdate", "git remote -v", "git diff --stat", "git show HEAD@{1}", "git show stash@{0}",
+    "git log --format=\"%h (%an) %s\"", "rg \"foo(bar)\" src", "rg 'if (x) {' src", "tree src",
+  ]) assert.ok(pm.isReadOnlyCommand(c), c);
+});
+
 await ok("plan mode: reads run, anything that changes state is refused", async () => {
   pm.setPermissionMode("plan");
   try {

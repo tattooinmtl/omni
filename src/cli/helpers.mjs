@@ -3,7 +3,7 @@
 import { syntheticUser, markFromRecord } from "../core/synthetic.mjs";
 import { toolResultContent } from "../core/image-context.mjs";
 import { infoLine, warnLine } from "../ui.mjs";
-import { providerKeyMissing, providerKeyEnvVars, SETTINGS_PATH, Session } from "../core/config.mjs";
+import { providerKeyMissing, providerKeyEnvVars, SETTINGS_PATH, Session, resolveSessionCode, describeSession } from "../core/config.mjs";
 import { rankChunks } from "../core/bm25.mjs";
 import { effectiveRecords } from "../core/session-export.mjs";
 import { recordSkillUse } from "../core/skill-learn.mjs";
@@ -202,6 +202,18 @@ export function restoreSessionMessages(records, msgs) {
       msgs.push(syntheticUser(`[resumed] ${invocation}`, { userText: rec.arg }));
     }
   }
+}
+
+// The conversation --resume names: a session code (from any folder), or true
+// for the latest one in this folder other than `currentFile`, which this
+// launch has just created. { target } or { error }.
+export function resumeTarget(resumeMode, currentFile) {
+  if (typeof resumeMode === "string") {
+    const file = resolveSessionCode(resumeMode);
+    return file ? { target: describeSession(file) } : { error: `--resume: no session with the code ${resumeMode}` };
+  }
+  const [target] = Session.list({ exclude: currentFile, limit: 1 });
+  return target ? { target } : { error: "--resume: no previous session found for this directory" };
 }
 
 // Replace the live conversation with a saved one. The saved records are also

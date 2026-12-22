@@ -38,21 +38,24 @@ import { currentVersion } from "../integrations/update-check.mjs";
 
 export async function startRpc(ctx, { emit, input = process.stdin, onExit = () => process.exit(0) } = {}) {
   let nextRequest = 1;
-  const pending = new Map(); // requestId -> resolve
+  const pending = new Map(); // requestId -> { resolve, gone }
+  let closed = false;        // the client went away: nobody can answer
   let queue = Promise.resolve();
   let running = false;
   ctx.steerQueue = [];
   ctx.canRaw = false;
 
-  const ask = (event) => new Promise((resolve) => {
+  // `gone` is the answer when the client went away without giving one.
+  const ask = (event, gone) => new Promise((resolve) => {
+    if (closed) return resolve(gone);
     const requestId = nextRequest++;
-    pending.set(requestId, resolve);
+    pending.set(requestId, { resolve, gone });
     emit({ ...event, requestId });
   });
   // The REPL asks in the prompt box; here the client answers by request id.
-  ctx.confirmToolUse = (tool, summary) => ask({ type: "confirm", tool, summary: String(summary || "") });
-  ctx.askUser = ({ question, options = [] }) => ask({ type: "question", question, options });
-  ctx.askLine = (q) => ask({ type: "question", question: String(q).replace(/\x1b\[[0-9;]*m/g, "").trim(), options: [] });
+  ctx.confirmToolUse = (tool, summary) => ask({ type: "confirm", tool, summary: String(summary || "") }, "n");
+  ctx.askUser = ({ question, options = [] }) => ask({ type: "question", question, options }, "(no answer: the client disconnected)");
+  ctx.askLine = (q) => ask({ type: "question", question: String(q).replace(/\x1b\[[0-9;]*m/g, "").trim(), options: [] }, "");
   ctx.checkpointer = ctx.settings.checkpoints === false ? null : new Checkpointer({ limits: ctx.settings.checkpoints });
   setTimeout(() => { sweepCheckpoints({ limits: ctx.settings.checkpoints }).catch(() => {}); }, 10000).unref?.();
 
@@ -83,6 +86,7 @@ export async function startRpc(ctx, { emit, input = process.stdin, onExit = () =
     ctx.currentAbort = new AbortController();
     let promptAt = ctx.messages.length - 1;
     while (promptAt > 0 && ctx.messages[promptAt].role !== "user") promptAt--;
+    const promptMsg = ctx.messages[promptAt];
     const turnStart = { messageIndex: promptAt, recordCount: Math.max(0, ctx.session.conversationLength - 1), label: line, session: ctx.session.file };
     try {
       const outcome = await runTurn({
@@ -100,7 +104,10 @@ export async function startRpc(ctx, { emit, input = process.stdin, onExit = () =
         takeSteering: () => ctx.steerQueue.splice(0),
         beforeMutation: async ({ signal } = {}) => {
           if (ctx.checkpointer && !ctx.checkpointer.disabled) {
-            try { await ctx.checkpointer.snapshot({ ...turnStart, signal }); } catch { /* checkpoints turn themselves off */ }
+            try {
+              const entry = await ctx.checkpointer.snapshot({ ...turnStart, signal });
+              if (entry?.id) (ctx.promptOf ??= new Map()).set(entry.id, promptMsg);
+            } catch { /* checkpoints turn themselves off */ }
           }
         },
       });
@@ -149,14 +156,14 @@ export async function startRpc(ctx, { emit, input = process.stdin, onExit = () =
     set_mode: (p) => ({ mode: setPermissionMode(p?.mode) }),
     set_model: (p) => { ctx.model = resolveModel(ctx.settings, p?.model); return { model: ctx.model.key }; },
     confirm: (p) => {
-      const resolve = pending.get(p?.requestId);
+      const { resolve } = pending.get(p?.requestId) || {};
       if (!resolve) throw new Error(`no confirm request ${p?.requestId}`);
       pending.delete(p.requestId);
       resolve(String(p.answer ?? "n"));
       return { ok: true };
     },
     answer: (p) => {
-      const resolve = pending.get(p?.requestId);
+      const { resolve } = pending.get(p?.requestId) || {};
       if (!resolve) throw new Error(`no question ${p?.requestId}`);
       pending.delete(p.requestId);
       resolve(String(p.text ?? ""));
@@ -180,8 +187,12 @@ export async function startRpc(ctx, { emit, input = process.stdin, onExit = () =
       .then((result) => emit({ id: msg.id ?? null, result }))
       .catch((e) => emit({ id: msg.id ?? null, error: { message: e?.message || String(e) } }));
   });
-  // The client went away: wait for any queued turn, then leave.
+  // The client went away: answer what it was asked (no), wait for any queued
+  // turn, then leave.
   await new Promise((resolve) => rl.on("close", resolve));
+  closed = true;
+  for (const { resolve, gone } of pending.values()) resolve(gone);
+  pending.clear();
   await queue;
   onExit();
 }

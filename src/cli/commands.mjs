@@ -13,7 +13,7 @@ import readline from "node:readline";
 import { spawnSync } from "node:child_process";
 import { c, infoLine, warnLine, errorLine, costLine } from "../ui.mjs";
 import {
-  saveSettings, resolveModel, SETTINGS_PATH, HOME, Session,
+  saveSettings, resolveModel, SETTINGS_PATH, HOME, IMAGE_CACHE, Session,
   isSessionCode, resolveSessionCode, describeSession, readSessionRecords,
   activateAccount, findAccountProvider, setProviderKey,
 } from "../core/config.mjs";
@@ -154,9 +154,9 @@ export const COMMANDS = [
       const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
       const wanted = arg.trim().replaceAll('"', "");
 
-      // Claude Code-style cache: ~/.omni/image-cache/<session>/image-N.png so
+      // Claude Code-style cache: <home>/image-cache/<session>/image-N.png so
       // every shared image survives with its session and never collides.
-      const dir = path.join(HOME, "image-cache", path.basename(ctx.session?.file || "adhoc", ".jsonl"));
+      const dir = path.join(IMAGE_CACHE, path.basename(ctx.session?.file || "adhoc", ".jsonl"));
       fs.mkdirSync(dir, { recursive: true });
       const n = fs.readdirSync(dir).filter((f) => /^image-\d+\.png$/i.test(f)).length + 1;
       const dest = path.join(dir, `image-${n}.png`);
@@ -519,10 +519,21 @@ export const COMMANDS = [
         if (entry.skipped?.length) infoLine(`not in that checkpoint (over ${cp.limits.maxFileMB} MB): ${entry.skipped.slice(0, 3).join(", ")}${entry.skipped.length > 3 ? "…" : ""}`);
       }
       if (what === "both" || what === "chat") {
-        if (Number.isInteger(entry.messageIndex) && entry.messageIndex > 0 && entry.messageIndex <= ctx.messages.length) {
-          ctx.messages.length = entry.messageIndex;
-        }
+        // Where that prompt is now. A compaction moves it or folds it into a
+        // summary, and then the position noted at the time is another message.
+        const prompt = ctx.promptOf?.get(entry.id);
+        const at = prompt ? ctx.messages.indexOf(prompt)
+          : Number.isInteger(entry.messageIndex) && entry.messageIndex <= ctx.messages.length ? entry.messageIndex : -1;
+        if (at <= 0 && !Number.isInteger(entry.recordCount)) { warnLine("conversation not rewound: that prompt is no longer in it"); return; }
         if (Number.isInteger(entry.recordCount)) await ctx.session.append({ type: "rewind", keep: entry.recordCount, checkpoint: entry.id });
+        if (at > 0) ctx.messages.length = at;
+        else {
+          // Gone from the live messages: the log still has the talk before it.
+          const saved = Session.load(ctx.session.file);
+          if (!saved) { warnLine("conversation not rewound: its log can't be read"); return; }
+          ctx.messages.length = ctx.messages[0]?.role === "system" ? 1 : 0;
+          restoreSessionMessages(saved.records, ctx.messages);
+        }
         ctx.session.setContextTokens(estimateTokens(ctx.messages));
         infoLine("conversation: back to just before that prompt");
         // Put the prompt back in the box so it can be edited and resent.

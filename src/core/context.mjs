@@ -240,7 +240,7 @@ export async function probeAllContextWindows(settings, opts = {}) {
       const row = work[idx];
       const model = {
         id: row.id,
-        provider: { baseUrl: row.providerDef.baseUrl, apiKey: row.providerDef.apiKey },
+        provider: row.providerDef, // whole: api type and extraHeaders decide how the request is signed
       };
       let result;
       try {

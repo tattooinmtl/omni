@@ -2,7 +2,7 @@
 // Every function takes the mutable CLI context `ctx` (see main.mjs).
 
 import { c, infoLine, warnLine, errorLine } from "../ui.mjs";
-import { saveSettings, resolveModel, providerKeyMissing, providerKeyEnvVar, setProviderKey, isRetiredMiniMaxId, MINIMAX_PROVIDER } from "../core/config.mjs";
+import { saveSettings, removeProvider, resolveModel, providerKeyMissing, providerKeyEnvVar, setProviderKey, isRetiredMiniMaxId, MINIMAX_PROVIDER } from "../core/config.mjs";
 import { detectContextWindow, formatContextSize } from "../core/context.mjs";
 import { setLastProvider } from "../core/last-provider.mjs";
 import { listProviderModelDetails, probeModel, authHeaders } from "../core/provider.mjs";
@@ -876,7 +876,8 @@ export async function addProviderInteractive(ctx, arg = "") {
       return;
     }
     // If the 2nd argument was an API key for a known preset instead of a full URL
-    if (PROVIDER_PRESETS[name] && !keyParts.length && !baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
+    const typed = normalizeProviderKey(name);
+    if ((PROVIDER_PRESETS[typed] || PROVIDER_PRESETS[PROVIDER_ALIASES[typed]]) && !keyParts.length && !baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
       const prov = installProviderPreset(ctx, name, baseUrl);
       await saveSettings(ctx.settings);
       infoLine(`installed preset ${prov} -> ${ctx.settings.providers[prov].baseUrl} with API key (saved)`);
@@ -1220,7 +1221,7 @@ export async function disconnectInteractive(ctx, arg) {
   if (!action) { infoLine("logout canceled"); return; }
 
   if (action === "remove") {
-    delete ctx.settings.providers[picked];
+    removeProvider(ctx.settings, picked);
     await saveSettings(ctx.settings);
     infoLine(`removed provider ${picked} from settings.`);
     // If the current model belonged to this provider, warn the user.

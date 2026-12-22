@@ -68,10 +68,10 @@ export default {
       type: "function",
       function: {
         name: "move_file",
-        description: "Move or rename a file or directory.",
+        description: "Move or rename a file or directory. Refuses when `to` already exists, unless overwrite is true (files only).",
         parameters: {
           type: "object",
-          properties: { from: { type: "string" }, to: { type: "string" } },
+          properties: { from: { type: "string" }, to: { type: "string" }, overwrite: { type: "boolean", description: "Replace an existing file at `to` (default false)" } },
           required: ["from", "to"],
         },
       },
@@ -114,9 +114,31 @@ export default {
     },
   ],
   impl: {
-    move_file({ from, to }) {
-      fs.mkdirSync(path.dirname(resolve(to)), { recursive: true });
-      fs.renameSync(resolve(from), resolve(to));
+    move_file({ from, to, overwrite = false }) {
+      const src = resolve(from), dst = resolve(to);
+      const there = fs.lstatSync(dst, { throwIfNoEntry: false });
+      // On Windows, "readme.md" -> "README.md" finds the file itself.
+      const itself = there && src.toLowerCase() === dst.toLowerCase() && fs.lstatSync(src, { throwIfNoEntry: false })?.ino === there.ino;
+      if (there && !itself) {
+        if (there.isDirectory()) throw new Error(`move_file: ${to} is a folder that already exists; give the full new path, e.g. ${to}/${path.basename(src)}`);
+        if (overwrite !== true) throw new Error(`move_file: ${to} already exists; pass overwrite: true to replace it`);
+      }
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      try {
+        fs.renameSync(src, dst);
+      } catch (e) {
+        if (e.code !== "EXDEV") throw e;
+        // Another drive: copy it whole next to the target, then swap it in.
+        const tmp = `${dst}.omni-move-${process.pid}`;
+        try {
+          fs.cpSync(src, tmp, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+          fs.renameSync(tmp, dst);
+        } catch (err) {
+          fs.rmSync(tmp, { recursive: true, force: true });
+          throw err;
+        }
+        fs.rmSync(src, { recursive: true, force: true });
+      }
       return `Moved ${from} -> ${to}`;
     },
     copy_file({ from, to }) {

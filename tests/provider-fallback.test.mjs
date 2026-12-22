@@ -36,12 +36,15 @@ async function ok(label, fn) {
 // mode[key]: "ok", an HTTP status, or "hang" (never answers).
 const mode = {};
 let hits = [];
+let bodies = [];
 const hanging = [];
 const server = http.createServer((req, res) => {
   const key = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   hits.push(key);
-  req.resume();
+  let body = "";
+  req.on("data", (d) => { body += d; });
   req.on("end", () => {
+    bodies.push(body);
     const m = mode[key] ?? "ok";
     if (m === "hang") { hanging.push(res); return; }
     if (m !== "ok") {
@@ -335,6 +338,38 @@ await ok("/fallback shows, edits and saves the chain, triggers and timeout, and 
   out = strip(await run("clear"));
   assert.match(out, /forgot 1 cooldown/);
   assert.equal(fo.listCooldowns().length, 0);
+});
+
+await ok("408 and every 5xx (Cloudflare's 520, 522, 524 included) move on", async () => {
+  for (const s of [500, 501, 502, 504, 520, 522, 524, 529]) assert.equal(fo.classifyFailure(Object.assign(new Error("x"), { status: s })), "server", String(s));
+  assert.equal(fo.classifyFailure(Object.assign(new Error("x"), { status: 408 })), "timeout");
+  for (const s of [400, 404, 422]) assert.equal(fo.classifyFailure(Object.assign(new Error("x"), { status: s })), null, String(s));
+  reset();
+  mode["k-alpha"] = 524;
+  const settings = makeSettings();
+  const t = await turn(resolveModel(settings, "alpha/m1"), settings);
+  assert.equal(t.error, null);
+  assert.equal(t.hits.at(-1), "k-beta1");
+});
+
+await ok("a failover hop brings its own effort levels, and gets no image it can't see", async () => {
+  reset();
+  const settings = makeSettings({ chain: ["beta/m2@beta1"] });
+  settings.visionFallback = false;
+  settings.models["alpha/m1"].vision = true;
+  settings.models["alpha/m1"].reasoningLevels = ["low"];
+  settings.models["beta/m2"].reasoningLevels = ["high", "xhigh"];
+  mode["k-alpha"] = 401;
+  const model = resolveModel(settings, "alpha/m1");
+  bodies = [];
+  const session = new MockSession();
+  const content = [{ type: "text", text: "what is this?" }, { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }];
+  await runTurn({ model, settings, messages: [{ role: "user", content }], session, maxIterations: 1, diffPreview: false });
+  assert.equal(bodies.length, 2);
+  assert.match(bodies[0], /image_url/, "the model that sees images got it");
+  assert.doesNotMatch(bodies[1], /image_url/, "the blind one did not");
+  assert.match(bodies[1], /image omitted/);
+  assert.deepEqual(model.reasoningLevels, ["high", "xhigh"]);
 });
 
 server.close();

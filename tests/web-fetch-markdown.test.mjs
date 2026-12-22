@@ -160,10 +160,23 @@ await ok("web_fetch returns a Title/URL header and the Markdown body", async () 
   assert.ok(out.includes(`[the downloads page](${base}/dl?v=1)`), "links resolve against the page URL");
 });
 
-await ok("a second fetch of the same page is served from the cache", async () => {
+await ok("a dev page is read again after a fix, and paging through it still uses one copy", async () => {
+  await web.web_fetch({ url: base + "/doc", allow_internal: true });
   const before = hits["/doc"];
   await web.web_fetch({ url: base + "/doc", allow_internal: true });
-  assert.equal(hits["/doc"], before, "no second request");
+  assert.equal(hits["/doc"], before + 1, "the local page was asked for again");
+});
+
+await ok("a second fetch of the same page is served from the cache", async () => {
+  // A public address (nothing leaves the PC: fetch is replaced).
+  const realFetch = globalThis.fetch;
+  let asked = 0;
+  globalThis.fetch = async () => { asked++; return new Response(DOC, { headers: { "content-type": "text/html" } }); };
+  try {
+    const first = await web.web_fetch({ url: "http://93.184.215.14/doc" });
+    assert.equal(await web.web_fetch({ url: "http://93.184.215.14/doc" }), first);
+  } finally { globalThis.fetch = realFetch; }
+  assert.equal(asked, 1, "no second request");
   const files = fs.readdirSync(path.join(home, "cache", "web"));
   assert.ok(files.length >= 1, "cache file written under OMNI_HOME");
 });
@@ -244,6 +257,14 @@ await ok("a repeated web_search is answered from memory; failures are retried", 
     assert.ok(calls > before, "a failed search is not remembered");
   } finally {
     globalThis.fetch = realFetch;
+  }
+});
+
+await ok("a code block inside a list item keeps its lines and indentation", () => {
+  const code = "def f():\n    if x:\n\n        return 1";
+  for (const html of [`<li>Run this:<pre><code class="language-py">${code}</code></pre>then stop</li>`, `<li><p>Run this:</p><div class="highlight"><pre><code class="language-py">${code}</code></pre></div><p>then stop</p></li>`]) {
+    const { markdown } = htmlToMarkdown(`<main><h1>T</h1><ol>${html}<li>Next   item</li></ol></main>`, { baseUrl: "https://example.com/" });
+    assert.match(markdown, /1\. Run this:\n  ```py\n  def f\(\):\n      if x:\n\n          return 1\n  ```\n  then stop\n2\. Next item/, markdown);
   }
 });
 

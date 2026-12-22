@@ -160,5 +160,34 @@ await test("a steering note reads as a course correction, not a new task", () =>
   assert.match(m, /use release mode$/);
 });
 
+// Everything after 30,000 characters was cut, and the exit code is the last
+// line: a failed build with a long log looked like one still going well.
+await test("a very long output keeps its end: the last error and the exit code", async () => {
+  const out = await impl.run_shell({
+    command: grandchild("console.log('FIRST LINE'); for (let i = 0; i < 4000; i++) console.log('building part ' + i); console.log('LAST ERROR'); process.exitCode = 3") + (isWin ? "; exit $LASTEXITCODE" : ""),
+  });
+  assert.match(out, /^FIRST LINE/);
+  assert.match(out, /LAST ERROR\s+\[exit code: 3\]$/);
+  assert.match(out, /…\[truncated: \d+ characters left out here\]/);
+  assert.ok(out.length < 31000, String(out.length));
+});
+
+// Only the shell was killed: a dev server went on running and held its port.
+await test("stop_process stops what the command started, not just the shell", async () => {
+  const marker = path.join(tmp, "stop-marker");
+  const out = await impl.start_process({
+    command: grandchild(`console.log('server up'); setInterval(() => require('fs').writeFileSync(${JSON.stringify(marker)}, String(Date.now())), 100)`),
+  });
+  const id = /P\d+/.exec(out)[0];
+  for (let i = 0; i < 100 && !fs.existsSync(marker); i++) await sleep(100);
+  assert.ok(fs.existsSync(marker), "the program started");
+  assert.match(impl.stop_process({ id }), /stopping/);
+  await sleep(1500);
+  const last = fs.readFileSync(marker, "utf8");
+  await sleep(600);
+  assert.equal(fs.readFileSync(marker, "utf8"), last, "the program is still running after stop_process");
+  assert.doesNotMatch(impl.process_status({ id }), /status: running|\brunning\b/);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -153,7 +153,9 @@ function streamEvents(req, res) {
 
 function requestHandler(req, res) {
   if (!hostAllowed(req)) return sendText(res, 403, "the neural view only answers requests addressed to localhost\n");
-  const url = new URL(req.url, "http://localhost");
+  let url;
+  try { url = new URL(req.url, "http://localhost"); } // "//" isn't an address, and a throw here ends Omni
+  catch { return sendText(res, 400, "bad address\n"); }
   if (req.method !== "GET") return sendText(res, 405, "GET only\n");
   if (url.pathname === "/api/whoami") return sendJson(res, 200, { app: "omni-neuralview" });
   if (!accessKey || url.searchParams.get("k") !== accessKey) return sendText(res, 403, "open the neural view with /brain view in Omni\n");

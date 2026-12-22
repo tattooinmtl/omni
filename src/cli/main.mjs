@@ -19,7 +19,7 @@ import { registerMcpProxy, disconnectAll as disconnectMcpServers } from "../inte
 import { registerNimToolsProxy, disconnectBridge } from "../integrations/bridge.mjs";
 import { classifyIntent, warmSidecar, killSidecar } from "../integrations/router.mjs";
 import { shutdownAll as shutdownLspServers } from "../integrations/lsp.mjs";
-import { applySkill, applySkills, reportMissingKey, reportInsecureEndpoint, maskKey, evictEphemeralSkillMessages } from "./helpers.mjs";
+import { applySkill, applySkills, resumeSessionInto, resumeTarget, reportMissingKey, reportInsecureEndpoint, maskKey, evictEphemeralSkillMessages } from "./helpers.mjs";
 import { activeModelBlockedByHealth } from "./models.mjs";
 import { registerGoalTool } from "./goal.mjs";
 import { initWorkspace } from "../core/workspace.mjs";
@@ -438,6 +438,14 @@ export async function main(args) {
       await shutdown(EXIT[stop] ?? 1);
     };
     if (!promptArg) return finish("error", "no prompt: pass one after -p, or pipe it on stdin");
+    // Before the events are wired up: the old messages aren't this run's. A
+    // script that asked for a conversation must not get an answer without it.
+    if (resumeMode) {
+      const { target, error } = resumeTarget(resumeMode, session.file);
+      if (error) return finish("error", error);
+      const n = await resumeSessionInto(ctx, target.file);
+      infoLine(`resumed "${target.title || target.id}": ${n} message(s) · ${target.code}`);
+    }
     if (jsonOut && headless.output === "stream-json") {
       jsonOut.emit({ type: "init", session: session.code, model: ctx.model.key, mode: getPermissionMode(), cwd: process.cwd() });
       streamSessionEvents(session, jsonOut.emit);

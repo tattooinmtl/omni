@@ -28,6 +28,9 @@ export const HOME =
 
 export const SETTINGS_PATH = path.join(HOME, "settings.json");
 export const SESSIONS_DIR = path.join(HOME, "sessions");
+// Shared images and screenshots: written by /image, browser_screenshot and
+// computer use, read back by read_media_file.
+export const IMAGE_CACHE = path.join(HOME, "image-cache");
 
 // Default config — the shape Omni Agent writes to settings.json on first run.
 // IMPORTANT: never hardcode secrets here. API keys start empty and are supplied
@@ -912,8 +915,19 @@ function migrateMiniMax(settings) {
   }
 }
 
-function mergeProviders(savedProviders = {}) {
-  const merged = { ...DEFAULT_SETTINGS.providers };
+// Take a provider out of the settings. A built-in one comes with every load,
+// so its removal is written down (removedProviders); adding it again puts it
+// back in `providers`, which wins over that list.
+export function removeProvider(settings, name) {
+  delete settings.providers[name];
+  if (DEFAULT_SETTINGS.providers[name]) settings.removedProviders = [...new Set([...(settings.removedProviders || []), name])];
+}
+
+function mergeProviders(savedProviders = {}, removed = []) {
+  // A copy: loadSettings puts environment keys into these objects, and writing
+  // them into the shared defaults made the next load take them for saved keys.
+  const merged = structuredClone(DEFAULT_SETTINGS.providers);
+  for (const name of Array.isArray(removed) ? removed : []) delete merged[name];
   for (const [name, provider] of Object.entries(savedProviders || {})) {
     merged[name] = { ...(merged[name] || {}), ...(provider || {}) };
   }
@@ -973,14 +987,15 @@ export async function loadSettings() {
     // even when an existing settings.json pre-dates them.
     // User values win on collision (saved spreads after defaults).
     const settings = {
-      ...DEFAULT_SETTINGS,
+      ...structuredClone(DEFAULT_SETTINGS),
       ...saved,
-      providers:   mergeProviders(saved.providers),
+      providers:   mergeProviders(saved.providers, saved.removedProviders),
       models:      { ...DEFAULT_SETTINGS.models, ...(saved.models || {}) },
       permissions: { ...(saved.permissions || {}) },
       workspace:   { ...DEFAULT_SETTINGS.workspace, ...(saved.workspace || {}) },
       memory:      { ...DEFAULT_SETTINGS.memory, ...(saved.memory || {}) },
     };
+    if (Array.isArray(saved.removedProviders)) settings.removedProviders = saved.removedProviders.filter((n) => !saved.providers?.[n]);
     migrateSettings(settings);
     applyEnvKeyOverrides(settings);
     liveSettings = settings;
@@ -994,7 +1009,7 @@ export async function loadSettings() {
     //
     // Now: say so loudly, keep a copy of whatever was there, and mark the
     // settings so saveSettings refuses to overwrite the original.
-    const settings = { ...DEFAULT_SETTINGS };
+    const settings = structuredClone(DEFAULT_SETTINGS);
     const missing = e?.code === "ENOENT";
     if (!missing) {
       let backup = null;
@@ -1358,7 +1373,7 @@ export function resolveSessionCode(code) {
   const m = CODE_RE.exec(String(code || "").trim().toLowerCase());
   if (!m) return null;
   const ms = parseInt(m[1], 36);
-  if (!Number.isFinite(ms)) return null;
+  if (Number.isNaN(new Date(ms).getTime())) return null; // past what a date can hold: a mistyped code
   const name = new Date(ms).toISOString().replace(/[:.]/g, "-") + ".jsonl";
   let dirs = [];
   try { dirs = fs.readdirSync(SESSIONS_DIR); } catch { return null; }
@@ -1462,22 +1477,23 @@ function knownKeyValues() {
 // Redact a tool result before the model sees it. A key the agent read from
 // .env or settings.json, or one a web page printed, never reaches the model,
 // so a prompt injection can't talk it into sending the key anywhere.
-export function redactForModel(text) {
+export function redactForModel(text, keys = knownKeyValues()) {
   if (typeof text !== "string" || !text) return text;
   let out = redactSecrets(text);
-  for (const key of knownKeyValues()) if (out.includes(key)) out = out.split(key).join("[redacted]");
+  for (const key of keys) if (out.includes(key)) out = out.split(key).join("[redacted]");
   return out;
 }
 
 // Walk a JSON-shaped value and redact string leaves only, so structure
-// (message roles, tool-call shapes, etc.) is never disturbed.
-function deepRedact(value, depth = 0) {
+// (message roles, tool-call shapes, etc.) is never disturbed. The configured
+// keys are looked up once per record, not once per string.
+function deepRedact(value, depth = 0, keys = knownKeyValues()) {
   if (depth > 8) return value;
-  if (typeof value === "string") return redactSecrets(value);
-  if (Array.isArray(value)) return value.map((v) => deepRedact(v, depth + 1));
+  if (typeof value === "string") return redactForModel(value, keys);
+  if (Array.isArray(value)) return value.map((v) => deepRedact(v, depth + 1, keys));
   if (value && typeof value === "object") {
     const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = deepRedact(v, depth + 1);
+    for (const [k, v] of Object.entries(value)) out[k] = deepRedact(v, depth + 1, keys);
     return out;
   }
   return value;
@@ -1593,7 +1609,15 @@ export class Session {
         schemaVersion: L0_SCHEMA_VERSION,
         ...record,
       });
-      await fs.promises.appendFile(this.file, JSON.stringify(stamped) + "\n");
+      // One write at a time, in the order the records came: callers don't all
+      // wait, and a tool result must not land before its call.
+      const file = this.file;
+      const line = JSON.stringify(stamped) + "\n";
+      const put = () => fs.promises.appendFile(file, line);
+      const write = this._lastWrite ? this._lastWrite.then(put) : put(); // nothing waiting: write at once
+      const settled = write.catch(() => {}).then(() => { if (this._lastWrite === settled) this._lastWrite = null; });
+      this._lastWrite = settled; // a failed write doesn't stop the next
+      await write;
       // "session events -> L0 immutable conversation log" (NewPlanConversion.md)
       // — every captured record pulses the L0 node in the /neuralview map.
       publishActivity({ kind: "l0_event", eventType: record.type || "event" });

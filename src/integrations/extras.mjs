@@ -28,16 +28,27 @@ export function loadProjectConfig() {
   }
 }
 
+// For writers: {} when there is no file, but a file that can't be read as JSON
+// (a typo in a hand edit) throws. Saving over it would drop everything in it.
+export function readProjectConfigStrict() {
+  let raw;
+  try {
+    raw = fs.readFileSync(CONFIG_PATH, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return {};
+    throw e;
+  }
+  let config;
+  try { config = JSON.parse(raw); } catch (e) { throw new Error(`${CONFIG_PATH} is not valid JSON (${e.message}): fix it first. Nothing was changed`); }
+  if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error(`${CONFIG_PATH} is not a JSON object: fix it first. Nothing was changed`);
+  return config;
+}
+
 // Persist a shallow patch into omni.config.json (read-modify-write so we
 // never clobber concurrent edits to other keys). Used by the package installer
 // to add/remove `extensions` and `mcpServers` entries. Pretty-printed UTF-8.
 export function writeProjectConfig(patch) {
-  let current = {};
-  try {
-    current = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
-  } catch {
-    /* start from empty if missing/unparseable */
-  }
+  const current = readProjectConfigStrict();
   const next = { ...current, ...patch };
   // Atomic: this file configures MCP servers and the router; a truncated
   // one reads back as invalid JSON and silently reverts to defaults.

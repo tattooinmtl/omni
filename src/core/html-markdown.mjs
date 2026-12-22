@@ -299,6 +299,22 @@ function renderTable(node, ctx) {
   return "\n\n" + (caption ? `*${squash(textOf(caption))}*\n\n` : "") + lines.join("\n") + "\n\n";
 }
 
+const FENCED = /(?:^|\n)([ \t]*)(```|~~~)[^\n]*\n(?:[^\n]*\n)*?\1\2(?=\n|$)/;
+
+// A list item's text on tidy lines indented under its marker. Code blocks in
+// it keep their own lines and indentation.
+function itemLines(text, pad) {
+  const out = [];
+  const tidy = (s) => out.push(...s.replace(/[ \t]+/g, " ").split("\n").map((l) => l.trim()).filter(Boolean));
+  let rest = text;
+  for (let m; (m = FENCED.exec(rest)); rest = rest.slice(m.index + m[0].length)) {
+    tidy(rest.slice(0, m.index));
+    out.push(...m[0].replace(/^\n/, "").split("\n").map((l) => (l.startsWith(m[1]) ? l.slice(m[1].length) : l)));
+  }
+  tidy(rest);
+  return out.map((l, i) => (i && l ? pad + l : l)).join("\n");
+}
+
 function renderList(node, ctx) {
   const ordered = node.tag === "ol";
   let i = Number(node.attrs.start) || 1;
@@ -320,12 +336,11 @@ function renderList(node, ctx) {
     const own = [];
     for (const c of li.children) {
       if (c.tag === "ul" || c.tag === "ol") nested.push(renderList(c, { ...ctx, depth: ctx.depth + 1 }).replace(/^\n+|\n+$/g, ""));
-      else if (c.tag && hasBlockChild(c) && c.tag !== "a") own.push(block(c, { ...ctx, depth: ctx.depth + 1 }));
+      else if (c.tag === "pre" || (c.tag && hasBlockChild(c) && c.tag !== "a")) own.push(block(c, { ...ctx, depth: ctx.depth + 1 }));
       else if (c.tag === "p" || c.tag === "div") own.push(inline(c, ctx));
       else own.push(inline(c, ctx));
     }
-    const text = own.join("").replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n").split("\n").map((l) => l.trim()).filter(Boolean)
-      .join("\n" + indent + "  ");
+    const text = itemLines(own.join(""), indent + "  ");
     if (text) out.push(`${indent}${marker} ${text}`);
     out.push(...nested);
   }
