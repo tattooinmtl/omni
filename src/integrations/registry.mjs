@@ -18,7 +18,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { INSTALL_ROOT } from "../paths.mjs";
 import { HOME } from "../core/config.mjs";
-import { loadProjectConfig, writeProjectConfig } from "./extras.mjs";
+import { loadProjectConfig, readProjectConfigStrict, writeProjectConfig } from "./extras.mjs";
 
 export const DEFAULT_REGISTRY = "https://globalwarningnetworks.com/repo";
 
@@ -236,8 +236,16 @@ function copyDirExcept(src, dest, exclude = []) {
 
 // ---- placement per package type --------------------------------------------
 
+// A package may replace what this installer put there before (an update), not
+// a built-in or the user's own: it would mix into it, and uninstalling the
+// package would then delete it.
+function assertFree(rel, there) {
+  const ours = Object.values(readInstalled()).some((rec) => (rec.installedPaths || []).includes(rel));
+  if (there && !ours) throw new Error(`Omni already has ${rel}, and it did not come from a package: refusing to install over it`);
+}
+
 function placePackage(manifest, root) {
-  const config = loadProjectConfig();
+  const config = manifest.type === "skill" ? {} : readProjectConfigStrict();
   const paths = [];
 
   if (manifest.type === "skill") {
@@ -247,6 +255,7 @@ function placePackage(manifest, root) {
     if (!fs.existsSync(path.join(root, "SKILL.md"))) {
       throw new Error("skill package has no SKILL.md");
     }
+    assertFree(`skills/${manifest.name}`, fs.existsSync(dest));
     copyDirExcept(root, dest, ["omni-pkg.json"]);
     paths.push(`skills/${manifest.name}`);
   } else if (manifest.type === "extension") {
@@ -258,6 +267,7 @@ function placePackage(manifest, root) {
     if (!fs.existsSync(src)) throw new Error(`entry file not found: ${manifest.entry}`);
     const destRel = `extensions/${manifest.name}.js`;
     const dest = assertInsideRoot(INSTALL_ROOT, path.join(INSTALL_ROOT, destRel), "extension destination");
+    assertFree(destRel, fs.existsSync(dest));
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(src, dest);
     paths.push(destRel);
@@ -265,6 +275,7 @@ function placePackage(manifest, root) {
     writeProjectConfig({ extensions });
   } else if (manifest.type === "mcp") {
     if (!manifest.mcp) throw new Error("mcp package missing 'mcp' block");
+    assertFree(`mcpServers.${manifest.name}`, Object.hasOwn(config.mcpServers || {}, manifest.name));
     const mcpServers = { ...(config.mcpServers || {}), [manifest.name]: manifest.mcp };
     writeProjectConfig({ mcpServers });
     paths.push(`mcpServers.${manifest.name}`);
@@ -345,6 +356,8 @@ export function uninstallPackage(name) {
   const installed = readInstalled();
   const rec = installed[name];
   if (!rec) throw new Error(`package "${name}" is not installed`);
+  // Before anything is deleted: the config must be writable to finish the job.
+  if ((rec.installedPaths || []).some((p) => /^(mcpServers\.|extensions\/)/.test(p))) readProjectConfigStrict();
 
   for (const p of rec.installedPaths || []) {
     if (p.startsWith("mcpServers.")) {
