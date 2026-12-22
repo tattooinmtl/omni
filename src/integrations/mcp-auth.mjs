@@ -26,13 +26,20 @@ import { atomicWriteFileSync } from "../core/atomic-write.mjs";
 export const AUTH_PATH = path.join(HOME, "mcp-auth.json");
 const SIGN_IN_TIMEOUT_MS = 5 * 60 * 1000;
 const REFRESH_MARGIN_MS = 60 * 1000;
+const REQUEST_TIMEOUT_MS = 30 * 1000;   // one request to a sign-in server
 
 // ---- storage ----------------------------------------------------------------
 
-function readAll() {
+function readAll({ toWrite = false } = {}) {
+  let raw;
+  try { raw = fs.readFileSync(AUTH_PATH, "utf8"); } catch { return {}; }
   try {
-    return JSON.parse(fs.readFileSync(AUTH_PATH, "utf8")) || {};
+    return JSON.parse(raw) || {};
   } catch {
+    // About to be written over: what is in it may still be saved by hand.
+    if (toWrite) {
+      try { fs.copyFileSync(AUTH_PATH, `${AUTH_PATH}.broken`); fs.chmodSync(`${AUTH_PATH}.broken`, 0o600); } catch { /* best effort */ }
+    }
     return {};
   }
 }
@@ -49,14 +56,14 @@ export function getSignIn(name) {
 }
 
 export function saveSignIn(name, record) {
-  const all = readAll();
+  const all = readAll({ toWrite: true });
   all[name] = { ...record, savedAt: new Date().toISOString() };
   writeAll(all);
   return all[name];
 }
 
 export function deleteSignIn(name) {
-  const all = readAll();
+  const all = readAll({ toWrite: true });
   if (!(name in all)) return false;
   delete all[name];
   writeAll(all);
@@ -109,7 +116,15 @@ export function authHeaderSync(name, url) {
 
 // Trade the refresh token for a new access token. Returns the updated record,
 // or null when there is nothing to refresh or the server said no.
-export async function refreshSignIn(name, { fetchImpl = fetch } = {}) {
+// Calls that need it at the same time share one: a refresh token may only
+// work once.
+const refreshing = new Map(); // name -> Promise
+export function refreshSignIn(name, opts = {}) {
+  if (!refreshing.has(name)) refreshing.set(name, refreshOnce(name, opts).finally(() => refreshing.delete(name)));
+  return refreshing.get(name);
+}
+
+async function refreshOnce(name, { fetchImpl = fetch } = {}) {
   const rec = getSignIn(name);
   if (!rec || rec.type !== "oauth" || !rec.refreshToken || !rec.tokenEndpoint) return null;
   const body = new URLSearchParams({
@@ -128,7 +143,9 @@ export async function refreshSignIn(name, { fetchImpl = fetch } = {}) {
       expiresAt: expiryOf(tok),
     });
   } catch {
-    return null;
+    // Another Omni may have used the refresh token first: then its new sign-in counts.
+    const now = getSignIn(name);
+    return now && now.accessToken !== rec.accessToken ? now : null;
   }
 }
 
@@ -149,7 +166,7 @@ function expiryOf(tok) {
 
 async function getJson(fetchImpl, url) {
   try {
-    const res = await fetchImpl(url, { headers: { Accept: "application/json" } });
+    const res = await fetchImpl(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -162,6 +179,7 @@ async function postForm(fetchImpl, url, body) {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: body.toString(),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const text = await res.text();
   let data = {};
@@ -248,8 +266,10 @@ function startCallbackServer(expectedState) {
       const code = u.searchParams.get("code");
       const state = u.searchParams.get("state");
       const html = (ok, msg) => res.writeHead(ok ? 200 : 400, { "Content-Type": "text/html; charset=utf-8" }).end(DONE_PAGE(ok, msg));
-      if (err) { html(false, "The service said: " + err.replace(/[<>&"]/g, "")); settle.rej(new Error(`sign-in refused: ${err}`)); return; }
+      // The state first: without the right one this isn't the service's reply,
+      // and its error text isn't to be believed either.
       if (state !== expectedState) { html(false, "The sign-in reply did not match this request."); settle.rej(new Error("sign-in reply had the wrong state — try again")); return; }
+      if (err) { html(false, "The service said: " + err.replace(/[<>&"]/g, "")); settle.rej(new Error(`sign-in refused: ${err}`)); return; }
       if (!code) { html(false, "No authorization code came back."); settle.rej(new Error("no authorization code in the reply")); return; }
       html(true, "Omni can use this service now.");
       settle.res(code);
@@ -292,6 +312,7 @@ export async function oauthSignIn(name, resourceUrl, io = {}) {
           // call anything.
           ...(meta.scopes?.length ? { scope: meta.scopes.join(" ") } : {}),
         }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       const reg = await res.json().catch(() => ({}));
       if (!res.ok || !reg.client_id) throw new Error(`couldn't register Omni with ${meta.issuer}: ${reg.error_description || reg.error || `HTTP ${res.status}`}`);

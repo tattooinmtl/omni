@@ -147,7 +147,7 @@ ok("user-saved provider names reach the right cap via the name-based fallback", 
   // The real test of the fix: a user whose settings.json has a provider
   // called just "nvidia" / "agnes" / "openrouter" (NOT the canonical
   // "nvidia" or whatever the defaults use) still gets the right cap.
-  for (const [providerName, expected] of [["nvidia", 40], ["agnes", 30], ["openrouter", 30], ["kimi", 100], ["moonshot", 100], ["xai", 200], ["groq", 30]]) {
+  for (const [providerName, expected] of [["nvidia", 40], ["agnes", 30], ["openrouter", 30], ["kimi", 100], ["moonshot", 100], ["xai", 200], ["grok", 200], ["groq", 30]]) {
     const m = resolveModel({
       defaultModel: `${providerName}/some-model`, reasoning: "medium", maxToolIterations: 30,
       providers: { [providerName]: { baseUrl: "https://x", apiKey: "k" } },

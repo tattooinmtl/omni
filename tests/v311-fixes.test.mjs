@@ -40,7 +40,7 @@ await ok("fileLockKey serializes edit_lines against the same path", () => {
   const k1 = fileLockKey("edit_lines", { path: "src/foo.js", start_line: 1, end_line: 5, new_string: "x" });
   const k2 = fileLockKey("edit_lines", { path: "src/foo.js", start_line: 10, end_line: 12, new_string: "y" });
   const k3 = fileLockKey("edit_lines", { path: "src/bar.js", start_line: 1, end_line: 5, new_string: "x" });
-  assert.equal(k1, "src/foo.js");
+  assert.equal(k1, fileLockKey("edit_lines", { path: "./src/foo.js" }), "another spelling of the path is the same file");
   assert.equal(k1, k2, "same path must produce same lock key so the two edits serialize");
   assert.notEqual(k1, k3, "different paths must produce different lock keys");
   assert.equal(fileLockKey("edit_lines", null), null, "no args → no lock");

@@ -98,6 +98,16 @@ await ok("a slow or throwing hook is reported, not fatal", async () => {
   assert.match(r.errors[1], /bad: broke/);
 });
 
+await ok("a StreamToken hook that always fails is dropped, async or not", async () => {
+  for (const isAsync of [false, true]) {
+    let calls = 0;
+    hooks.registerHook({ event: "StreamToken", name: "bad", source: "t", fn: () => { calls++; if (isAsync) return Promise.reject(new Error("x")); throw new Error("x"); } });
+    for (let i = 0; i < 30; i++) { hooks.emitStreamToken("t"); await null; await null; }
+    hooks.clearHooks("t");
+    assert.equal(calls, 10, isAsync ? "async" : "sync");
+  }
+});
+
 await ok("OMNI_NO_HOOKS turns every hook off", async () => {
   clearHooks();
   registerHook({ event: "Stop", fn: () => ({ decision: "deny" }) });

@@ -24,6 +24,7 @@ fs.writeFileSync(path.join(work, "notes.txt"), "hello from the notes\n");
 const imp = (p) => import(pathToFileURL(path.join(root, p)).href);
 const acp = await imp("src/cli/acp.mjs");
 const { resolveModel } = await imp("src/core/config.mjs");
+const { registerHook, clearHooks } = await imp("src/core/hooks.mjs");
 
 let pass = 0, fail = 0;
 async function ok(label, fn) {
@@ -148,6 +149,38 @@ await ok("session/cancel stops the turn with stopReason cancelled", async () => 
   const r = await pending;
   slow = false;
   assert.equal(r.result.stopReason, "cancelled");
+});
+
+await ok("session/cancel reaches a prompt still waiting its turn", async () => {
+  const two = (await call("session/new", { cwd: work, mcpServers: [] })).result.sessionId;
+  slow = true;
+  const first = call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "slow one" }] });
+  await new Promise((r) => setTimeout(r, 300));
+  const waitingId = ++rid;
+  send({ id: waitingId, method: "session/prompt", params: { sessionId: two, prompt: [{ type: "text", text: "never run me" }] } });
+  await new Promise((r) => setTimeout(r, 100));
+  send({ method: "session/cancel", params: { sessionId: two } });
+  await new Promise((r) => setTimeout(r, 100));
+  slow = false;
+  assert.equal((await first).result.stopReason, "end_turn", "the other session's turn went on");
+  for (let i = 0; i < 100 && !out.some((m) => m.id === waitingId); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(out.find((m) => m.id === waitingId)?.result?.stopReason, "cancelled");
+  assert.equal(running.sessions.get(two).messages.length, 1, "it never reached the conversation");
+});
+
+await ok("a UserPromptSubmit hook sees the editor's prompts: it can add to one or stop it", async () => {
+  const seen = [];
+  registerHook({ event: "UserPromptSubmit", name: "t", source: "t", fn: ({ prompt }) => { seen.push(prompt); return prompt.includes("forbidden") ? { decision: "deny", reason: "not here" } : "HOOK-NOTE"; } });
+  try {
+    const no = await call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "forbidden" }] });
+    assert.equal(no.result.stopReason, "refusal");
+    assert.match(updates(sid).at(-1).content.text, /blocked by hook t: not here/);
+    const msgs = running.sessions.get(sid).messages;
+    assert.ok(!msgs.some((m) => m.content === "forbidden"));
+    await call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "fine" }] });
+    assert.ok(msgs.some((m) => m.role === "user" && /^fine\n\n\[hook t\] HOOK-NOTE/.test(m.content)));
+    assert.deepEqual(seen, ["forbidden", "fine"]);
+  } finally { clearHooks("t"); }
 });
 
 await ok("bad requests get JSON-RPC errors", async () => {

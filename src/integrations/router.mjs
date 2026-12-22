@@ -107,13 +107,21 @@ let _rl   = null;       // readline on its stdout
 let _pending = new Map(); // id -> { resolve, timer } for every in-flight call
 let _nextId = 1;
 let _dead  = false;     // true once the interpreter is known to be missing
+let _crashes = 0;       // times in a row it died soon after starting
+let _retryAt = 0;       // not started again before this time
+
+// A sidecar that dies within this long of starting isn't working: starting it
+// again on every turn only costs a Python start each time.
+const EARLY_DEATH_MS = 10_000;
+const backoffMs = (n) => Math.min(30_000 * 2 ** (n - 1), 600_000);
 
 const TIMEOUT_MS = 150; // fall back to JS heuristic after this long
 
 function _spawnSidecar(pythonExe) {
-  if (_dead) return;
+  if (_dead || Date.now() < _retryAt) return;
   try {
-    _proc = spawn(pythonExe, [SIDECAR_SCRIPT], {
+    const startedAt = Date.now();
+    const proc = _proc = spawn(pythonExe, [SIDECAR_SCRIPT], {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -122,9 +130,14 @@ function _spawnSidecar(pythonExe) {
       // every turn just burns a process spawn each time. Any other failure
       // may be transient, so the sidecar stays respawnable.
       if (err?.code === "ENOENT") _dead = true;
+      if (_proc === proc) _handleDeath();
+    });
+    _proc.on("exit", () => {
+      if (_proc !== proc) return;   // one we stopped: its replacement goes on
+      _crashes = Date.now() - startedAt < EARLY_DEATH_MS ? _crashes + 1 : 0;
+      _retryAt = _crashes ? Date.now() + backoffMs(_crashes) : 0;
       _handleDeath();
     });
-    _proc.on("exit",  _handleDeath);
     _proc.stdin.on("error", () => {}); // EPIPE if it died mid-write
     _proc.stderr.on("data", () => {}); // suppress; errors come back as JSON
 

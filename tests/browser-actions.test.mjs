@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { pathToFileURL } from "node:url";
+import { plainPage } from "./_plain-page.mjs";
 
 let pass = 0, fail = 0;
 async function ok(label, fn) {
@@ -116,7 +117,7 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-const ext = mod.default.impl;
+const ext = plainPage(mod.default.impl);
 const js = (expression) => ext.browser_evaluate({ expression });
 const out = () => js("document.getElementById('out').textContent");
 const home = () => ext.browser_navigate({ url: base + "/", allow_internal: true, snapshot: false });

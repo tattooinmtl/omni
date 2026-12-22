@@ -48,6 +48,22 @@ ok("a skipped file that changed, a new one and a deleted one are still noticed",
   assert.equal(rag.indexStatus().stale, 0);
 });
 
+ok("words with accents are found whole", () => {
+  assert.deepEqual(rag.tokenize("Détecté à l'été"), ["détecté", "été"]);
+  assert.deepEqual(rag.tokenize("détecterÉcran"), ["détecterécran", "détecter", "écran"]);
+  assert.deepEqual(rag.tokenize("walrusCounter2 my_var"), ["walruscounter2", "walrus", "counter2", "my_var", "my", "var"]);
+  fs.writeFileSync("notes.md", "Le câblage est détecté.\n");
+  assert.equal(rag.searchIndex("détecté")[0].file, "notes.md");
+});
+
+ok("source folders named agent, bin, site or env are indexed; generated ones are not", () => {
+  const put = (f) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `${f.replace(/\W/g, "")} puffin\n`); };
+  for (const f of ["src/agent/a.js", "bin/cli.js", "src/site/s.js", "env/prod.js"]) put(f);
+  for (const f of ["net/bin/x.json", "net/app.csproj", "py/env/pyvenv.cfg", "py/env/lib.py", "omni/agent/settings.json", "site/index.html"]) put(f);
+  const got = rag.searchIndex("puffin", 20).map((h) => h.file).sort();
+  assert.deepEqual(got, ["bin/cli.js", "env/prod.js", "src/agent/a.js", "src/site/s.js"]);
+});
+
 process.chdir(root);
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);

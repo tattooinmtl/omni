@@ -166,6 +166,20 @@ await ok("session_search tool excludes the running session and offers session co
   fs.rmSync(ctx.session.file);
 });
 
+await ok("two folders whose names read the same as one have their own sessions", () => {
+  const a = path.join(work, "a", "b"), b = path.join(work, "a-b");
+  const mine = writeSession([user("work in a/b")], { cwd: a });
+  assert.notEqual(projectSessionsDir(a), projectSessionsDir(b));
+  const other = writeSession([user("work in a-b")], { cwd: b });
+  assert.deepEqual(fs.readdirSync(projectSessionsDir(a)), [path.basename(mine)]);
+  assert.deepEqual(fs.readdirSync(projectSessionsDir(b)), [path.basename(other)]);
+  // A folder both used before is left as it was.
+  const c = path.join(work, "c", "d"), d = path.join(work, "c-d");
+  const shared = path.dirname(writeSession([user("one")], { cwd: c }));
+  fs.writeFileSync(path.join(shared, "2026-01-01T00-00-00-000Z.jsonl"), JSON.stringify({ type: "session_start", cwd: d }) + "\n");
+  assert.equal(projectSessionsDir(d), shared);
+});
+
 await ok("/history needs words, and prints hits", async () => {
   const lines = [];
   const orig = console.log;

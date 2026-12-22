@@ -45,7 +45,7 @@ import {
   resolveProviderAlias, PROVIDER_PRESETS, switchToProvider, autoFetchModels,
 } from "./models.mjs";
 import {
-  getWorkspaceScope, setAndSaveScope, isFolderTrusted, trustFolder, untrustFolder,
+  getWorkspaceScope, setAndSaveScope, isFolderTrusted, trustFolder, untrustFolder, untrustedProjectFiles, TRUST_HINT,
 } from "../core/workspace.mjs";
 import { llamaCommand } from "./llama-cmd.mjs";
 import { hardwareCommand } from "./hardware-cmd.mjs";
@@ -154,12 +154,13 @@ export const COMMANDS = [
       const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
       const wanted = arg.trim().replaceAll('"', "");
 
-      // Claude Code-style cache: <home>/image-cache/<session>/image-N.png so
+      // Claude Code-style cache: <home>/image-cache/<session>/image-N.<ext> so
       // every shared image survives with its session and never collides.
       const dir = path.join(IMAGE_CACHE, path.basename(ctx.session?.file || "adhoc", ".jsonl"));
       fs.mkdirSync(dir, { recursive: true });
-      const n = fs.readdirSync(dir).filter((f) => /^image-\d+\.png$/i.test(f)).length + 1;
-      const dest = path.join(dir, `image-${n}.png`);
+      const n = fs.readdirSync(dir).filter((f) => /^image-\d+\.\w+$/i.test(f)).length + 1;
+      // The copy keeps the picture's own type: its extension is what the model is told.
+      const dest = path.join(dir, `image-${n}${wanted ? path.extname(wanted).toLowerCase() : ".png"}`);
 
       try {
         if (wanted) {
@@ -170,6 +171,9 @@ export const COMMANDS = [
             return {};
           }
           fs.copyFileSync(full, dest);
+        } else if (process.platform !== "win32") {
+          warnLine("taking an image from the clipboard works on Windows only: give a file, /image <file>");
+          return {};
         } else {
           // Clipboard grab via PowerShell (console host is STA, which the
           // WinForms clipboard API requires). Prints OK / EMPTY / error text.
@@ -931,6 +935,7 @@ export const COMMANDS = [
     handler: async (ctx, arg) => {
       const agents = loadAgents();
       if (arg.trim().toLowerCase() === "reload") { refreshAgentCatalog(agents); infoLine("agent definitions reloaded"); }
+      if (untrustedProjectFiles("agents")) infoLine(TRUST_HINT);
       if (!agents.size) infoLine("no agent definitions. Add one as .omni/agents/<name>.md (see the README).");
       else {
         infoLine(`${agents.size} named agent(s) — the agent can spawn them with spawn_agent({agent: "<name>", …}):`);
@@ -957,6 +962,7 @@ export const COMMANDS = [
     summary: "list your prompt templates (.omni/commands/*.md and ~/.omni/agent/commands/*.md)",
     handler: (ctx, arg) => {
       if (arg.trim().toLowerCase() === "reload" || !ctx.templates) ctx.templates = loadTemplates();
+      if (untrustedProjectFiles("commands")) infoLine(TRUST_HINT);
       const list = [...ctx.templates.values()].sort((a, b) => a.command.localeCompare(b.command));
       if (!list.length) {
         infoLine("no prompt templates yet. Put a Markdown file in .omni/commands/ (this project) or ~/.omni/agent/commands/ (every project): review.md becomes /review, and $ARGUMENTS in it is replaced by what you type after the command.");
@@ -1147,6 +1153,8 @@ export const COMMANDS = [
       } else if (sub === "trust") {
         trustFolder(cwd);
         infoLine(`trusted ${cwd}`);
+        ctx.templates = loadTemplates();
+        refreshAgentCatalog();
       } else if (sub === "untrust") {
         infoLine(untrustFolder(cwd) ? `trust revoked for ${cwd} (takes effect next launch)` : "this folder was not in the trust list");
       } else {
@@ -1488,7 +1496,7 @@ export const COMMANDS = [
     handler: async (ctx, arg) => {
       const opts = parseSearchArgs(arg || "");
       if (!opts.query) {
-        console.log(infoLine("usage: /search <name>[|<other name>…] [--in <folder>] [--files|--dirs] [--all] [--max <n>]"));
+        infoLine("usage: /search <name>[|<other name>…] [--in <folder>] [--files|--dirs] [--all] [--max <n>]");
         console.log(c.dim("  e.g. /search flywire|drosophila    /search *.blend --in D:\\    /search omni --dirs"));
         return;
       }
@@ -1854,7 +1862,7 @@ export function recognizedSlashLength(ctx, line) {
 
 // Every /name in the line that will actually run, as [start, end) spans, so
 // the box colours each command and skill blue and not only the first word.
-// Mirrors parseSlashLine: commands and skills anywhere in the line; a template
+// The same scan as parseSlashLine; a template
 // counts only as the first word.
 export function recognizedSlashRanges(ctx, line) {
   const src = String(line || "");
@@ -1864,12 +1872,7 @@ export function recognizedSlashRanges(ctx, line) {
   if (!tokens.length) return [];
   if (kindOf(tokens[0].t) === "template") return [span(0)];
   if (kindOf(tokens[0].t) === "command" && REST_OF_LINE_COMMANDS.has(tokens[0].t.slice(1).toLowerCase())) return [span(0)];
-  const spans = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const k = kindOf(tokens[i].t);
-    if (k === "command" || k === "skill") spans.push(span(i));
-  }
-  return spans;
+  return scanSlashLine(ctx, src).spans;
 }
 
 // The "/word" being typed at the caret, or null. A "/" counts at the start of
@@ -1890,9 +1893,8 @@ export function slashTokenAt(line, cursor) {
   return { start, end, word, prefix: s.slice(start + 1, cur) };
 }
 
-// Rows for the live "/" menu at the caret. Every "/" token offers commands and
-// skills (and templates when it is the first word), so you can mix several
-// /commands and /skills anywhere in the same prompt.
+// Rows for the live "/" menu at the caret: skills, the commands that run at
+// that place, and templates when it is the first word.
 export function slashMenuRows(ctx, line, cursor) {
   const tok = slashTokenAt(line, cursor);
   if (!tok) return [];
@@ -1900,7 +1902,9 @@ export function slashMenuRows(ctx, line, cursor) {
   const before = String(line || "").slice(0, tok.start);
   const first = !before.trim();
   const taken = new Set(commandNames().map((n) => n.toLowerCase()));
-  const cmds = commandMenu(prefix).map((r) => ({ usage: r.usage, summary: r.summary }));
+  // After text, only the commands that would run there (see RUNS_ANYWHERE).
+  const afterText = scanSlashLine(ctx, before).textSeen;
+  const cmds = commandMenu(prefix).filter((r) => !afterText || RUNS_ANYWHERE.has(r.usage.slice(1).split(" ")[0])).map((r) => ({ usage: r.usage, summary: r.summary }));
   const templates = first
     ? [...(ctx?.templates?.values() || [])]
       .filter((t) => t.command.slice(1).startsWith(prefix) && !taken.has(t.command))
@@ -1955,7 +1959,8 @@ export async function dispatchCommand(ctx, cmdName, arg, parts) {
 //   /review /auto-compact 80 check auth → /auto-compact 80 runs, then /review on text
 //   /auto-compact 80 /yolo fix auth.mjs → both commands run, then one turn on text
 //
-// Commands and skills may appear in any order. Each command takes only its own
+// Commands and skills may appear in any order; after text, only commands that
+// change nothing still run (RUNS_ANYWHERE). Each command takes only its own
 // argument tokens (never swallowing the user's prompt text after a 0-arg or
 // 1-arg command); every recognised /skill is loaded and stripped from the
 // prompt text; other /words (paths like /tmp, unknown names) stay put.
@@ -2017,50 +2022,88 @@ function commandArgTokenCount(canonical, avail) {
   }
 }
 
+// Commands that only show something. They run anywhere in a prompt; the others
+// change something, so they run only at its start, before any text: "explain
+// what /clear does" is a question, not a /clear. Skills load anywhere.
+const RUNS_ANYWHERE = new Set([
+  "help", "status", "history", "cost", "usage", "cwd", "config", "version",
+  "diff", "hooks", "tools", "packages", "image",
+]);
+
+// Multi-line pastes of this session (repl.mjs fills ctx.pastedTexts). Nothing
+// inside one is a command or skill: pasted text is never something you typed.
+function pastedRanges(ctx, src) {
+  const out = [];
+  for (const p of ctx?.pastedTexts || []) {
+    const text = String(p).trim();
+    for (let at = text ? src.indexOf(text) : -1; at !== -1; at = src.indexOf(text, at + text.length)) out.push([at, at + text.length]);
+  }
+  return out;
+}
+export const startsPasted = (ctx, line) => pastedRanges(ctx, String(line || "").trim()).some(([a]) => a === 0);
+
+// Every /command and /skill of the line that runs, and the commands left as
+// text because of where they stand.
+function scanSlashLine(ctx, src) {
+  const tokens = [...src.matchAll(/\S+/g)].map((m) => ({ t: m[0], at: m.index }));
+  const pasted = pastedRanges(ctx, src);
+  const kindOf = ({ t, at }) => (t.length > 1 && t.startsWith("/") && !pasted.some(([a, b]) => at >= a && at < b) ? slashKind(ctx, t) : "unknown");
+  const out = { commands: [], skills: [], removed: [], spans: [], kept: [], firstAtZero: false, textSeen: false };
+  const cut = (at, last) => {
+    let end = last.at + last.t.length;
+    if (src[end] === " ") end++;
+    out.removed.push([at, end]);
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const { t, at } = tok;
+    const kind = kindOf(tok);
+    if (kind === "command") {
+      const canonical = findCommand(t.slice(1))?.name || t.slice(1).toLowerCase();
+      if (out.textSeen && !RUNS_ANYWHERE.has(canonical)) { out.kept.push(t); continue; }
+      if (i === 0) out.firstAtZero = true;
+      const avail = [];
+      for (let j = i + 1; j < tokens.length && kindOf(tokens[j]) === "unknown"; j++) avail.push(tokens[j]);
+      const take = Math.min(avail.length, commandArgTokenCount(canonical, avail));
+      const argTokens = avail.slice(0, take).map((x) => x.t);
+      out.commands.push({ name: t.slice(1), arg: argTokens.join(" "), parts: [t, ...argTokens] });
+      out.spans.push([at, at + t.length]);
+      cut(at, take > 0 ? avail[take - 1] : tok);
+      i += take;
+    } else if (kind === "skill") {
+      if (i === 0) out.firstAtZero = true;
+      const skill = ctx.skillByCommand.get(t);
+      if (skill && !out.skills.includes(skill)) out.skills.push(skill);
+      out.spans.push([at, at + t.length]);
+      cut(at, tok);
+    } else out.textSeen = true;
+  }
+  return out;
+}
+
+// Said when a prompt names a command that was left as text, or "".
+export function keptAsTextNote(ctx, line) {
+  const src = String(line || "").trim();
+  const head = src.split(/\s/)[0];
+  if (head.startsWith("/") && !startsPasted(ctx, src) && (slashKind(ctx, head) === "template" || REST_OF_LINE_COMMANDS.has(head.slice(1).toLowerCase()))) return "";
+  const kept = [...new Set(scanSlashLine(ctx, src).kept)];
+  return kept.length ? `${kept.join(", ")} left as text — a command that changes something runs only at the start of a prompt` : "";
+}
+
 export function parseSlashLine(ctx, line) {
   const src = String(line || "");
   const tokens = [...src.matchAll(/\S+/g)].map((m) => ({ t: m[0], at: m.index }));
   if (!tokens.length) return null;
-  const kindOf = (t) => (t.length > 1 && t.startsWith("/") ? slashKind(ctx, t) : "unknown");
+  const kindOf = (t) => (t.length > 1 && t.startsWith("/") && !startsPasted(ctx, src) ? slashKind(ctx, t) : "unknown");
   // These take the rest of the line as their prompt, slash commands and all:
   // "/loop 5m /inbox" is one /loop, not /loop then /inbox.
   if (kindOf(tokens[0].t) === "command" && REST_OF_LINE_COMMANDS.has(tokens[0].t.slice(1).toLowerCase())) return null;
 
-  const commands = [];
-  const skills = [];
-  const removed = [];
-  let firstAtZero = false;
-
-  for (let i = 0; i < tokens.length; i++) {
-    const { t, at } = tokens[i];
-    const kind = kindOf(t);
-    if (kind === "command") {
-      if (i === 0) firstAtZero = true;
-      const canonical = findCommand(t.slice(1))?.name || t.slice(1).toLowerCase();
-      const avail = [];
-      let j = i + 1;
-      while (j < tokens.length && kindOf(tokens[j].t) === "unknown") avail.push(tokens[j++]);
-      const take = Math.min(avail.length, commandArgTokenCount(canonical, avail));
-      const argTokens = avail.slice(0, take).map((x) => x.t);
-      commands.push({ name: t.slice(1), arg: argTokens.join(" "), parts: [t, ...argTokens] });
-      const endTok = take > 0 ? avail[take - 1] : tokens[i];
-      let end = endTok.at + endTok.t.length;
-      if (src[end] === " ") end++;
-      removed.push([at, end]);
-      i += take;
-    } else if (kind === "skill") {
-      if (i === 0) firstAtZero = true;
-      const skill = ctx.skillByCommand.get(t);
-      if (skill && !skills.includes(skill)) skills.push(skill);
-      let end = at + t.length;
-      if (src[end] === " ") end++;
-      removed.push([at, end]);
-    }
-  }
+  const { commands, skills, removed, firstAtZero } = scanSlashLine(ctx, src);
 
   const n = commands.length + skills.length;
   // One command or skill typed first is handled by the usual single-item path;
-  // one named later in the text ("fix this /compact", "use /python here") or
+  // one named later in the text ("fix this /status", "use /python here") or
   // any combination of 2+ commands/skills runs here.
   if (n === 0 || (n === 1 && firstAtZero)) return null;
 

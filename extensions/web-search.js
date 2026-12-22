@@ -197,12 +197,13 @@ async function ddgInstant(query) {
 
 function decodeEntities(s) {
   return s
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#0?39;|&apos;/g, "'")
-    .replace(/&nbsp;/g, " ");
+    .replace(/&nbsp;/g, " ")
+    // Last: "&amp;lt;" is the text "&lt;", not a "<".
+    .replace(/&amp;/g, "&");
 }
 
 // ---------------------------------------------------------------------------

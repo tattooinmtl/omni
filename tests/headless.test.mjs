@@ -183,6 +183,14 @@ await ok("a bad --output value fails fast", async () => {
 await ok("a prompt template works headless too", async () => {
   fs.mkdirSync(path.join(work, ".omni", "commands"), { recursive: true });
   fs.writeFileSync(path.join(work, ".omni", "commands", "explain.md"), "Explain $1 in one line.");
+  // A project's own templates load only once its folder is trusted; until then
+  // the run says why /explain went out as plain text.
+  mock.push("plain");
+  const before = await omni(["-p", "/explain", "a.txt"]);
+  assert.match(before.stdout + before.stderr, /\/explain is not a command here: this folder's own are not loaded: it is not trusted/);
+  const trust = path.join(home, "folder-trust.json");
+  const real = fs.realpathSync(work);
+  fs.writeFileSync(trust, JSON.stringify({ [process.platform === "win32" ? real.toLowerCase() : real]: { trustedAt: "2026-01-01T00:00:00Z" } }));
   mock.push((body) => `got: ${body.messages.at(-1).content}`);
   const r = await omni(["-p", "/explain", "a.txt", "--output", "json"]);
   assert.equal(r.code, 0, r.stdout + r.stderr.slice(-800));

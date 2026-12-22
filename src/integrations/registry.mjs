@@ -57,7 +57,7 @@ function assertSecureUrl(url, label) {
   } catch {
     throw new Error(`${label}: invalid URL "${url}"`);
   }
-  const isLoopback = ["localhost", "127.0.0.1", "::1"].includes(u.hostname);
+  const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
   if (u.protocol === "http:" && !isLoopback) {
     throw new Error(
       `${label} uses plaintext http:// to a non-local host (${u.hostname}) — refusing. ` +
@@ -74,6 +74,16 @@ function readInstalled() {
   } catch {
     return {};
   }
+}
+
+// For install and uninstall, which write the list back: one that can't be
+// read is refused, not replaced by a list of one.
+function readInstalledStrict() {
+  if (!fs.existsSync(PACKAGES_PATH)) return {};
+  let obj = null;
+  try { obj = JSON.parse(fs.readFileSync(PACKAGES_PATH, "utf8")); } catch { /* refused below */ }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error(`${PACKAGES_PATH} can't be read as JSON: fix it first. Nothing was changed`);
+  return obj;
 }
 
 function writeInstalled(obj) {
@@ -300,6 +310,7 @@ export async function installPackage(name, opts = {}) {
   // Validate before pkg.name is used to build any path (the temp zip filename
   // below) — a compromised registry.json is exactly the threat model here.
   assertSafePackageName(pkg.name, "registry package name");
+  readInstalledStrict();
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "omni-pkg-"));
   try {
@@ -333,7 +344,7 @@ export async function installPackage(name, opts = {}) {
 
     const installedPaths = placePackage(manifest, root);
 
-    const installed = readInstalled();
+    const installed = readInstalledStrict();
     installed[manifest.name] = {
       name: manifest.name,
       type: manifest.type,
@@ -357,9 +368,12 @@ export async function installPackage(name, opts = {}) {
 }
 
 export function uninstallPackage(name) {
-  const installed = readInstalled();
-  const rec = installed[name];
+  const installed = readInstalledStrict();
+  const rec = Object.hasOwn(installed, name) ? installed[name] : null;
   if (!rec) throw new Error(`package "${name}" is not installed`);
+  // packages.json is a plain file: only what an install puts there is removed.
+  const odd = (rec.installedPaths || []).find((p) => !/^(mcpServers\.[^\\/]+|skills\/(?!\.+$)[^\\/]+|extensions\/[^\\/]+\.js)$/.test(p));
+  if (odd !== undefined) throw new Error(`packages.json lists "${odd}" for ${name}, which is not something a package installs: nothing was removed`);
   // Before anything is deleted: the config must be writable to finish the job.
   if ((rec.installedPaths || []).some((p) => /^(mcpServers\.|extensions\/)/.test(p))) readProjectConfigStrict();
 

@@ -26,15 +26,16 @@ const MAP = [
   ["web_extract", "`web_fetch`", false],
   ["vision_analyze", "`read_media_file`", false],
   ["browser_vision", "`browser_screenshot`", false],
-  ["execute_code", "`write_file` a script, then run it with `run_shell`", false],
+  ["execute_code", "`execute_code` here runs JavaScript; for Python, `write_file` a script and run it with `run_shell`", false],
   ["skill_view", "`invoke_skill`", false],
   ["skills_list", "`find_skill`", false],
   ["skill_manage", "`skill_create`", false],
-  ["cronjob", "no tool: tell the user to schedule it with `/schedule`", false],
+  ["cronjob", "`schedule`", false],
 ];
 
-// Hermes tools with no Omni equivalent at all.
-const MISSING = ["image_generate", "text_to_speech", "send_message", "mixture_of_agents"];
+// Hermes tools with no Omni equivalent at all. (image_generate and
+// text_to_speech exist in Omni under the same names.)
+const MISSING = ["send_message", "mixture_of_agents"];
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function uses(body, name, ambiguous) {

@@ -233,6 +233,7 @@ function allCards() {
         try {
           const card = parse(fs.readFileSync(path.join(dir, e.name), "utf8"), e.name.slice(0, -3));
           card.folder = rel;
+          card.file = e.name;
           out.push(card);
         } catch {
           /* unreadable file — skip */
@@ -273,9 +274,14 @@ function atomicWrite(file, content) {
   }
 }
 
+// Where a card read from disk is. Its file can have another name than its id
+// (renamed by hand): writing to <id>.md then left two files with one card.
+function cardPath(card) {
+  return card.file ? path.join(absDir(card.folder || ""), card.file) : cardFile(card.folder || "", card.id);
+}
+
 function writeCard(card) {
-  const file = cardFile(card.folder || "", card.id);
-  atomicWrite(file, serialize(card));
+  atomicWrite(cardPath(card), serialize(card));
 }
 
 // ---- similarity + "did you mean" guards ----------------------------------------
@@ -322,7 +328,9 @@ function similarTitleCards(title, cards) {
     let inter = 0;
     for (const t of target) if (other.has(t)) inter++;
     const containment = inter / Math.min(target.size, other.size);
-    return jaccard(target, other) >= 0.7 || containment >= 0.8;
+    // One shared word is not a match: a card titled "Git" is not every card
+    // with "git" in its title.
+    return jaccard(target, other) >= 0.7 || (inter >= 2 && containment >= 0.8);
   });
 }
 
@@ -576,7 +584,7 @@ const toolImpl = {
     const cleanLinks = validateLinks(links, cards);
     const now = new Date().toISOString();
     const card = {
-      id: newId(title, new Set(cards.map((c) => c.id))),
+      id: newId(title, new Set(cards.flatMap((c) => [c.id, c.file.slice(0, -3)]))),
       title, type,
       tags: normalizeTags(tags),
       language, source,
@@ -677,9 +685,11 @@ const toolImpl = {
     if (!card) throw unknownIdError(id, cards);
     const rel = resolveFolder(folder, { force });
     if (rel === (card.folder || "")) return `Card ${id} is already in ${rel || "knowledge root"}.`;
-    const from = cardFile(card.folder || "", id);
+    const from = cardPath(card);
     const oldFolder = card.folder || "";
     card.folder = rel;
+    card.file = null; // <id>.md in its new folder
+    if (fs.existsSync(cardPath(card))) throw new Error(`${rel || "knowledge root"} already has a file named ${id}.md: rename it first`);
     card.updated = new Date().toISOString();
     writeCard(card);
     fs.rmSync(from, { force: true });
@@ -692,7 +702,7 @@ const toolImpl = {
     const cards = allCards();
     const card = cards.find((c) => c.id === id);
     if (!card) throw unknownIdError(id, cards);
-    fs.rmSync(cardFile(card.folder || "", id), { force: true });
+    fs.rmSync(cardPath(card), { force: true });
     pruneEmptyDirs(card.folder || "");
     reindexAll();
     const backrefs = cards.filter((c) => c.id !== id && (c.links || []).includes(id));

@@ -124,6 +124,9 @@ export function runOpencode({ task, model, agent = "", sessionId = "", cwd = pro
       return;
     }
     const timer = setTimeout(() => { timedOut = true; try { child.kill(); } catch { /* already gone */ } }, timeoutMs);
+    // As text whole characters at a time: one can be split between two chunks.
+    child.stdout?.setEncoding?.("utf8");
+    child.stderr?.setEncoding?.("utf8");
     child.stdout?.on("data", (d) => { stdout += d; });
     child.stderr?.on("data", (d) => { stderr += d; });
     const finish = (code, spawnErr) => {

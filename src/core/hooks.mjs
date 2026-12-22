@@ -229,8 +229,9 @@ export function emitStreamToken(token) {
     if (h.event !== "StreamToken" || h.dead) continue;
     try {
       const r = h.fn({ event: "StreamToken", token });
-      if (r && typeof r.catch === "function") r.catch(() => { h.fails = (h.fails || 0) + 1; if (h.fails >= 10) h.dead = true; });
-      h.fails = 0;
+      // An async hook's outcome comes later: calling it is not yet a success.
+      if (r && typeof r.then === "function") r.then(() => { h.fails = 0; }, () => { h.fails = (h.fails || 0) + 1; if (h.fails >= 10) h.dead = true; });
+      else h.fails = 0;
     } catch {
       h.fails = (h.fails || 0) + 1;
       if (h.fails >= 10) h.dead = true;
@@ -262,6 +263,13 @@ async function runOne(hook, payload) {
 export async function submitPromptHooks(prompt) {
   const r = await runHooks("UserPromptSubmit", { prompt });
   return { ...r, content: r.context ? `${prompt}\n\n${r.context}` : prompt };
+}
+
+// The same for a prompt that loads a skill: the hooks see what was typed, and
+// what they add goes with the skill's task.
+export async function submitSkillHooks(typed, task) {
+  const r = await submitPromptHooks(typed);
+  return { ...r, task: [task, r.context].filter(Boolean).join("\n\n") };
 }
 
 // Run every hook for `event` whose matcher fits `payload.tool` (if any).

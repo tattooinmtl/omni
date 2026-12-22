@@ -32,9 +32,9 @@ import * as llama from "../local/llama.mjs";
 import { detectContextWindow } from "../core/context.mjs";
 import { applySkill, applySkills, resumeSessionInto, resumeTarget, reportMissingKey, reportInsecureEndpoint, evictEphemeralSkillMessages } from "./helpers.mjs";
 import { activeModelBlockedByHealth } from "./models.mjs";
-import { dispatchCommand, slashKind, parseSlashLine, recognizedSlashRanges, skillLoadedLine, slashTokenAt, slashMenuRows, acceptSlashRow } from "./commands.mjs";
+import { dispatchCommand, slashKind, parseSlashLine, startsPasted, keptAsTextNote, recognizedSlashRanges, skillLoadedLine, slashTokenAt, slashMenuRows, acceptSlashRow } from "./commands.mjs";
 import { nextGoalStep } from "./goal.mjs";
-import { submitPromptHooks, runHooks } from "../core/hooks.mjs";
+import { submitPromptHooks, submitSkillHooks, runHooks } from "../core/hooks.mjs";
 import { expandTemplate } from "../core/templates.mjs";
 import { shouldOfferLearning, learnPrompt } from "../core/skill-learn.mjs";
 import { unreadCount } from "../core/scheduler.mjs";
@@ -162,7 +162,7 @@ export function planSendNow(ctx, text) {
     if (late) return { kind: "wait", why: `/${late.name} can't run mid-turn - that prompt runs when the turn ends` };
     return { kind: "message", text: multi.text, skills, commands: multi.commands };
   }
-  if (!t.startsWith("/")) return { kind: "message", text: t, skills: [] };
+  if (!t.startsWith("/") || startsPasted(ctx, t)) return { kind: "message", text: t, skills: [] };
   const head = t.split(/\s+/)[0];
   const kind = slashKind(ctx, head);
   if (kind === "skill") return { kind: "message", text: t.slice(head.length).trim(), skills: [ctx.skillByCommand.get(head)?.command || head] };
@@ -178,7 +178,7 @@ export function isSlashInput(ctx, text) {
   const t = String(text || "").trim();
   if (!t) return false;
   if (parseBtw(t) !== null) return true;
-  if (t.startsWith("/") && slashKind(ctx, t) !== "unknown") return true;
+  if (t.startsWith("/") && !startsPasted(ctx, t) && slashKind(ctx, t) !== "unknown") return true;
   return Boolean(parseSlashLine(ctx, t));
 }
 
@@ -434,7 +434,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
       onData: forward,
       onPaste: (text) => {
         const { inline, stored } = pasteInsertion(text, pasteSeq + 1);
-        if (stored != null) pastes.set(++pasteSeq, stored);
+        if (stored != null) { pastes.set(++pasteSeq, stored); (ctx.pastedTexts ??= new Set()).add(stored); }
         forward(inline);
       },
     });
@@ -833,6 +833,17 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
   }, 10000);
   sweepTimer.unref?.();
 
+  // A prompt that loads one or more skills: the UserPromptSubmit hooks have
+  // their say first, then the same checks as any other prompt.
+  async function runSkills(skills, typed, task) {
+    const hooked = await submitSkillHooks(typed, task);
+    for (const err of hooked.errors) warnLine(`hook ${err}`);
+    if (hooked.denied) { warnLine(`prompt blocked by hook ${hooked.by}: ${hooked.reason}`); return; }
+    for (const skill of skills) infoLine(skillLoadedLine(skill));
+    await applySkills(skills, hooked.task, ctx.messages, ctx.session, { contextMode: ctx.contextMode });
+    if (!reportMissingKey(ctx.model) && !activeModelBlockedByHealth(ctx)) await runAgentTurns();
+  }
+
   // Run one agent turn, then keep going while goal mode queues continuations.
   async function runAgentTurns() {
     // Plain mode: readline would echo keystrokes into the streaming output, so
@@ -970,6 +981,8 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
     // commands run in order, then skills (if any) load, and any remaining
     // prompt text goes to the agent for one turn.
     const multi = parseSlashLine(ctx, commandLine);
+    const kept = keptAsTextNote(ctx, commandLine);
+    if (kept) infoLine(kept);
     if (multi) {
       for (const cmd of multi.commands) {
         infoLine(`▸ /${cmd.name}${cmd.arg ? " " + cmd.arg : ""}`);
@@ -984,9 +997,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
         }
       }
       if (multi.skills.length) {
-        for (const skill of multi.skills) infoLine(skillLoadedLine(skill));
-        await applySkills(multi.skills, multi.text, ctx.messages, ctx.session, { contextMode: ctx.contextMode });
-        if (!reportMissingKey(ctx.model) && !activeModelBlockedByHealth(ctx)) await runAgentTurns();
+        await runSkills(multi.skills, commandLine, multi.text);
         return showPrompt();
       }
       if (!multi.text) return showPrompt();
@@ -994,13 +1005,14 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
     } else {
       // A prompt template expands into the text it stands for and then goes to
       // the agent exactly like something you typed (hooks, plan mode, router).
-      const kind = commandLine.startsWith("/") ? slashKind(ctx, commandLine) : "text";
+      const slash = commandLine.startsWith("/") && !startsPasted(ctx, commandLine);
+      const kind = slash ? slashKind(ctx, commandLine) : "text";
       if (kind === "template") {
         const head = commandLine.split(/\s+/)[0];
         const template = ctx.templates.get(head.toLowerCase());
         agentText = expandTemplate(template, commandLine.slice(head.length));
         infoLine(`▸ template ${template.command} (${template.scope})`);
-      } else if (commandLine.startsWith("/")) {
+      } else if (slash) {
         const parts = commandLine.split(/\s+/);
         const cmdName = parts[0].slice(1);
         const arg = parts.slice(1).join(" ");
@@ -1009,9 +1021,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
         // wins (slashKind), so /omnibots hits the launcher, not the model.
         if (slashKind(ctx, commandLine) === "skill") {
           const skill = ctx.skillByCommand.get(parts[0]);
-          infoLine(skillLoadedLine(skill));
-          await applySkill(skill, arg, ctx.messages, ctx.session, { contextMode: ctx.contextMode });
-          await runAgentTurns();
+          await runSkills([skill], commandLine, arg);
           return showPrompt();
         }
 

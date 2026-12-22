@@ -63,11 +63,14 @@ await ok("status says who is logged in and which repository this folder is, neve
   assert.equal(calls()[0].prompt, "1", "gh never stops to prompt");
 });
 
+// What others wrote on GitHub comes back marked as outside content.
+const unfence = (s) => { const m = /^\[untrusted content from github\.com begins[^\n]*\]\n([\s\S]*)\n\[untrusted content from github\.com ends\]$/.exec(s); assert.ok(m, `not fenced: ${s}`); return m[1]; };
+
 await ok("reads run without asking: PRs, a PR with its checks, runs, an empty issue list", async () => {
-  assert.match(await tool({ action: "pr_list" }, {}), /^#7 Add logo \(logo\) by octo https:\/\/github\.com\/octo\/site\/pull\/7$/);
+  assert.match(unfence(await tool({ action: "pr_list" }, {})), /^#7 Add logo \(logo\) by octo https:\/\/github\.com\/octo\/site\/pull\/7$/);
   assert.match(await tool({ action: "pr_view", number: 7 }, {}), /#7 Add logo \[OPEN\] logo → main u\nmergeable: MERGEABLE · review: none\nchecks: test: SUCCESS\n\nthe body/);
-  assert.match(await tool({ action: "run_list", repo: "octo/site" }, {}), /^test: CI \(main\) completed\/success r$/);
-  assert.equal(await tool({ action: "issue_list" }, {}), "(none)");
+  assert.match(unfence(await tool({ action: "run_list", repo: "octo/site" }, {})), /^test: CI \(main\) completed\/success r$/);
+  assert.equal(unfence(await tool({ action: "issue_list" }, {})), "(none)");
   for (const a of ["status", "pr_list", "pr_view", "issue_list", "issue_view", "repo_view", "repo_list", "run_list"]) assert.equal(planModeAllows("github", { action: a }), true, a);
   for (const a of ["repo_create", "pr_create", "pr_merge", "issue_create", "pr_comment", "issue_comment"]) assert.equal(planModeAllows("github", { action: a }), false, a);
 });

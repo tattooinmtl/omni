@@ -29,6 +29,9 @@ export function parseInterval(text) {
 }
 
 export function fmtInterval(ms) {
+  // Under 5 minutes the seconds count: 90 s is not "2 min".
+  const secs = Math.round(ms / 1000);
+  if (secs < 300 && secs % 60) return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m${secs % 60}s`;
   const m = Math.round(ms / 60_000);
   if (m < 60) return `${m} min`;
   return m % 60 ? `${Math.floor(m / 60)}h${m % 60}m` : `${m / 60}h`;

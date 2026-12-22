@@ -15,8 +15,19 @@ import { HOME } from "../core/config.mjs";
 const IGNORE_DIRS = new Set([
   "node_modules", ".git", ".svn", ".hg", "dist", "build", "out", "target",
   "coverage", ".next", ".nuxt", ".cache", ".idea", ".vscode", "__pycache__",
-  ".venv", "venv", "env", "vendor", "bin", "obj", "agent", "site", ".claude",
+  ".venv", "venv", "vendor", "obj", ".claude",
 ]);
+
+// Names that are build output or private data in some projects and plain
+// source in others: left out only when what is in or beside them says so.
+// `site` counts as a built site at the project's root only.
+function isGenerated(dir, name, siblings, root) {
+  const inside = (f) => fs.existsSync(path.join(dir, name, f));
+  if (name === "env") return inside("pyvenv.cfg");
+  if (name === "bin") return siblings.some((e) => /^obj$|\.(cs|vb|fs|vcx)proj$/i.test(e.name));
+  if (name === "agent") return inside("settings.json") || inside("sessions"); // Omni's own home
+  return name === "site" && dir === root;
+}
 
 const TEXT_EXTS = new Set([
   ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".json", ".md", ".markdown",
@@ -50,14 +61,14 @@ function indexFile() {
 // keeping the original token too so exact identifier queries still rank high.
 export function tokenize(text) {
   const out = [];
-  const raw = String(text).split(/[^A-Za-z0-9_]+/);
+  const raw = String(text).normalize("NFC").split(/[^\p{L}\p{M}\p{N}_]+/u);
   for (const tok of raw) {
     if (!tok) continue;
     const lower = tok.toLowerCase();
     if (lower.length >= 2) out.push(lower);
     const parts = tok
-      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+      .replace(/([\p{Ll}0-9])(\p{Lu})/gu, "$1 $2")
+      .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, "$1 $2")
       .split(/[_\s]+/);
     if (parts.length > 1) {
       for (const p of parts) {
@@ -89,7 +100,8 @@ function* walkFiles(root) {
       if (isHidden) continue;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
-        if (!IGNORE_DIRS.has(e.name.toLowerCase())) stack.push(full);
+        const name = e.name.toLowerCase();
+        if (!IGNORE_DIRS.has(name) && !isGenerated(dir, name, entries, root)) stack.push(full);
       } else if (e.isFile() && isTextFile(e.name)) {
         yield full;
       }
@@ -110,6 +122,9 @@ function chunkFile(relPath, content) {
   return chunks;
 }
 
+// 2: words with accents are kept whole. An older index is built again.
+const INDEX_VERSION = 2;
+
 // In-memory copy of the loaded/built index for the current cwd.
 let _index = null;
 
@@ -125,7 +140,7 @@ function loadIndex() {
   if (_index && _index.root === process.cwd()) return _index;
   try {
     const idx = JSON.parse(fs.readFileSync(indexFile(), "utf8"));
-    if (idx && idx.version === 1 && idx.root === process.cwd()) {
+    if (idx && idx.version === INDEX_VERSION && idx.root === process.cwd()) {
       _index = idx;
       return idx;
     }
@@ -190,7 +205,7 @@ export function buildIndex() {
   }
 
   const idx = {
-    version: 1,
+    version: INDEX_VERSION,
     root,
     builtAt: new Date().toISOString(),
     files,

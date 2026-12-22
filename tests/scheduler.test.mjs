@@ -71,7 +71,7 @@ let jobId;
 await ok("addJob stores the job with its folder and options", () => {
   const { job, registration } = S.addJob("weekdays 09:00 --mode plan --agent reviewer review yesterday's commits");
   jobId = job.id;
-  assert.match(job.id, /^job-[0-9a-z]{4}$/);
+  assert.match(job.id, /^job-[0-9a-f]{10}$/);
   assert.equal(job.prompt, "review yesterday's commits");
   assert.equal(job.mode, "plan");
   assert.equal(job.agent, "reviewer");

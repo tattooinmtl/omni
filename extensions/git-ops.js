@@ -5,15 +5,31 @@
 // GitLab, Bitbucket, etc.
 // Contract: export default { name, tools: [...OpenAI schemas], impl: { name: fn } }
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { resolveContained } from "./file-tools.js";
+import { killTree } from "../src/core/kill-tree.mjs";
 
 const MAX_OUTPUT = 30000;
 function clip(s) {
   s = String(s ?? "");
-  return s.length > MAX_OUTPUT ? s.slice(0, MAX_OUTPUT) + "\n…[truncated]" : s;
+  if (s.length <= MAX_OUTPUT) return s;
+  // Git says how it went at the end: cut the middle.
+  const head = Math.floor(MAX_OUTPUT / 3);
+  return `${s.slice(0, head)}\n…[${s.length - MAX_OUTPUT} characters left out]…\n${s.slice(head - MAX_OUTPUT)}`;
 }
+
+const gitEnv = () => ({
+  ...process.env,
+  // Prevent git from opening a credential popup / hanging for a
+  // password prompt when credentials are missing — surface the error
+  // immediately instead.
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_ASKPASS: "echo",
+  // Nobody can use an editor here: take the message git proposes
+  // (rebase --continue, a merge without -m).
+  GIT_EDITOR: "true",
+});
 
 // Safe passthrough for git commands that legitimately need network access or
 // branch management. We don't block anything here (the user runs Omni locally)
@@ -25,22 +41,53 @@ function runGit(args, cwd = process.cwd(), timeout = 120000) {
     encoding: "utf8",
     maxBuffer: 1024 * 1024 * 16,
     timeout,
-    env: {
-      ...process.env,
-      // Prevent git from opening a credential popup / hanging for a
-      // password prompt when credentials are missing — surface the error
-      // immediately instead.
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_ASKPASS: "echo",
-      // Nobody can use an editor here: take the message git proposes
-      // (rebase --continue, a merge without -m).
-      GIT_EDITOR: "true",
-    },
+    env: gitEnv(),
   });
   if (r.error) throw new Error(`git unavailable: ${r.error.message}`);
   const out = [r.stdout, r.stderr].filter(Boolean).join("\n").trim();
   if (r.status !== 0) throw new Error(out || `git exited with code ${r.status}`);
   return clip(out);
+}
+
+// The same for commands that talk to a remote: these can take minutes, so
+// they don't hold up Omni, and Esc (ctx.signal) stops them.
+function runGitAsync(args, { signal = null, timeout = 120000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", args, { cwd: process.cwd(), env: gitEnv(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+    let out = "", err = "", stopped = "";
+    child.stdout.setEncoding("utf8").on("data", (d) => { out += d; });
+    child.stderr.setEncoding("utf8").on("data", (d) => { err += d; });
+    const stop = (why) => { stopped = why; killTree(child); };
+    const timer = setTimeout(() => stop(`stopped after ${Math.round(timeout / 1000)}s`), timeout);
+    const onAbort = () => stop("stopped by the user");
+    if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
+    const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); };
+    child.on("error", (e) => { done(); reject(new Error(`git unavailable: ${e.message}`)); });
+    child.on("close", (code) => {
+      done();
+      const text = [out, err].filter(Boolean).join("\n").trim();
+      if (stopped) reject(new Error(`git ${args[0]} ${stopped}${text ? `\n${clip(text)}` : ""}`));
+      else if (code !== 0) reject(new Error(clip(text) || `git exited with code ${code}`));
+      else resolve(clip(text));
+    });
+  });
+}
+
+// The remote a command without one means: what this branch is set up to use,
+// else origin.
+function defaultRemote({ push = false } = {}) {
+  const get = (...a) => { try { return runGit(a).trim(); } catch { return ""; } };
+  const branch = get("symbolic-ref", "--short", "-q", "HEAD");
+  return (push && ((branch && get("config", `branch.${branch}.pushRemote`)) || get("config", "remote.pushDefault")))
+    || (branch && get("config", `branch.${branch}.remote`)) || "origin";
+}
+
+// A remote's address may be a URL or a folder, not an option and not a
+// "helper::" transport, which runs a program on the next fetch.
+export function assertRemoteUrl(url) {
+  if (!url || typeof url !== "string") throw new Error("url is required");
+  if (url.startsWith("-") || /[\0\n\r]/.test(url)) throw new Error(`not a usable remote url: ${JSON.stringify(url)}`);
+  if (/^[A-Za-z0-9][A-Za-z0-9+.-]*::/.test(url)) throw new Error(`remote url "${url}" uses a git transport helper, which runs a program: refused`);
 }
 
 // Validate that a branch/remote/tag name doesn't look like a git option.
@@ -83,7 +130,7 @@ export default {
         parameters: {
           type: "object",
           properties: {
-            remote:      { type: "string",  description: "Remote name, default 'origin'" },
+            remote:      { type: "string",  description: "Remote name, default the one this branch pushes to, else 'origin'" },
             branch:      { type: "string",  description: "Branch to push, default current branch" },
             force:       { type: "boolean", description: "Force-push with --force-with-lease (safer than --force)" },
             set_upstream:{ type: "boolean", description: "Set upstream tracking for a new branch (-u / --set-upstream)" },
@@ -102,7 +149,7 @@ export default {
         parameters: {
           type: "object",
           properties: {
-            remote:  { type: "string",  description: "Remote name, default 'origin'" },
+            remote:  { type: "string",  description: "Remote name, default the one this branch tracks, else 'origin'" },
             branch:  { type: "string",  description: "Remote branch, default current tracking branch" },
             rebase:  { type: "boolean", description: "Rebase instead of merge (--rebase)" },
             ff_only: { type: "boolean", description: "Refuse to merge if fast-forward is not possible (--ff-only)" },
@@ -194,7 +241,7 @@ export default {
         description:
           "Switch to an existing branch or create a new one. " +
           "Wraps `git checkout`. Use create=true to make a new branch (-b). " +
-          "Pass path to restore a file to HEAD (git checkout -- <file>).",
+          "Pass path to restore a file to its last committed version, staged changes included (git checkout HEAD -- <file>).",
         parameters: {
           type: "object",
           properties: {
@@ -322,7 +369,8 @@ export default {
 
   impl: {
     // ── Remote operations ─────────────────────────────────────────────
-    git_push({ remote = "origin", branch, force = false, set_upstream = false, tags = false } = {}) {
+    git_push({ remote, branch, force = false, set_upstream = false, tags = false } = {}, ctx = null) {
+      remote ||= defaultRemote({ push: true });
       if (remote) assertSafeName(remote, "remote");
       if (branch) assertSafeName(branch, "branch");
       const args = ["push"];
@@ -331,11 +379,11 @@ export default {
       if (tags) args.push("--tags");
       if (remote) args.push(remote);
       if (branch) args.push(branch);
-      const out = runGit(args);
-      return out || "Push complete (no output from git)";
+      return runGitAsync(args, ctx || {}).then((out) => out || "Push complete (no output from git)");
     },
 
-    git_pull({ remote = "origin", branch, rebase = false, ff_only = false } = {}) {
+    git_pull({ remote, branch, rebase = false, ff_only = false } = {}, ctx = null) {
+      remote ||= defaultRemote();
       if (remote) assertSafeName(remote, "remote");
       if (branch) assertSafeName(branch, "branch");
       const args = ["pull"];
@@ -343,22 +391,20 @@ export default {
       if (ff_only) args.push("--ff-only");
       if (remote) args.push(remote);
       if (branch) args.push(branch);
-      const out = runGit(args);
-      return out || "Pull complete (already up to date)";
+      return runGitAsync(args, ctx || {}).then((out) => out || "Pull complete (already up to date)");
     },
 
-    git_fetch({ remote, prune = false, tags = false } = {}) {
+    git_fetch({ remote, prune = false, tags = false } = {}, ctx = null) {
       if (remote) assertSafeName(remote, "remote");
       const args = ["fetch"];
       if (prune) args.push("--prune");
       if (tags) args.push("--tags");
       if (remote) args.push(remote);
       else args.push("--all");
-      const out = runGit(args);
-      return out || "Fetch complete (nothing new)";
+      return runGitAsync(args, ctx || {}).then((out) => out || "Fetch complete (nothing new)");
     },
 
-    git_clone({ url, dest, branch, depth } = {}) {
+    git_clone({ url, dest, branch, depth } = {}, ctx = null) {
       assertCloneUrl(url);
       const args = ["clone"];
       if (branch) { assertSafeName(branch, "branch"); args.push("-b", branch); }
@@ -372,8 +418,8 @@ export default {
         // to create directories anywhere on disk.
         args.push(resolveContained(dest));
       }
-      const out = runGit(args, process.cwd(), 300000); // 5 min for large repos
-      return out || `Cloned ${url}`;
+      // 5 min for large repos
+      return runGitAsync(args, { signal: ctx?.signal, timeout: 300000 }).then((out) => out || `Cloned ${url}`);
     },
 
     git_remote({ action = "list", name, url, new_name } = {}) {
@@ -382,7 +428,7 @@ export default {
       }
       assertSafeName(name, "name");
       if (action === "add") {
-        if (!url) throw new Error("url is required for add");
+        assertRemoteUrl(url);
         return runGit(["remote", "add", name, url]);
       }
       if (action === "remove") return runGit(["remote", "remove", name]);
@@ -392,7 +438,7 @@ export default {
         return runGit(["remote", "rename", name, new_name]);
       }
       if (action === "set_url") {
-        if (!url) throw new Error("url is required for set_url");
+        assertRemoteUrl(url);
         return runGit(["remote", "set-url", name, url]);
       }
       throw new Error(`Unknown action "${action}". Valid: list, add, remove, rename, set_url`);
@@ -426,7 +472,7 @@ export default {
       if (p) {
         // File restore mode
         assertSafeName(p, "path");
-        return runGit(["checkout", "--", p]);
+        return runGit(["checkout", "HEAD", "--", p]);
       }
       if (!target) throw new Error("target is required");
       assertSafeName(target, "target");

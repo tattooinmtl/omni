@@ -164,6 +164,21 @@ try {
     r => r.startsWith("ERROR: process not found: P999")
   );
 
+  // A process that has printed more than its log keeps still shows what an
+  // input brings.
+  const loud = await runTool("start_process", {
+    name: "loud",
+    command: "node -e \"process.stdout.write('x'.repeat(400000)); process.stdin.on('data', d => console.log('got:' + String(d).trim()))\"",
+  });
+  const loudId = String(loud).match(/started (P\d+)/)?.[1];
+  for (let i = 0; i < 60 && String(await runTool("process_status", { id: loudId, logs: true })).length < 10000; i++) await sleep(200);
+  await sleep(500);
+  await assert("process_input shows the answer when the log is full",
+    String(await runTool("process_input", { id: loudId, input: "hello" })),
+    r => r.trim() === "got:hello"
+  );
+  await runTool("stop_process", { id: loudId });
+
   const started = await runTool("start_process", {
     name: "stdin-echo",
     command: "node -e \"process.stdin.on('data', d => console.log('got:' + String(d).trim()))\"",

@@ -17,7 +17,8 @@
 // server, with a personal access token.)
 
 import { spawn } from "node:child_process";
-import path from "node:path";
+import { resolveContained } from "./file-tools.js";
+import { fenceUntrusted } from "../src/core/untrusted.mjs";
 
 export const READ_ACTIONS = new Set(["status", "repo_view", "repo_list", "pr_list", "pr_view", "issue_list", "issue_view", "run_list"]);
 export const WRITE_ACTIONS = new Set(["repo_create", "pr_create", "pr_comment", "pr_merge", "issue_create", "issue_comment"]);
@@ -67,6 +68,18 @@ function check(re, value, what) {
   return String(value);
 }
 
+// How many commits this folder's branch has that its remote branch doesn't.
+// null: no remote branch, no git, or not a repository (gh says what is wrong).
+function unpushed() {
+  return new Promise((resolve) => {
+    let out = "";
+    const child = spawn("git", ["rev-list", "--count", "@{u}..HEAD"], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"], timeout: 15_000 });
+    child.stdout.on("data", (d) => { out += d; });
+    child.on("error", () => resolve(null));
+    child.on("close", (code) => resolve(code === 0 ? Number(out.trim()) : null));
+  });
+}
+
 async function approve(ctx, summary) {
   if (typeof ctx?.confirmTool !== "function") throw new Error("this changes GitHub and needs the user's OK, and there is no one to ask in this run");
   const a = String((await ctx.confirmTool("github", summary)) || "").trim().toLowerCase();
@@ -80,7 +93,8 @@ export async function githubAction(args = {}, ctx = {}) {
   const action = String(args.action || "status");
   const repo = check(REPO, args.repo, "repo");
   const R = repo ? ["--repo", repo] : [];
-  const num = args.number != null ? String(Math.trunc(Number(args.number))) : null;
+  const num = args.number != null ? String(args.number).trim().replace(/^#/, "") : null;
+  if (num !== null && !/^[1-9]\d{0,9}$/.test(num)) throw new Error(`number "${args.number}" isn't a PR or issue number`);
   if (WRITE_ACTIONS.has(action) && ctx.sessionKind && ctx.sessionKind !== "main") throw new Error("only the main conversation can change GitHub");
 
   switch (action) {
@@ -144,7 +158,7 @@ export async function githubAction(args = {}, ctx = {}) {
       if (args.homepage) flags.push("--homepage", String(args.homepage));
       let where = "";
       if (args.source !== false && String(args.source) !== "false") {
-        const src = path.resolve(String(args.source || "."));
+        const src = resolveContained(String(args.source && args.source !== true ? args.source : "."));
         const isRepo = (await gh(["repo", "view", "--json", "name"], { cwd: src })).code === 0;
         if (isRepo) throw new Error(`${src} already has a GitHub repository as its remote (github action repo_view shows it)`);
         flags.push("--source", src, "--remote", "origin");
@@ -164,6 +178,8 @@ export async function githubAction(args = {}, ctx = {}) {
       if (base) flags.push("--base", base);
       if (head) flags.push("--head", head);
       if (args.draft) flags.push("--draft");
+      const ahead = repo || head ? null : await unpushed();
+      if (ahead) throw new Error(`this branch has ${ahead} commit(s) that are not on GitHub yet: push first (git_push), or the pull request leaves them out`);
       await approve(ctx, `open a ${args.draft ? "draft " : ""}pull request${repo ? ` on ${repo}` : ""}${head ? ` from ${head}` : ""}${base ? ` into ${base}` : ""}: "${clip(title, 100)}"`);
       const r = await run(flags, { input: String(args.body || "") });
       return r.ok ? `Opened ${r.text.split(/\r?\n/).pop()}` : r.text;
@@ -201,7 +217,12 @@ export async function githubAction(args = {}, ctx = {}) {
 }
 
 async function githubTool(args, ctx) {
-  try { return await githubAction(args, ctx); }
+  try {
+    const out = await githubAction(args, ctx);
+    const action = String(args?.action || "status");
+    // Titles, bodies and comments are written by whoever posted them.
+    return READ_ACTIONS.has(action) && action !== "status" && !out.startsWith("github error:") ? fenceUntrusted(out, "github.com") : out;
+  }
   catch (e) { return `github error: ${e.message}`; }
 }
 

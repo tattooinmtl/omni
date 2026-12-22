@@ -7,6 +7,7 @@
 // Wire format: JSON-RPC 2.0 framed with Content-Length headers (LSP spec).
 
 import fs from "node:fs";
+import { killTree } from "../core/kill-tree.mjs";
 import path from "node:path";
 import { isUtf8 } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
@@ -60,6 +61,12 @@ const LANGUAGES = [
     install: "dotnet tool install -g csharp-ls",
   },
 ];
+
+// The protocol's name for a file's language, where it isn't its server's.
+const DOC_LANGUAGE = {
+  ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript",
+  ".jsx": "javascriptreact", ".tsx": "typescriptreact",
+};
 
 export function languageFor(filePath) {
   const ext = path.extname(String(filePath)).toLowerCase();
@@ -245,7 +252,7 @@ class LspClient {
     this.notify("textDocument/didOpen", {
       textDocument: {
         uri,
-        languageId: this.lang.id,
+        languageId: DOC_LANGUAGE[path.extname(absPath).toLowerCase()] || this.lang.id,
         version: 1,
         text: fs.readFileSync(absPath, "utf8"),
       },
@@ -286,15 +293,24 @@ class LspClient {
       proc.stdin.write(encodeMessage({ jsonrpc: "2.0", id: this.nextId++, method: "shutdown" }));
       proc.stdin.write(encodeMessage({ jsonrpc: "2.0", method: "exit" }));
     } catch { /* already gone */ }
-    setTimeout(() => { try { proc.kill(); } catch { /* done */ } }, 500).unref?.();
+    // On Windows proc is the shell; the server is its child.
+    setTimeout(() => killTree(proc, { signal: "SIGTERM" }), 500).unref?.();
   }
 }
 
 const clients = new Map(); // lang.id -> LspClient
+const starting = new Map(); // lang.id -> Promise<LspClient>
 
-async function getClient(lang) {
+// Two calls at once share one start: each used to start a server of its own,
+// and the first one was then forgotten, still running.
+function getClient(lang) {
   const existing = clients.get(lang.id);
-  if (existing?.proc) return existing;
+  if (existing?.proc) return Promise.resolve(existing);
+  if (!starting.has(lang.id)) starting.set(lang.id, startClient(lang).finally(() => starting.delete(lang.id)));
+  return starting.get(lang.id);
+}
+
+async function startClient(lang) {
   const failures = [];
   for (const command of serverCandidatesFor(lang)) {
     const client = new LspClient(lang, command);

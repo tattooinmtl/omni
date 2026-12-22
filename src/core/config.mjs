@@ -652,7 +652,7 @@ const KNOWN_VISION_MODEL_IDS = [
   /^gpt-4\.1(-mini|-nano)?$/i,
   /^gpt-4o(-mini)?$/i,
   /^o4-mini$/i,
-  /^o3(-mini)?$/i,
+  /^o3$/i,
 ];
 
 function stampKnownVisionModels(settings) {
@@ -1204,7 +1204,7 @@ export function resolveModel(settings, modelKey) {
     // The known-provider check sits ABOVE the settings-level value because
     // a user's saved settings.json typically has `maxToolIterations: 30`
     // seeded by loadSettings from DEFAULT_SETTINGS — that's a default, not
-    // a deliberate override, so the name-based cap (500 for minimax) has
+    // a deliberate override, so the name-based cap (200 for minimax) has
     // to take precedence. A user who actually wants a different cap for
     // a specific model sets it on that model's entry (top of the chain).
     maxToolIterations: m.maxToolIterations
@@ -1223,7 +1223,7 @@ export function resolveModel(settings, modelKey) {
 //
 // Per-provider rate limits (as confirmed against the live APIs/docs):
 //   minimax      200 per prompt (then toolLimitPause waits and resumes)
-//   xai          no binding request limit even at Tier 0 (≥37 RPS, no daily
+//   xai, grok    no binding request limit even at Tier 0 (≥37 RPS, no daily
 //                cap — docs.x.ai/docs/rate-limits); 200 is a runaway-cost
 //                guard, not 429 avoidance
 //   kimi/moonshot 100 RPM at Tier1 ($10 recharge, the realistic agent floor),
@@ -1242,7 +1242,7 @@ function knownProviderMaxIterations(providerName) {
   if (!providerName) return null;
   const n = String(providerName).toLowerCase();
   if (n.includes("minimax")) return MINIMAX_MAX_TOOL_ITERATIONS;
-  if (n.includes("xai")) return 200;
+  if (n.includes("xai") || n.includes("grok")) return 200;
   if (n.includes("kimi") || n.includes("moonshot")) return 100;
   if (n.includes("nvidia")) return 40;
   if (n.includes("agnes")) return 30;
@@ -1323,9 +1323,50 @@ function cwdSlug(cwd = process.cwd()) {
   );
 }
 
+// Two folders can spell the same slug (C:\a\b and C:\a-b). The first one in
+// keeps it; the other gets a short hash of its path added, so each has its own
+// sessions. A folder both already used before this stays shared.
+const sessionSlugs = new Map();
+function sessionSlug(cwd = process.cwd()) {
+  const same = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const me = same(cwd);
+  if (sessionSlugs.has(me)) return sessionSlugs.get(me);
+  const slug = cwdSlug(cwd);
+  const own = slug.replace(/--$/, "") + "-" + crypto.createHash("sha1").update(me).digest("hex").slice(0, 7) + "--";
+  let pick = slug;
+  if (fs.existsSync(path.join(SESSIONS_DIR, own))) pick = own;
+  else {
+    let others = 0, mine = false;
+    let files = [];
+    try { files = fs.readdirSync(path.join(SESSIONS_DIR, slug)).filter((f) => f.endsWith(".jsonl")); } catch { /* new here */ }
+    for (const f of files) {
+      const from = sessionCwd(path.join(SESSIONS_DIR, slug, f));
+      if (!from) continue;
+      if (same(from) === me) { mine = true; break; }
+      others++;
+    }
+    if (others && !mine) pick = own;
+  }
+  // Until there is a session of ours in it, the answer can still change.
+  if (fs.existsSync(path.join(SESSIONS_DIR, pick))) sessionSlugs.set(me, pick);
+  return pick;
+}
+
+// The folder a session log was started in: on its first line.
+function sessionCwd(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, "r");
+    const buf = Buffer.alloc(4096);
+    const line = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0)).toString("utf8").split("\n")[0];
+    return JSON.parse(line).cwd || null;
+  } catch { return null; }
+  finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
+}
+
 // Folder holding the session logs for `cwd`.
 export function projectSessionsDir(cwd = process.cwd()) {
-  return path.join(SESSIONS_DIR, cwdSlug(cwd));
+  return path.join(SESSIONS_DIR, sessionSlug(cwd));
 }
 
 export function readSessionRecords(file) {
@@ -1530,7 +1571,7 @@ export class Session {
   constructor({ kind = "main", parent = null } = {}) {
     this._parent = parent;
     ensureHome();
-    const dir = path.join(SESSIONS_DIR, cwdSlug());
+    const dir = projectSessionsDir();
     fs.mkdirSync(dir, { recursive: true });
     // Two sessions started in the same millisecond (parallel sub-agents)
     // would share one log and one session code; take the next free one.
@@ -1549,7 +1590,7 @@ export class Session {
     // the CLI, so wrap and swallow.
     try {
       const sessionId = "session-" + path.basename(this.file, ".jsonl");
-      const projectId = "project-" + cwdSlug();
+      const projectId = "project-" + path.basename(dir);
       publishActivity({
         kind: "live_node", op: "add", nodeId: projectId, parent: "sys-sessions",
         label: path.basename(process.cwd()) || process.cwd(),
@@ -1570,7 +1611,7 @@ export class Session {
     recordSession({
       id: "session-" + path.basename(this.file, ".jsonl"),
       code: this.code, file: this.file, kind, cwd: process.cwd(),
-      projectId: "project-" + cwdSlug(), projectLabel: path.basename(process.cwd()) || process.cwd(),
+      projectId: "project-" + path.basename(dir), projectLabel: path.basename(process.cwd()) || process.cwd(),
     });
   }
 

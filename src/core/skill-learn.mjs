@@ -123,6 +123,8 @@ export function recordSkillUse(name, { home = HOME, now = new Date() } = {}) {
 }
 
 export function forgetLearnedSkill(name, { home = HOME } = {}) {
+  // A folder directly under the learned skills, never a path out of there.
+  if (!name || name !== path.basename(name) || /^\.+$/.test(name)) return false;
   const dir = path.join(learnedDir(home), name);
   if (!fs.existsSync(path.join(dir, "SKILL.md"))) return false;
   fs.rmSync(dir, { recursive: true, force: true });

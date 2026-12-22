@@ -43,6 +43,7 @@ fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({
 }));
 
 const ag = await import(u("src/core/agents.mjs"));
+const { trustFolder } = await import(u("src/core/workspace.mjs"));
 const { runTool, tools, refreshAgentCatalog } = await import(u("src/tools/index.mjs"));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -68,6 +69,9 @@ fs.mkdirSync(path.join(home, "agents"), { recursive: true });
 fs.writeFileSync(path.join(home, "agents", "mine.md"), "---\ndescription: Personal helper\n---\nHelp me.");
 
 await ok("loads built-in, personal and project agents; project overrides built-in", () => {
+  assert.equal(ag.loadAgents({ cwd: proj, home }).get("reviewer").scope, "built-in", "a folder that isn't trusted brings no agents");
+  assert.ok(!ag.loadAgents({ cwd: proj, home }).has("docs-writer"));
+  trustFolder(proj);
   const agents = ag.loadAgents({ cwd: proj, home });
   assert.deepEqual([...agents.keys()].sort(), ["docs-writer", "explorer", "mine", "reviewer", "tester"]);
   assert.equal(agents.get("reviewer").scope, "project");
@@ -259,6 +263,21 @@ await ok("stopping a worktree agent keeps what it had written; a later agent nev
   mock.push("VERDICT: BLOCKERS");
   assert.match(await runTool("merge_agent", { id: id2 }), /^NOT merged/);
   assert.match(git("show", `${/branch (omni\/agent-\S+)/.exec(await runTool("merge_agent", { id: id2, action: "discard" }))[1]}:late.txt`).stderr, /./, "discard still discards");
+});
+
+await ok("a trusted project's own agent also runs in its own worktree", async () => {
+  if (!hasGit) return console.log("    (skipped: git not installed)");
+  process.chdir(repo);
+  fs.mkdirSync(path.join(repo, ".omni", "agents"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".omni", "agents", "poet.md"), "---\ndescription: Writes poems\n---\nWrite a poem.");
+  git("add", "-A"); git("commit", "-q", "-m", "poet");
+  await assert.rejects(runTool("spawn_agent", { prompt: "a poem", agent: "poet", isolation: "worktree" }), /no agent named "poet"/);
+  trustFolder(repo);
+  mock.clear();
+  mock.push("Roses are red.");
+  const out = await runTool("spawn_agent", { prompt: "a poem", agent: "poet", isolation: "worktree" });
+  const status = await waitDone(/spawned (A\d+)/.exec(out)[1]);
+  assert.match(status, /Roses are red/, status);
 });
 
 await ok("merge_agent refuses a shared (non-worktree) agent", async () => {

@@ -8,9 +8,60 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.90 — 2026-12-22
+
+- **Shipped:** this PR · — · TattooAI/audit-low-fixes · 3edeba10-155a-4a30-9cb9-1749ceadbbd1
+- The low errors of the same audit, and the three that waited for a decision (R1, C7, A6). That is everything on the list (`docs/fix_plan.md`, local) except the Linux, macOS and Termux items.
+- **The three decisions.**
+  - A command that changes something runs only when it starts a prompt you typed, never from pasted text or from the middle of a sentence.
+  - The built-in fallback chain asks before the chat goes to another provider.
+  - `grok` gets the same step limit as `xai`, 200. No limit went down.
+- **Asked, checked, or kept out.**
+  - A project's agents and command templates load only in a trusted folder.
+  - Text from the browser, GitHub and other outside sources is marked as outside content, so it can't pass for instructions. `browser_extract` and object results of `browser_evaluate` are now marked text holding JSON.
+  - A tool approved after an `execute_code` program had ended crashed Omni. It is not run, and Omni goes on.
+  - The schedule and computer-use questions show the whole text. The log keeps only the length of what was typed.
+  - git refuses remote addresses that run a program (`ext::…`) or are really options.
+  - Skills and one-shot prompts go through the prompt hook too, in the terminal and in editors.
+  - An extension can't replace a built-in tool, and an unreadable config file is not written over.
+- **Esc and time limits.**
+  - Esc ends an MCP tool call and a git push, pull, fetch or clone. Remote git commands no longer hold up Omni while they run.
+  - Time you take to answer an MCP server's form isn't counted against the server.
+  - ffmpeg, sign-in requests and runtime pack downloads that go quiet end by themselves.
+  - The router's Python helper is not started again on every message when it can't run.
+- **MCP servers, sign-ins and language servers.**
+  - Every page of a server's tool list is read, an exact tool name wins over a near one, and a tool newer than the cached list is found.
+  - Events split between two network packets are read. An old-style server that wants a sign-in offers it.
+  - Two calls at once refresh a sign-in once, and a damaged sign-in file is kept aside as `mcp-auth.json.broken`.
+  - One language server per language, even with several calls at once. `.tsx`, `.jsx` and `.js` files are announced as what they are.
+- **Your files and chats.**
+  - `C:\a\b` and `C:\a-b` no longer share a session folder. Memory is kept per project, and accented words are searched whole.
+  - `git_checkout` with a path restores the committed version. `git_push` and `git_pull` use the remote the branch is set up for.
+  - A knowledge card whose file was renamed is updated in place, and a one-word card no longer blocks other titles.
+  - Browser profile folders are deleted on close, and those of an Omni that is gone at the next launch. A browser that starts too slowly for Omni is closed when it does come up; it used to stay open.
+- **Commands that said or did the wrong thing.**
+  - A one-shot prompt that starts with "list" or "install" is a prompt again. Unknown flags are reported.
+  - `/doctor <provider>`, `/logout` with a short name, `/search` without words, `/image` file types, `/loop` seconds, an edited `/goal`, and `/llama setup` with another model running.
+  - The API server refuses images and tool messages it would have dropped, and skips requests whose client left.
+  - Asking for a video with sound from a model that has none says so before you pay.
+- **Docs, skills and scripts:** the README's news and skill count, `xkiro` as default in the example settings and `.env.example`, dead links and files that don't ship in 4 skills, `eval_intent_model.py` measures the model that ships, and 10 unused imports removed.
+- One item was not an error: OC1. Omni already starts the real `opencode.exe`.
+- Tests: new `audit-low-commands`, `audit-low-extensions` and `audit-low-scripts`, and additions to other suites. Nearly all were run on the old code too and fail there. Not proven that way: SVG in the code index and the last output of a program, whose tests also pass on the old code, and the o3-mini vision flag and skill order, which have no test of their own.
+- Still open:
+  - Linux, macOS and Termux: the 10 items at the end of the plan.
+  - A one-line paste can't be told from typing, so it counts as typed.
+  - `omni --rpc` skills still skip the prompt hook.
+  - A finished goal's text stays in the chat until the next goal or `/clear`.
+  - `/opencode` can wait 15 seconds for a version that never comes.
+  - A board card stays in "doing" if its Omni was closed and Windows gave its process number to another program.
+  - Two memory or board names that differ only in punctuation can still share a file.
+  - The items under "Still open" of 3.6.89, apart from R1, C7, A6 and the low errors.
+  - Not run: ffmpeg with a file that hangs, real paid video, `pack.mjs` on Linux and macOS, and typing with computer use, which takes over the keyboard.
+  - `mcp-lifecycle` waits only 400 ms for a process to start and can fail when many suites run at once. It passes alone.
+
 ## 3.6.89 — 2026-12-21
 
-- **Shipped:** this PR · — · TattooAI/omni-errors-audit-fixes-5d6746 · 3edeba10-155a-4a30-9cb9-1749ceadbbd1
+- **Shipped:** [#151](https://github.com/tattooinmtl/omni/pull/151) · 3aa1337 · TattooAI/omni-errors-audit-fixes-5d6746 · 3edeba10-155a-4a30-9cb9-1749ceadbbd1
 - 64 of the 65 medium errors of the same audit (`docs/fix_plan.md`, local); two of them were already fixed with 3.6.88. The last one, R1, waits for a decision.
 - **Your work and paid results are kept.**
   - Editing a file that isn't UTF-8 destroyed its accents. Its bytes are kept.
@@ -64,7 +115,7 @@ entries were rebuilt from git history).
 
 ## 3.6.88 — 2026-12-21
 
-- **Shipped:** this PR · — · TattooAI/omni-errors-audit-fixes-5d6746 · 3edeba10-155a-4a30-9cb9-1749ceadbbd1
+- **Shipped:** [#151](https://github.com/tattooinmtl/omni/pull/151) · 3aa1337 · TattooAI/omni-errors-audit-fixes-5d6746 · 3edeba10-155a-4a30-9cb9-1749ceadbbd1
 - The 16 high errors of the full audit of 3.6.87 (`docs/OMNI-AUDIT.md`, local), each with a test that fails on the old code.
 - **API keys no longer leak.**
   - A key that only the environment holds was written to `settings.json` in plain text by the second load and save of one run. The first load had put it into the shared defaults, so the next one took it for a saved key.

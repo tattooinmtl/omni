@@ -11,7 +11,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.mjs";
 import crypto from "node:crypto";
-import { HOME, SESSIONS_DIR } from "./config.mjs";
 
 const CWD_CONFIG = () => path.join(process.cwd(), "omni.config.json");
 

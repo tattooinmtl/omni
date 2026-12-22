@@ -46,6 +46,18 @@ function textOf(content) {
   return "";
 }
 
+// What a request holds that Omni can't pass on, or "". Dropping it silently
+// would answer a different question than the one asked.
+export function unsupportedIn(list = []) {
+  for (const m of Array.isArray(list) ? list : []) {
+    if (m?.role === "tool" || m?.role === "function" || m?.tool_calls?.length) return "tool messages aren't supported: Omni runs its own tools";
+    if (!["system", "developer", "user", "assistant"].includes(m?.role)) return `unknown message role "${m?.role}"`;
+    const part = Array.isArray(m.content) ? m.content.find((p) => typeof p !== "string" && p?.type !== "text" && p?.type !== "refusal") : null;
+    if (part) return `message content of type "${part?.type}" isn't supported: send text only`;
+  }
+  return "";
+}
+
 // The client's messages, as the conversation after Omni's system prompt.
 export function clientMessages(list = []) {
   const out = [];
@@ -98,10 +110,13 @@ export async function startServe(ctx, opt = {}, { log = (s) => process.stderr.wr
   ];
 
   async function completion(req, res, body) {
+    if (res.destroyed) return;   // the client left while this waited its turn
     const wanted = String(body.model || "omni");
     let model;
     try { model = wanted === "omni" ? ctx.model : resolveModel(ctx.settings, wanted); }
     catch { return apiError(res, 404, `no model "${wanted}" (GET /v1/models lists them)`, "invalid_request_error", "model_not_found"); }
+    const unsupported = unsupportedIn(body.messages);
+    if (unsupported) return apiError(res, 400, unsupported);
     const convo = clientMessages(body.messages);
     if (!convo.some((m) => m.role === "user")) return apiError(res, 400, "messages needs at least one user message with text");
 

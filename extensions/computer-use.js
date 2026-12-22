@@ -290,13 +290,13 @@ function point(args, prefix = "") {
 
 // The user's OK for an app, asked once per session.
 async function approve(target, ctx, verb = "control") {
-  const key = String(target.app || "").toLowerCase();
+  const key = String(target.key || target.app || "").toLowerCase();
   if (target.denied) throw new Error(`${target.app} is on the deny list: Omni doesn't touch it`);
   if (state.approved.has(key)) return;
   if (typeof ctx?.confirmTool !== "function") {
     throw new Error(`acting on ${target.app} needs the user's OK first, and there is no one to ask in this session`);
   }
-  const what = target.title ? `${target.app}: ${clip(target.title, 40)}` : target.app;
+  const what = target.key ? `${target.app}: ${target.key}` : target.title ? `${target.app}: ${clip(target.title, 40)}` : target.app;
   const answer = String((await ctx.confirmTool("computer use", `${verb} ${what} (this session)`)) || "").trim().toLowerCase();
   if (!["y", "yes", "a", "always"].includes(answer)) throw new Error(`the user did not let Omni ${verb} ${target.app}. Don't try it another way; ask them what to do`);
   state.approved.add(key);
@@ -306,8 +306,16 @@ async function approve(target, ctx, verb = "control") {
 async function approveTyping(target, text, ctx) {
   if (!isTerminal(target.app)) return;
   if (typeof ctx?.confirmTool !== "function") throw new Error(`typing into ${target.app} needs the user's OK each time, and there is no one to ask`);
-  const answer = String((await ctx.confirmTool("computer use", `type into ${target.app}: ${clip(text, 50)}`)) || "").trim().toLowerCase();
+  const answer = String((await ctx.confirmTool("computer use", `type into ${target.app}: ${text}`)) || "").trim().toLowerCase();
   if (!["y", "yes", "a", "always"].includes(answer)) throw new Error(`the user did not let Omni type that into ${target.app}`);
+}
+
+// The log keeps how much was typed, not what: it may be private.
+function loggedArgs(args) {
+  const out = { ...args };
+  if (args.text !== undefined) out.text = `(${String(args.text).length} characters)`;
+  if (args.keys !== undefined) out.keys = String(Array.isArray(args.keys) ? args.keys.join(" ") : args.keys).trim().split(/\s+/).map((k) => ([...k].length === 1 ? "•" : k)).join(" ");
+  return out;
 }
 
 async function thumb(hwnd, tag, stamp) {
@@ -336,7 +344,9 @@ async function act(tool, args, ctx, { targetParams, op, opParams, verb = "contro
   let res, error = null;
   try {
     await ensureArmed();
-    res = await call(op, opParams, 30000);
+    // Keys go to the window in front, which may have changed while the user
+    // was asked: the host puts the one they said yes to back in front.
+    res = await call(op, typing !== null && target.window ? { ...opParams, expect: target.window } : opParams, 30000);
   } catch (e) {
     error = e.message;
   }
@@ -345,7 +355,7 @@ async function act(tool, args, ctx, { targetParams, op, opParams, verb = "contro
   try {
     fs.mkdirSync(path.dirname(ACTION_LOG), { recursive: true });
     fs.appendFileSync(ACTION_LOG, JSON.stringify({
-      time: new Date().toISOString(), tool, app: target.app, title: target.title, args: { ...args, text: args.text !== undefined ? clip(args.text, 200) : undefined },
+      time: new Date().toISOString(), tool, app: target.app, title: target.title, args: loggedArgs(args),
       ...(error ? { error } : { how: res?.how }), before, after,
     }) + "\n");
   } catch { /* the log is best effort */ }
@@ -433,6 +443,21 @@ async function focusTool(args, ctx) {
   });
 }
 
+// Whether a new window is the launched app's: its process, its program's
+// name, or the app's name in the window's own.
+export function isLaunched(w, { name = "", app = "", id = "", pid = null } = {}) {
+  if (pid && Number(w.pid) === Number(pid)) return true;
+  const flat = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const own = flat(w.app), called = flat(name);
+  if (!own) return false;
+  const exe = [app, id].map((p) => /([^\\/]+)\.exe$/i.exec(String(p || ""))?.[1]).find(Boolean);
+  if (exe && flat(exe) === own) return true;
+  // "CalculatorApp" for Calculator, "Microsoft.WindowsNotepad_…" for Notepad.
+  if (called && (own.includes(called) || (own.length >= 4 && called.includes(own)))) return true;
+  if (own.length >= 4 && flat(String(id || "").split("_")[0]).includes(own)) return true;
+  return called.length >= 3 && flat(w.title).includes(called);
+}
+
 async function launchTool(args, ctx) {
   assertUsable(ctx);
   const app = String(args.app ?? "").trim();
@@ -441,15 +466,19 @@ async function launchTool(args, ctx) {
   if (!found.exists) throw new Error(`no Start menu app or file matches "${app}"`);
   const name = found.name;
   if (state.deny.some((d) => name.toLowerCase().includes(d.toLowerCase()))) throw new Error(`${name} is on the deny list: Omni doesn't touch it`);
-  await approve({ app: name, title: "", denied: false }, ctx, "launch and control");
+  // By path, the question and the "this session" answer are about that file:
+  // another one can have the same name.
+  const byPath = path.isAbsolute(app);
+  await approve({ app: name, title: "", denied: false, key: byPath ? path.normalize(app) : null }, ctx, "launch and control");
   const before = new Set((await call("windows", { all: false })).map((w) => w.window));
   await ensureArmed();
   const res = await call("launch", { app }, 20000);
-  // Its window, when one comes up: the user just OK'd this app.
+  // Its window, when one comes up: the user just OK'd this app. Another
+  // program can open one in these seconds, so the window has to be its.
   let win = null;
   for (let i = 0; i < 40 && !win; i++) {
     await new Promise((r) => setTimeout(r, 250));
-    win = (await call("windows", { all: false })).find((w) => !before.has(w.window) && !w.denied) || null;
+    win = (await call("windows", { all: false })).find((w) => !before.has(w.window) && !w.denied && isLaunched(w, { name, app, id: res.id, pid: res.pid })) || null;
   }
   if (win) state.approved.add(win.app.toLowerCase());
   try {
@@ -458,7 +487,7 @@ async function launchTool(args, ctx) {
   } catch { /* best effort */ }
   return {
     done: `launched ${res.launched}`,
-    ...(win ? { window: win.window, title: win.title, app: win.app } : { note: "no new window showed up within 10 s; computer_windows lists what is open" }),
+    ...(win ? { window: win.window, title: win.title, app: win.app } : { note: "no window of its own showed up within 10 s; computer_windows lists what is open" }),
   };
 }
 

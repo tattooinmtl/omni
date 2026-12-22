@@ -21,7 +21,7 @@ process.env.OMNI_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "omni-slash-anywhe
 // import (hence the dynamic imports): the blue spans are what is tested.
 process.stdout.isTTY = true;
 delete process.env.NO_COLOR;
-const { slashTokenAt, slashMenuRows, acceptSlashRow, recognizedSlashRanges, parseSlashLine, commandMenu, dispatchCommand } = await import("../src/cli/commands.mjs");
+const { slashTokenAt, slashMenuRows, acceptSlashRow, recognizedSlashRanges, parseSlashLine, commandMenu, dispatchCommand, keptAsTextNote, startsPasted } = await import("../src/cli/commands.mjs");
 const { planSendNow, completeSlashAtCaret, isMenuAcceptKey, INSTANT_WHILE_BUSY } = await import("../src/cli/repl.mjs");
 const { layoutFooter } = await import("../src/cli/footer.mjs");
 const { steeringMessage, steeringText, autoCompactThreshold } = await import("../src/core/agent.mjs");
@@ -69,10 +69,11 @@ await test("the first word offers commands and skills", () => {
   assert.ok(rows.includes("/model") && rows.includes("/game-designer"));
 });
 
-await test("later words offer both commands and skills, anywhere in the prompt", () => {
+await test("later words offer skills and the commands that run there", () => {
   assert.deepEqual(names(slashMenuRows(ctx, "fix the hp bar /py")), ["/python", "/python-coding"]);
   assert.deepEqual(names(slashMenuRows(ctx, "/game-designer fix it /no")), ["/nodejs"]);
-  assert.ok(names(slashMenuRows(ctx, "fix it /co")).includes("/compact"), "commands appear after text too");
+  assert.ok(!names(slashMenuRows(ctx, "fix it /co")).includes("/compact"), "it would not run after text");
+  assert.ok(names(slashMenuRows(ctx, "fix it /st")).includes("/status"), "a read-only command would");
   assert.ok(names(slashMenuRows(ctx, "/python /co")).includes("/compact"), "commands appear after a skill too");
   assert.ok(names(slashMenuRows(ctx, "/compact /au")).includes("/auto-compact"), "/auto-compact appears in chained commands");
 });
@@ -128,15 +129,37 @@ await test("multiple /commands and /skills work in any order without eating prom
   assert.deepEqual(cmdsAndText.skills, []);
   assert.equal(cmdsAndText.text, "refactor auth.mjs");
 
-  // Prompt text first, then /compact at the end.
-  const trailingCmd = parseSlashLine(ctx, "refactor auth.mjs /compact");
-  assert.deepEqual(trailingCmd.commands.map((c) => [c.name, c.arg]), [["compact", ""]]);
+  // Prompt text first: only a command that changes nothing still runs.
+  const trailingCmd = parseSlashLine(ctx, "refactor auth.mjs /status");
+  assert.deepEqual(trailingCmd.commands.map((c) => [c.name, c.arg]), [["status", ""]]);
   assert.equal(trailingCmd.text, "refactor auth.mjs");
 
   // Chained commands with no prompt text.
   const twoCmds = parseSlashLine(ctx, "/auto-compact 80 /compact now");
   assert.deepEqual(twoCmds.commands.map((c) => [c.name, c.arg]), [["auto-compact", "80"], ["compact", "now"]]);
   assert.equal(twoCmds.text, "");
+});
+
+await test("a command that changes something, named after text, stays text", () => {
+  assert.equal(parseSlashLine(ctx, "explain what /clear does"), null);
+  assert.equal(parseSlashLine(ctx, "is /yolo safe, and /exit?"), null);
+  const p = parseSlashLine(ctx, "/python why does /clear exist");
+  assert.equal(p, null, "one skill at the start: the usual path, text whole");
+  assert.match(keptAsTextNote(ctx, "explain what /clear does"), /^\/clear left as text/);
+  assert.equal(keptAsTextNote(ctx, "/clear"), "");
+  assert.equal(keptAsTextNote(ctx, "/loop 5m /clear"), "");
+  // Mid-turn it is a message, not a mode switch.
+  assert.deepEqual(planSendNow(ctx, "what does /yolo do"), { kind: "message", text: "what does /yolo do", skills: [] });
+});
+
+await test("nothing inside a multi-line paste runs", () => {
+  const paste = "/clear\n/yolo on\nuse /python here";
+  const pctx = { ...ctx, pastedTexts: new Set([paste]) };
+  assert.equal(parseSlashLine(pctx, paste), null);
+  assert.equal(startsPasted(pctx, paste), true);
+  assert.equal(parseSlashLine(pctx, `/python ${paste}`), null, "the typed skill alone, at the start");
+  assert.deepEqual(planSendNow(pctx, paste), { kind: "message", text: paste, skills: [] });
+  assert.equal(startsPasted(pctx, "/clear"), false, "typed: a command");
 });
 
 console.log("\n[slash-anywhere] /auto-compact (<80>%)");
@@ -172,7 +195,7 @@ console.log("\n[slash-anywhere] every recognised /name is blue");
 await test("ranges cover each skill and command anywhere in the line, never paths or typos", () => {
   const line = "/clear /model x fix /python and /compact /nope /src/a.js /nodejs";
   const spans = recognizedSlashRanges(ctx, line).map(([a, b]) => line.slice(a, b));
-  assert.deepEqual(spans, ["/clear", "/model", "/python", "/compact", "/nodejs"]);
+  assert.deepEqual(spans, ["/clear", "/model", "/python", "/nodejs"], "/compact comes after text");
   assert.deepEqual(recognizedSlashRanges(ctx, "plain text"), []);
 });
 

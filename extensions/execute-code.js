@@ -88,9 +88,9 @@ async function executeCode(args = {}, ctx = {}) {
     });
     child.stdout.on("data", take);
     child.stderr.on("data", take);
-    let timedOut = false, aborted = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
-    const onAbort = () => { aborted = true; child.kill(); };
+    let timedOut = false, aborted = false, ended = false;
+    const timer = setTimeout(() => { timedOut = ended = true; child.kill(); }, timeoutMs);
+    const onAbort = () => { aborted = ended = true; child.kill(); };
     ctx?.signal?.addEventListener?.("abort", onAbort, { once: true });
 
     child.on("message", async (m) => {
@@ -101,6 +101,9 @@ async function executeCode(args = {}, ctx = {}) {
       const callArgs = m.args && typeof m.args === "object" ? { ...m.args } : {};
       try {
         const gate = await gateToolCall(m.tool, callArgs, { permissions: ctx.permissions ?? null, confirmTool: ctx.confirmTool ?? null });
+        // The question can outlive the program: nobody waits for the answer
+        // any more, so the tool must not run.
+        if (ended) { log.push(`${m.tool}: not run, the program had ended`); return; }
         if (!gate.permission.allowed) { log.push(`${m.tool}: refused`); return answer({ result: gate.permission.message }); }
         const r = await runTool(m.tool, gate.args, { permissions: ctx.permissions, confirmTool: ctx.confirmTool, signal: ctx.signal, sessionKind: ctx.sessionKind || "main" });
         log.push(m.tool);
@@ -112,7 +115,15 @@ async function executeCode(args = {}, ctx = {}) {
       }
     });
 
-    child.on("exit", (code) => {
+    // "close" comes after the last output; "exit" can come before it. Something
+    // the program left running can hold the pipes open, so don't wait long.
+    child.on("exit", (code) => { ended = true; setTimeout(() => finish(code), 1000).unref?.(); });
+    child.on("close", (code) => finish(code));
+    child.on("error", (e) => { out += `could not start the program: ${e.message}`; finish(null); });
+    let finished = false;
+    const finish = (code) => {
+      if (finished) return;
+      finished = ended = true;
       clearTimeout(timer);
       ctx?.signal?.removeEventListener?.("abort", onAbort);
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* temp */ }
@@ -124,7 +135,7 @@ async function executeCode(args = {}, ctx = {}) {
       for (const t of log) counts[t] = (counts[t] || 0) + 1;
       lines.push(`[${calls} tool call(s)${calls ? `: ${Object.entries(counts).map(([t, n]) => `${t}×${n}`).join(", ")}` : ""}; exit code ${timedOut || aborted ? "null" : code}]`);
       resolve(lines.join("\n"));
-    });
+    };
   });
 }
 

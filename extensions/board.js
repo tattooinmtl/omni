@@ -13,6 +13,7 @@
 import { loadBoard, saveBoard, addCard, moveCard, noteCard, removeCard, clearDone, findCard, syncAgents, formatBoard, cardPrompt } from "../src/core/board.mjs";
 
 const MAX_RUNNING = 4;
+const starting = new Set(); // cards whose sub-agent is being started right now
 
 async function agentsApi() {
   const { startSubAgent, subAgentRecord } = await import("../src/tools/index.mjs");
@@ -21,8 +22,10 @@ async function agentsApi() {
 
 // Load the board with every finished sub-agent's card moved on.
 export async function freshBoard(opts) {
-  const board = loadBoard(opts);
+  // Nothing waits between loading and saving, here and in the actions below,
+  // so two board calls at once can't write over each other's change.
   const { subAgentRecord } = await agentsApi();
+  const board = loadBoard(opts);
   if (syncAgents(board, subAgentRecord).length) saveBoard(board);
   return board;
 }
@@ -30,7 +33,8 @@ export async function freshBoard(opts) {
 // One board action, for the tool and for /board. `who` is "agent" or "user".
 export async function boardAction(args = {}, ctx = {}, who = "agent") {
   const action = String(args.action || "list").toLowerCase();
-  const board = await freshBoard();
+  await freshBoard();
+  let board = loadBoard();
   if (action === "list" || action === "show") return formatBoard(board, { full: Boolean(args.full) });
   if (action === "get") return formatBoard({ ...board, cards: [findCard(board, args.id)] }, { full: true });
 
@@ -63,13 +67,14 @@ export async function boardAction(args = {}, ctx = {}, who = "agent") {
 
   if (action === "run") {
     if (ctx.sessionKind && ctx.sessionKind !== "main") throw new Error("only the main conversation can run a card on a sub-agent");
-    const card = findCard(board, args.id);
+    let card = findCard(board, args.id);
     if (card.column === "doing" && card.run && !card.run.ended) throw new Error(`${card.id} is already running on ${card.run.agentId}`);
+    if (starting.has(card.id)) throw new Error(`${card.id} is already being started`);
     if (card.column === "done") throw new Error(`${card.id} is done; move it back to todo first if there is more to do`);
-    const running = board.cards.filter((c) => c.column === "doing" && c.run && !c.run.ended).length;
+    const running = board.cards.filter((c) => c.column === "doing" && c.run && !c.run.ended).length + starting.size;
     if (running >= MAX_RUNNING) throw new Error(`${MAX_RUNNING} cards are already running; wait for one, or check them with board list`);
-    const { startSubAgent } = await agentsApi();
-    const started = await startSubAgent({
+    starting.add(card.id);
+    const started = await agentsApi().then(({ startSubAgent }) => startSubAgent({
       prompt: cardPrompt(card),
       name: `${card.id}: ${card.title}`.slice(0, 80),
       agent: args.agent || undefined,
@@ -77,11 +82,14 @@ export async function boardAction(args = {}, ctx = {}, who = "agent") {
       model: args.model || undefined,
       permissions: ctx.permissions ?? null,
       confirmTool: ctx.confirmTool ?? null,
-    });
+    })).finally(() => starting.delete(card.id));
     if (!started.id) throw new Error(`the sub-agent did not start: ${started.message}`);
+    // The board may have changed while it started.
+    board = loadBoard();
+    card = findCard(board, args.id);
     card.column = "doing";
     card.updated = new Date().toISOString();
-    card.run = { agentId: started.id, agent: args.agent || null, isolation: args.isolation || "shared", started: card.updated };
+    card.run = { agentId: started.id, agent: args.agent || null, isolation: args.isolation || "shared", started: card.updated, pid: process.pid };
     card.result = undefined;
     card.notes.push({ at: card.updated, by: who, text: `handed to ${started.id}${args.agent ? ` (${args.agent})` : ""}` });
     saveBoard(board);

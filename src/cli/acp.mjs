@@ -22,7 +22,8 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { runTurn } from "../core/agent.mjs";
 import { Session, turnMaxIterations } from "../core/config.mjs";
-import { registerHook, clearHooks } from "../core/hooks.mjs";
+import { registerHook, clearHooks, submitPromptHooks } from "../core/hooks.mjs";
+import { promptMessage, recordFor } from "../core/synthetic.mjs";
 import { currentVersion } from "../integrations/update-check.mjs";
 import { thinkFilter } from "./serve.mjs";
 
@@ -76,7 +77,7 @@ export function promptText(blocks = []) {
 const STOP = { done: "end_turn", aborted: "cancelled", max_iterations: "max_turn_requests", turn_limit: "max_turn_requests", error: "end_turn" };
 
 export function startAcp(ctx, { emit, input = process.stdin, onExit = () => process.exit(0) } = {}) {
-  const sessions = new Map();     // sessionId → { messages, session, cwd, abort }
+  const sessions = new Map();     // sessionId → { messages, session, cwd, prompts }
   const waiting = new Map();      // our request id → resolve
   let nextId = 1;
   let queue = Promise.resolve();
@@ -142,15 +143,21 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
     };
   }
 
-  async function runPrompt(id, params) {
+  async function runPrompt(id, params, abort) {
     const s = sessions.get(params?.sessionId);
     if (!s) return fail(id, -32602, `no session ${params?.sessionId} (call session/new first)`);
     const text = promptText(params.prompt);
     if (!text) return fail(id, -32602, "the prompt has no text");
     if (path.resolve(process.cwd()) !== path.resolve(s.cwd)) process.chdir(s.cwd);
-    s.messages.push({ role: "user", content: text });
-    await s.session.append({ type: "user", content: text });
-    s.abort = new AbortController();
+    if (abort.signal.aborted) return reply(id, { stopReason: "cancelled" });
+    const hooked = await submitPromptHooks(text);
+    if (hooked.denied) {
+      notify(s.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `[Omni: prompt blocked by hook ${hooked.by}: ${hooked.reason}]` } });
+      return reply(id, { stopReason: "refusal" });
+    }
+    const userMsg = promptMessage(text, hooked.content);
+    s.messages.push(userMsg);
+    await s.session.append(recordFor(userMsg));
     current = s;
     write = thinkFilter((t) => notify(s.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } }));
     let outcome;
@@ -160,7 +167,7 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
         maxIterations: turnMaxIterations(ctx.model, ctx.settings),
         pauseOnToolLimit: true,
         permissions: ctx.settings.permissions, confirmTool: ctx.confirmToolUse,
-        signal: s.abort.signal, contextMode: ctx.contextMode, diffPreview: false,
+        signal: abort.signal, contextMode: ctx.contextMode, diffPreview: false,
       });
     } catch (e) {
       outcome = { stop: "error", error: e.message || String(e) };
@@ -172,7 +179,7 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
     if (outcome?.stop === "error" && outcome.error) {
       notify(s.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `\n\n[Omni: ${outcome.error}]` } });
     }
-    reply(id, { stopReason: s.abort.signal.aborted ? "cancelled" : STOP[outcome?.stop] || "end_turn" });
+    reply(id, { stopReason: abort.signal.aborted ? "cancelled" : STOP[outcome?.stop] || "end_turn" });
   }
 
   const methods = {
@@ -193,20 +200,24 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
       // The log goes under this folder, but a turn that is running keeps its
       // own (runPrompt moves here when this session's turn comes).
       try { session = new Session({ kind: "acp" }); } finally { if (busy) process.chdir(before); }
-      const s = { id: sessionId, cwd, messages: [system], session, abort: null };
+      const s = { id: sessionId, cwd, messages: [system], session, prompts: new Set() };
       watch(s);
       sessions.set(sessionId, s);
       reply(id, { sessionId });
     },
     "session/prompt": (id, p) => {
+      // Known from the moment it is queued, so a cancel reaches one still waiting.
+      const abort = new AbortController();
+      const prompts = sessions.get(p?.sessionId)?.prompts;
+      prompts?.add(abort);
       const job = queue.then(async () => {
         if (closed) return;
         busy = true;
-        try { await runPrompt(id, p); } finally { busy = false; }
-      });
+        try { await runPrompt(id, p, abort); } finally { busy = false; }
+      }).finally(() => prompts?.delete(abort));
       queue = job.catch((e) => fail(id, -32603, e.message || String(e)));
     },
-    "session/cancel": (_id, p) => { sessions.get(p?.sessionId)?.abort?.abort(); },
+    "session/cancel": (_id, p) => { for (const a of sessions.get(p?.sessionId)?.prompts || []) a.abort(); },
     authenticate: (id) => reply(id, {}),
   };
 
@@ -228,7 +239,7 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
     closed = true;
     for (const resolve of waiting.values()) resolve({});   // no answer is a no
     waiting.clear();
-    for (const s of sessions.values()) s.abort?.abort();
+    for (const s of sessions.values()) for (const a of s.prompts) a.abort();
     queue.finally(onExit);
   });
   return { sessions, rl };

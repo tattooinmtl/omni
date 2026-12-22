@@ -229,7 +229,9 @@ function snapshotInPage(opts) {
     return true;
   }
 
-  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK", "SVG", "PATH", "BR", "WBR"]);
+  // Compared in upper case: tags inside an <svg> come in lower case. The <svg>
+  // itself is walked, for a chart's labels and links, without its machinery.
+  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK", "PATH", "DEFS", "METADATA", "BR", "WBR"]);
 
   function walk(node, depth) {
     for (const child of node.childNodes) {
@@ -246,7 +248,7 @@ function snapshotInPage(opts) {
       }
       if (child.nodeType !== 1) continue;
       const el = child;
-      if (SKIP_TAGS.has(el.tagName)) continue;
+      if (SKIP_TAGS.has(el.tagName.toUpperCase())) continue;
       if (!visible(el)) continue;
       let role = roleOf(el);
       if (!role && clickable(el)) role = "clickable";

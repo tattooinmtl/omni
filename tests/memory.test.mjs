@@ -256,6 +256,28 @@ await assert("memory_atoms lists the heavier (stronger) claim first",
   await runTool("memory_atoms", { type: "fact" }),
   (r) => r.indexOf("Node 22") < r.indexOf("Node 18"));
 
+// Extracted memories say what they are about, so a changed rule is noticed.
+const [rule] = extractAtomsFromMessages([{ role: "user", content: "Always use tabs for indentation." }], { source: "test" });
+const [turned] = extractAtomsFromMessages([{ role: "user", content: "Never use tabs for indentation." }], { source: "test" });
+assert("an extracted rule that contradicts an earlier one replaces it",
+  currentAtoms().find((a) => a.id === rule.id), (a) => a.status === "superseded" && a.supersededBy === turned.id);
+const [indent] = extractAtomsFromMessages([{ role: "user", content: "Never use tabs in Makefiles on Windows." }], { source: "test" });
+assert("a rule about something else leaves it alone",
+  [currentAtoms().find((a) => a.id === turned.id), indent], ([a, b]) => a.status === "active" && b.status === "active");
+
+// The same sentence in another project is a memory of that project too.
+{
+  const here = process.cwd();
+  const said = [{ role: "user", content: "We decided to use the blue header everywhere." }];
+  const first = extractAtomsFromMessages(said, { source: "test" });
+  process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "omni-mem-other-")));
+  const second = extractAtomsFromMessages(said, { source: "test" });
+  const again = extractAtomsFromMessages(said, { source: "test" });
+  process.chdir(here);
+  assert("a sentence saved in one project is saved in another too, once in each",
+    [first.length, second.length, again.length], (n) => n.join() === "1,1,0");
+}
+
 // ---- deprecate / forget — correction, not addition --------------------------
 
 await assert("memory_deprecate marks an atom deprecated without deleting history",

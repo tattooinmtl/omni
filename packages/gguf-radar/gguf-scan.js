@@ -23,7 +23,6 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOME } from "../../src/core/config.mjs";
@@ -46,7 +45,7 @@ const REPORTS = () => path.join(HOME, "reports", "gguf");
 function settingsFrom(ctxSettings) {
   let s = ctxSettings?.ggufScan;
   if (!s) {
-    try { s = JSON.parse(fs.readFileSync(path.join(HOME, "settings.json"), "utf8")).ggufScan; } catch { /* defaults */ }
+    try { s = JSON.parse(fs.readFileSync(path.join(HOME, "settings.json"), "utf8").replace(/^\s*\/\/.*$/gm, "")).ggufScan; } catch { /* defaults */ }
   }
   const o = s && typeof s === "object" ? s : {};
   const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
@@ -295,6 +294,7 @@ export async function scan(target, { settings, memoryMB, signal, onProgress = ()
   try { st = fs.statSync(abs); } catch { /* not local */ }
   const base = { maxMemoryMB: memoryMB, chunkMB: settings.chunkMB, timeout: DEFAULTS.networkTimeoutSec };
   const results = [];
+  const notes = []; // what was left out: a partial scan must not read as a clean one
   let peakMB = 0;
   const one = async (job, label, timeoutMs, size) => {
     onProgress(label, size);
@@ -308,6 +308,7 @@ export async function scan(target, { settings, memoryMB, signal, onProgress = ()
   if (st?.isDirectory()) {
     const list = await runJob({ ...base, mode: "list", target: abs }, { python: py.exe, timeoutMs: 120000, signal });
     if (!list.out?.ok) return { results: [{ label: abs, verdict: "ERROR", files: [], error: list.stopped ? "stopped" : (list.out?.error || list.stderr || "could not list the folder") }], peakMB };
+    if (list.out.templatesLeftOut) notes.push(`${list.out.templatesLeftOut} chat template file(s) in this folder were NOT scanned (too many in one additional_chat_templates folder)`);
     if (!list.out.files.length) return { results: [{ label: abs, verdict: "CLEAN", files: [], error: "no .gguf or chat template files in this folder" }], peakMB, empty: true };
     for (const f of list.out.files) {
       if (signal?.aborted) break;
@@ -318,6 +319,8 @@ export async function scan(target, { settings, memoryMB, signal, onProgress = ()
       results.push(r);
       if (r.stopped === "cancelled") break;
     }
+    const left = list.out.files.length - results.length;
+    if (left) notes.push(`${left} of the ${list.out.files.length} files were NOT scanned (stopped)`);
   } else if (st?.isFile()) {
     const r = await one({ mode: "scan", target: abs }, abs, fileTimeoutMs(st.size), st.size);
     r.path = abs;
@@ -327,8 +330,9 @@ export async function scan(target, { settings, memoryMB, signal, onProgress = ()
   } else {
     throw new Error(`${t} is not a file or folder here, nor a Hugging Face repo (owner/name)`);
   }
+  for (const r of results) if (r.notScanned?.length) notes.push(`${r.notScanned.length} file(s) of ${r.label} were NOT scanned: ${clip(r.notScanned.join(", "), 300)}`);
   for (const r of results) if (r.verdict !== "CLEAN" && !r.stopped) r.report = saveReport(r);
-  return { results, peakMB, python: py.exe };
+  return { results, notes, peakMB, python: py.exe };
 }
 
 // Sanitize writes a full copy of the model. Before anything is written: the
@@ -484,13 +488,14 @@ async function command(ctx, arg) {
       if (r.verdict === "CLEAN") infoLine(r.files?.length > 1 || out.results.length > 1 ? `CLEAN  ${path.basename(String(r.label))}` : `OK — ${text.replace(/^CLEAN\s+/, "")} is CLEAN: no hidden data or poisoned template found`);
       else for (const l of text.split("\n")) (r.verdict === "ERROR" ? errorLine : warnLine)(l);
     }
+    for (const n of out.notes || []) warnLine(n);
     if (out.empty) infoLine("nothing to scan in that folder");
     if (out.results.some((r) => r.verdict !== "CLEAN" && templateOnly(r))) infoLine(`note: ${FALSE_POSITIVE_NOTE}`);
     if (out.results.some((r) => r.verdict !== "CLEAN" && !r.stopped && r.kind !== "memory")) infoLine("the AI will now look up this model online and explain what to do");
     infoLine(cleanupLine(out.peakMB));
     const bad = out.results.filter((r) => r.verdict !== "CLEAN" && !r.stopped && r.kind !== "memory");
     for (const r of out.results.filter((x) => x.kind === "memory")) infoLine(`raise the cap for this file: /gguf-scan "${r.label}" --mem ${Math.min(mem.mb * 2, DEFAULTS.userMaxMemoryMB)}`);
-    if (!bad.length) { if (out.results.length > 1) infoLine(`all ${out.results.length} file(s) OK`); return; }
+    if (!bad.length) { if (out.results.length > 1 && !out.notes?.length) infoLine(`all ${out.results.length} file(s) OK`); return; }
     return advicePrompt({ results: bad });
   } finally {
     esc.done();
@@ -524,6 +529,7 @@ async function toolScan(args = {}, ctx = {}) {
   const lines = [];
   if (mem.note) lines.push(mem.note);
   for (const r of out.results) lines.push(r.verdict === "CLEAN" ? `CLEAN  ${path.basename(String(r.label))}` : summarize(r));
+  lines.push(...(out.notes || []));
   lines.push(cleanupLine(out.peakMB));
   const bad = out.results.filter((r) => r.verdict !== "CLEAN" && !r.stopped);
   if (bad.some(templateOnly)) lines.push(`note: ${FALSE_POSITIVE_NOTE}`);

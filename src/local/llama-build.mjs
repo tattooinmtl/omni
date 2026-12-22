@@ -203,7 +203,6 @@ export function recoverInterruptedUpdate(binDir, { heldLock = false } = {}) {
 }
 
 // One update per server folder at a time: both would share .new and .old.
-// A lock older than 30 minutes is a leftover from a crashed update.
 // The owner touches its lock every LOCK_HEARTBEAT_MS, so a lock is stale only
 // when nothing has touched it for LOCK_STALE_MS — a crashed update — however
 // long a slow CUDA download takes.

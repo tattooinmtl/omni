@@ -1985,27 +1985,30 @@ export const impl = {
   find_symbol({ name, kind = "any", path: p = ".", references = false }) {
     if (!name || !/^[\w$.]+$/.test(name)) throw new Error("name must be a plain symbol (letters, digits, _, $, .)");
     const n = name.replace(/[.$]/g, "\\$&");
+    // \b sees no edge beside a $, so names like $el or value$ need their own.
+    const S = /^\w/.test(name) ? "\\b" : "(?:^|[^\\w$])";
+    const E = /\w$/.test(name) ? "\\b" : "(?:$|[^\\w$])";
 
     // Definition patterns by symbol kind, covering the common languages.
     // Keyword-led declarations are the reliable core; assignment and method
     // forms catch JS/TS arrow functions and class bodies.
     const PATTERNS = {
       function: [
-        `(?:function|def|fn|func|sub|proc)\\s+(?:\\([^)]*\\)\\s*)?${n}\\b`,
+        `(?:function|def|fn|func|sub|proc)\\s+(?:\\([^)]*\\)\\s*)?${n}${E}`,
         `${n}\\s*[:=]\\s*(?:async\\s+)?(?:function\\b|\\()`,
         `^\\s*(?:public|private|protected|internal|static|final|override|virtual|async|export)[\\w<>\\[\\], ]*\\s${n}\\s*\\(`,
         `^\\s*(?:async\\s+)?${n}\\s*\\([^)]*\\)\\s*\\{`,
       ],
       class: [
-        `(?:class|struct|enum|trait|interface|type|module|impl|protocol|record)\\s+${n}\\b`,
+        `(?:class|struct|enum|trait|interface|type|module|impl|protocol|record)\\s+${n}${E}`,
       ],
       variable: [
-        `(?:const|let|var|val|static|readonly)\\s+(?:mut\\s+)?${n}\\b`,
+        `(?:const|let|var|val|static|readonly)\\s+(?:mut\\s+)?${n}${E}`,
         `^\\s*${n}\\s*[:=][^=]`,
       ],
     };
     const patterns = references
-      ? [`\\b${n}\\b`]
+      ? [`${S}${n}${E}`]
       : kind === "any"
         ? [...PATTERNS.function, ...PATTERNS.class, ...PATTERNS.variable]
         : PATTERNS[kind] || [];
@@ -2805,12 +2808,13 @@ export const impl = {
     if (rec.status !== "running") throw new Error(`process ${id} is ${rec.status} — cannot send input to it`);
     const stdin = rec.child.stdin;
     if (!stdin || stdin.destroyed || stdin.writableEnded) throw new Error(`process ${id} stdin is closed`);
-    const before = rec.log.length;
+    const before = rec.logged || 0;
     stdin.write(newline === false ? String(input) : String(input) + "\n");
     // Give the child a beat to react so the result shows the effect of the
     // input (a prompt answered, a REPL evaluation) instead of a stale log.
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const fresh = rec.log.slice(before).trim();
+    const added = (rec.logged || 0) - before;
+    const fresh = added > 0 ? rec.log.slice(-added).trim() : "";
     return clip(fresh || `(input sent to ${id}; no new output yet)`);
   },
 
@@ -3370,6 +3374,7 @@ function inspectProject(p = ".", maxDepth = 2) {
 
 function appendProcessLog(rec, chunk) {
   rec.log += chunk;
+  rec.logged = (rec.logged || 0) + chunk.length; // all of it, also what the cap below drops
   if (rec.log.length > PROCESS_LOG_LIMIT) rec.log = rec.log.slice(-PROCESS_LOG_LIMIT);
 }
 
@@ -3767,6 +3772,7 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
             // last-good/default, not the model this session is on.
             cwd: worktree.cwd, prompt, model: key || _sessionCtx?.model?.key || null, agent: agent?.name || null,
             mode: childMode(), signal: rec.controller.signal,
+            env: agent?.scope === "project" ? { OMNI_PROJECT_AGENT: agent.name } : {},
           });
           // The child process's spend, from its result line, counts here.
           const u = o?.result?.usage;
@@ -4300,16 +4306,16 @@ async function whereIs(name) {
 // Which tool names each extension file (relative path) most recently
 // registered — lets a hot reload drop stale entries before re-adding.
 const extensionToolNames = new Map();
+const extensionImplNames = new Map();
 
 function unregisterExtensionTools(rel) {
-  const prev = extensionToolNames.get(rel);
-  if (!prev) return;
-  for (const name of prev) {
+  for (const name of extensionToolNames.get(rel) || []) {
     const idx = tools.findIndex((t) => t.function?.name === name);
     if (idx !== -1) tools.splice(idx, 1);
-    delete impl[name];
   }
+  for (const name of extensionImplNames.get(rel) || []) delete impl[name];
   extensionToolNames.delete(rel);
+  extensionImplNames.delete(rel);
 }
 
 // Import one extension file and merge its tools + impls into the live
@@ -4321,16 +4327,21 @@ async function loadExtensionFile(root, rel) {
   const mod = await import(url);
   const ext = mod.default || mod;
   const names = [];
+  const implNames = ext.impl && typeof ext.impl === "object" ? Object.keys(ext.impl) : [];
+  // An extension adds tools; it can't take the name of one that is there
+  // (a built-in, or another extension's): reloading it would remove that one.
+  const wanted = [...(Array.isArray(ext.tools) ? ext.tools.map((t) => t?.function?.name) : []), ...implNames];
+  const clash = [...new Set(wanted)].filter((n) => n && (Object.hasOwn(impl, n) || tools.some((t) => t.function?.name === n)));
+  if (clash.length) throw new Error(`Omni already has a tool named ${clash.join(", ")}: rename it in ${rel}`);
   if (Array.isArray(ext.tools)) {
     for (const t of ext.tools) {
       tools.push(t);
       if (t.function?.name) names.push(t.function.name);
     }
   }
-  if (ext.impl && typeof ext.impl === "object") {
-    Object.assign(impl, ext.impl);
-  }
+  for (const n of implNames) impl[n] = ext.impl[n];
   extensionToolNames.set(rel, names);
+  extensionImplNames.set(rel, implNames);
   registerExtensionHooks(rel, ext);
   registerExtensionUi(rel, ext);
   return ext.name || rel;
@@ -4380,22 +4391,6 @@ export async function registerExtensions(root, files = []) {
   return loaded;
 }
 
-function omniConfigPath() {
-  return path.join(INSTALL_ROOT, "omni.config.json");
-}
-
-// Read-modify-write omni.config.json's `extensions` array (never clobbers
-// other keys). Mirrors the same pattern used by the package installer.
-function addExtensionToConfig(rel) {
-  let cfg = {};
-  try {
-    cfg = JSON.parse(fs.readFileSync(omniConfigPath(), "utf8"));
-  } catch {
-    /* start fresh if missing/unparseable */
-  }
-  const extensions = [...new Set([...(cfg.extensions || []), rel])];
-  atomicWriteFileSync(omniConfigPath(), JSON.stringify({ ...cfg, extensions }, null, 2) + "\n");
-}
 
 // Backing implementation for the create_tool tool: write an extension's
 // source, hot-load it into this session, and persist it so it survives
@@ -4408,6 +4403,10 @@ async function createTool(name, code) {
 
   const rel = `extensions/${name}.js`;
   const full = path.join(INSTALL_ROOT, rel);
+  // Loaded here: extras.mjs imports the agent, which imports this file. A
+  // config that can't be read is refused before anything is written.
+  const { readProjectConfigStrict, writeProjectConfig } = await import("../integrations/extras.mjs");
+  readProjectConfigStrict();
   atomicWriteFileSync(full, code);
 
   let registeredName;
@@ -4422,7 +4421,7 @@ async function createTool(name, code) {
     throw new Error(`${rel} loaded but exported no tools — check the module's default export`);
   }
 
-  addExtensionToConfig(rel);
+  writeProjectConfig({ extensions: [...new Set([...(readProjectConfigStrict().extensions || []), rel])] });
 
   return (
     `Created and loaded extension "${registeredName}" (${rel}) — new tool(s) available now: ` +

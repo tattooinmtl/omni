@@ -70,7 +70,7 @@ const CODER = new Set(["coder", "codestral", "codex", "code", "devstral", "deeps
 function nameTier(name) {
   const t = tokens(name);
   if (t.some((x) => FAST.has(x) || /^\d{1,2}b$/.test(x))) return "fast";
-  if (t.some((x) => STRONG.has(x)) || /gpt-5(?!\.\d+-codex-spark)|gpt-4\.1(?!-mini|-nano)|glm-5(?![.\d]*-turbo)|minimax-m3\b|\/m3$/i.test(name)) return "strong";
+  if (t.some((x) => STRONG.has(x)) || /gpt-5(?!\.\d+-codex-spark)|gpt-4\.1(?!-mini|-nano)|glm-5(?![.\d]*-turbo)|minimax-m[3-9]\b|\/m[3-9]$/i.test(name)) return "strong";
   return "balanced";
 }
 const LOCAL = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::|\/|$)/i;

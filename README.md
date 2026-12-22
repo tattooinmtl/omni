@@ -26,6 +26,30 @@ built-in `fetch`.
 The full record of every release is in [CHANGELOG.md](CHANGELOG.md).
 `omni --version` tells you which one you have.
 
+**3.6.88 – 3.6.90**
+- **A full audit, fixed:** every file was read, and the errors found were
+  repaired: work that could be lost, questions that hid part of what you
+  approve, text from web pages that could pass for instructions, and many
+  smaller ones.
+
+**3.6.72 – 3.6.87**
+- **Risky commands always ask:** auto mode (`/yolo`) asks before every
+  high-risk command, git commands that throw away work included.
+- **Replies that stop or come back empty are noticed:** they time out or are
+  retried instead of ending the turn in silence.
+- **Current MCP protocol**, and `/cost` counts sub-agents too.
+
+**3.6.62 – 3.6.71**
+- **Omni has its own brain:** `/brain` searches it, `/brain view` shows it live
+  in 3D on a local page, and `/brain sync` (off by default) shares it with
+  omni.brains.
+- **`/gguf-scan`** checks model files for hidden malware.
+
+**3.6.50 – 3.6.61**
+- **Termux, Linux and macOS installers** that install what they need.
+- **`/yolo`, `/feedback` and `/auto-compact`**, and /commands you can type
+  while Omi works.
+
 **3.6.49**
 - **Pick each app's brain:** the `/dashboard` Brains table has a picker per
   app: omni.brains, the Global Brain, an Obsidian vault, or none. Switch
@@ -272,12 +296,17 @@ the failure:
 - **Server error (5xx), no reply, or dropped connection:** tried once more on
   the same hop, then on a hop with a different endpoint.
 
+With the built-in chain, Omni asks before the first switch to another
+provider, because that provider then gets the conversation. `y` allows it for
+this session, `a` always. A chain you set yourself, auto mode, and runs with
+nobody to ask switch without asking, and say so.
+
 A key that failed is left alone for a while: as long as the provider's
 `retry-after` says, or 1 minute after a 429, 1 hour after a spent quota, and
 6 hours after a rejected key. Later steps and sub-agents skip it too. Once
 your own model's wait is over, the next request goes back to it.
 
-A provider that sends no reply within 120 s counts as down. Local servers
+A provider that sends no reply within 45 s counts as down. Local servers
 (`localhost`) are exempt, unless that provider sets its own `timeoutMs`.
 
 ```powershell
@@ -667,9 +696,12 @@ box stays usable while the agent works:
   queued; Shift+drag still selects text, `OMNI_MOUSE=0` turns clicks off.
 - **Several /commands and /skills in one prompt:** `/brainstorming /python
   make a game`, `/python /auto-compact 80 /compact make a game`, and `make a
-  game with /brainstorming and /compact` all run every `/command` in order,
-  load every `/skill`, and send the remaining prompt text for one turn. Each
-  recognised name shows in blue.
+  game with /brainstorming` run every `/command` in order, load every
+  `/skill`, and send the remaining prompt text for one turn. Skills and
+  commands that only show something (`/status`, `/diff`…) work anywhere. A
+  command that changes something runs only at the start, before any text, so
+  `explain what /clear does` clears nothing. Names inside a multi-line paste
+  never run. Each name that will run shows in blue.
 - **`/btw <note>` while the agent works** goes straight into the running turn.
   The agent reads it at its next step and adjusts without stopping.
 - **Esc** interrupts the turn, including a running shell command. Arrow keys
@@ -818,7 +850,8 @@ full contract is in [docs/EXTENDING.md](docs/EXTENDING.md#hooks).
 A Markdown file in `.omni/commands/` (this project) or
 `~/.omni/agent/commands/` (every project) becomes a slash command:
 `review.md` is `/review`, and `.omni/commands/git/pr.md` is `/git:pr`. Its
-text is what gets sent, as if you had typed it.
+text is what gets sent, as if you had typed it. A project's own load once you
+trust the folder (`/workspace trust`).
 
 ```markdown
 ---
@@ -886,7 +919,8 @@ The agent can pass `model: "session"` to keep a sub-agent on your model.
 
 Add your own as `.omni/agents/<name>.md` (this project) or
 `~/.omni/agent/agents/<name>.md` (every project). A project agent with a
-shipped name replaces it.
+shipped name replaces it. A project's own load once you trust the folder
+(`/workspace trust`).
 
 ```markdown
 ---
@@ -1345,7 +1379,7 @@ each request, so providers that reject mid-conversation system messages
 
 ## Skills
 
-About 220 skills ship in `skills/`, covering languages, frameworks, creative
+188 skills ship in `skills/`, covering languages, frameworks, creative
 work, research and agent orchestration. Each is a `/slash-command`, and the
 agent can find and load them itself with `find_skill` / `invoke_skill`.
 Skills are discovered from:

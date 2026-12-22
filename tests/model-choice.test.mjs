@@ -57,6 +57,7 @@ await ok("tasks are read by what they need", () => {
 
 await ok("model names give a tier without mistaking MiniMax for mini", () => {
   assert.equal(mc.modelProfile("minimax.io/m3", { id: "MiniMax-M3" }).tier, "strong");
+  assert.equal(mc.modelProfile("minimax.io/m4", { id: "MiniMax-M4" }).tier, "strong");
   assert.equal(mc.modelProfile("minimax.io/m3.1-flash", { id: "MiniMax-M3.1-Flash" }).tier, "fast");
   assert.equal(mc.modelProfile("openai/gpt-4.1-mini", { id: "gpt-4.1-mini" }).tier, "fast");
   assert.equal(mc.modelProfile("x/claude-opus-5-5", { id: "claude-opus-5-5" }).tier, "strong");

@@ -109,6 +109,14 @@ export function isFolderTrusted(dir) {
   return Boolean(readTrust()[trustKey(dir)]);
 }
 
+// Whether `cwd` ships its own .omni/<kind> (agents, commands) that is left out
+// because the folder isn't trusted: those files are instructions to the model.
+export function untrustedProjectFiles(kind, cwd = process.cwd()) {
+  if (isFolderTrusted(cwd)) return false;
+  try { return fs.readdirSync(path.join(cwd, ".omni", kind)).length > 0; } catch { return false; }
+}
+export const TRUST_HINT = "this folder's own are not loaded: it is not trusted (/workspace trust)";
+
 export function trustFolder(dir) {
   const trust = readTrust();
   trust[trustKey(dir)] = { trustedAt: new Date().toISOString() };

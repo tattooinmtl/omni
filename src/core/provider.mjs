@@ -331,7 +331,7 @@ function ensureValidBaseUrl(provider, context = "provider") {
 // completion tokens", Anthropic-style "max_tokens: 9000 > 4096".
 export function maxTokensCapFrom(text) {
   const s = String(text || "");
-  if (!/max_tokens|max_completion_tokens|completion tokens|output tokens/i.test(s)) return null;
+  if (!/max_tokens|max_completion_tokens|max_output_tokens|completion tokens|output tokens/i.test(s)) return null;
   const m = s.match(/(?:less than or equal to|<=|at most|maximum(?: value)?(?: for \S+)? is|cannot exceed|must not exceed|up to)\s*`?(\d{2,7})`?/i)
     || s.match(/max_tokens\S*:?\s*\d+\s*>\s*(\d{2,7})/i);
   const n = m ? Number(m[1]) : NaN;
@@ -354,7 +354,7 @@ async function postWithTokenCap(url, model, body, { signal, onTokenCap, timeoutM
     const text = await res.text().catch(() => "");
     noteRefusal(model.provider, res.status, extractProviderMessage(text) || text);
     const cap = res.status === 400 && attempt === 0 ? maxTokensCapFrom(extractProviderMessage(text) || text) : null;
-    const field = body.max_completion_tokens ? "max_completion_tokens" : "max_tokens";
+    const field = ["max_completion_tokens", "max_output_tokens"].find((f) => body[f]) || "max_tokens"; // max_output_tokens: the Responses API
     if (cap && body[field] && cap < body[field]) {
       body[field] = cap;
       model.maxTokens = cap;
@@ -682,8 +682,8 @@ async function consumeCompletionStream(res, onToken) {
   let chunk;
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    // The last line may come without its newline.
+    buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
     const lines = buffer.split("\n");
     buffer = lines.pop() || "";
     for (const line of lines) {
@@ -701,6 +701,7 @@ async function consumeCompletionStream(res, onToken) {
       if (choice.finish_reason) finishReason = choice.finish_reason;
     }
     if (chunk?.usage) usage = chunk.usage;
+    if (done) break;
   }
   return { message: { role: "assistant", content }, finishReason, usage };
 }
@@ -771,9 +772,8 @@ async function consumeStream(res, onToken) {
 
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
+    // The last line may come without its newline.
+    buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
     const lines = buffer.split("\n");
     // Keep the last incomplete line in the buffer
     buffer = lines.pop() || "";
@@ -847,6 +847,7 @@ async function consumeStream(res, onToken) {
     if (chunk && chunk.usage) {
       usage = chunk.usage;
     }
+    if (done) break;
   }
 
   closeReasoning(); // a reply that was all reasoning

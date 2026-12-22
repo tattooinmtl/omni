@@ -114,6 +114,15 @@ await ok("images need an OK: refused with no one to ask, or on no; nothing is se
   assert.equal(seen.length, 0);
 });
 
+await ok("a file that is already there is never written over: the new one gets a free name", async () => {
+  fs.writeFileSync(path.join(work, "keep.png"), "mine");
+  const out = await t.image_generate({ prompt: "a logo", path: "keep.png" }, asker("y").ctx);
+  assert.match(out, /keep-2\.png/);
+  assert.equal(fs.readFileSync(path.join(work, "keep.png"), "utf8"), "mine");
+  assert.equal(fs.readFileSync(path.join(work, "keep-2.png"), "utf8"), "JPEGDATA");
+  seen.length = 0;
+});
+
 await ok("an image is made, downloaded and saved where asked; 'a' covers the rest of the session", async () => {
   const a = asker("a");
   const out = await t.image_generate({ prompt: "A flat orange robot logo with the word \"OMNI\"", path: "brand/logo.png", aspect_ratio: "1:1" }, a.ctx);

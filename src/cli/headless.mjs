@@ -13,6 +13,16 @@
 // a hook blocked the prompt, interrupted); 3 it hit --max-turns first.
 
 export const OUTPUT_FORMATS = ["text", "json", "stream-json"];
+// `omni install <name>`, `list`, `search [words]`… are package commands. With
+// more words than such a command takes ("omni list the files here") it is a
+// prompt that happens to start with one of them.
+const PKG_CMDS = new Set(["install", "uninstall", "remove", "list", "search"]);
+export function isPackageCommand(args) {
+  if (!PKG_CMDS.has(args[0])) return false;
+  const words = args.slice(1).filter((a) => !a.startsWith("--"));
+  return words.length <= (args[0] === "list" ? 0 : 1);
+}
+
 export const EXIT = { done: 0, error: 1, aborted: 1, max_turns: 3 };
 
 // Pull the headless flags out of `args` (mutating it, like the other flags in

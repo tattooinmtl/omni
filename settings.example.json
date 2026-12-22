@@ -7,10 +7,11 @@
 // To use this template: copy it to that location and fill in your keys, OR just
 // run Omni once and set keys from the REPL with `/apikey <provider> <key>`.
 // Only whole-line `//` comments are supported. Keys may also come from
-// environment variables (OMNI_<PROVIDER>_KEY), which override the file.
+// environment variables (OMNI_<PROVIDER>_KEY): they fill in keys left "" here,
+// a key saved in the file wins.
 {
-  "defaultProvider": "nvidia",
-  "defaultModel": "nvidia/nemotron-3-ultra-550b-a55b",
+  "defaultProvider": "xkiro",
+  "defaultModel": "xkiro/mistral-medium-3.5",
   "reasoning": "medium",
   "maxToolIterations": 30,
   "diffPreview": true,
@@ -153,8 +154,8 @@
   // own folder of .gguf files; manage with /llama list|start|stop|status.
   // binDir "" auto-detects <install>/server (or legacy <install>/llama). contextSize "auto" (or 0) loads the
   // model's full trained context from the GGUF header, capped at maxAutoContext
-  // to bound RAM/VRAM. ngl is GPU layers (0 = CPU only, the safe default —
-  // only raise it on a machine with a working GPU). defaultModel loads on
+  // to bound RAM/VRAM. ngl is GPU layers: 99 = all of them, 0 = CPU
+  // only (set 0 on a machine without a working GPU). defaultModel loads on
   // a bare /llama start.
   "llama": {
     "binDir": "",

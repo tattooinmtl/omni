@@ -55,7 +55,9 @@ function ensureSettings() {
     fail("settings.example.json not found at project root");
   }
   if (!fs.existsSync(dst)) {
-    fs.copyFileSync(src, dst);
+    // Without the example's // lines: settings.json is read as plain JSON by
+    // other tools too.
+    fs.writeFileSync(dst, fs.readFileSync(src, "utf8").replace(/^[^\S\n]*\/\/.*\r?\n/gm, ""));
     log("Created agent/settings.json from settings.example.json");
   } else {
     log("agent/settings.json already exists (kept as-is)");

@@ -28,7 +28,7 @@ process.env.OMNI_HOME = home;
 
 const { connectCommand, disconnectCommand, connectionsLines } = await import("../src/cli/services-cmd.mjs");
 const { SERVICES_DIR, serviceFile, definitionFromTarget } = await import("../src/integrations/services.mjs");
-const { AUTH_PATH, getSignIn, authHeaderSync, signInState } = await import("../src/integrations/mcp-auth.mjs");
+const { AUTH_PATH, saveSignIn, getSignIn, authHeaderSync, signInState } = await import("../src/integrations/mcp-auth.mjs");
 const mcp = await import("../src/integrations/mcp.mjs");
 const { impl } = await import("../src/tools/index.mjs");
 const { loadMcpConfig } = await import("../src/integrations/extras.mjs");
@@ -248,6 +248,21 @@ await test("a new service that never connects leaves nothing behind", captured(a
   assert.ok(said(/couldn't connect ghost/), logs.join("\n"));
   assert.ok(!fs.existsSync(path.join(SERVICES_DIR, "ghost.json")));
   assert.ok(!mcp.serverStatuses().some((s) => s.name === "ghost"));
+}));
+
+await test("a service that never connects gives a server of the same name its place back", captured(async () => {
+  const def = { url: `${base}/open` };
+  mcp.addServer("shared", def, { service: false });
+  saveSignIn("shared", { type: "token", accessToken: "old-one", url: def.url });
+  await connectCommand(ctx, "shared http://127.0.0.1:9/mcp", io);
+  assert.ok(said(/couldn't connect shared/), logs.join("\n"));
+  assert.ok(!fs.existsSync(path.join(SERVICES_DIR, "shared.json")));
+  const row = mcp.serverStatuses().find((s) => s.name === "shared");
+  assert.ok(row, "still there");
+  assert.equal(row.service, false);
+  assert.equal(mcp.serverDef("shared"), def);
+  assert.equal(getSignIn("shared").accessToken, "old-one");
+  mcp.removeServer("shared");
 }));
 
 await test("a bad service name is refused before touching disk", captured(async () => {

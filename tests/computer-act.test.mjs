@@ -47,6 +47,16 @@ await ok("every action is off until /computer on", async () => {
   for (const t of ACTS) await assert.rejects(ext[t]({ ref: "w1:e1", text: "x", keys: "a", window: "x", app: "x", from: {}, to: {} }), /computer use is off|Windows only/, t);
 });
 
+await ok("only the launched app's own window counts as its window", () => {
+  const { isLaunched } = mod;
+  assert.ok(isLaunched({ app: "CalculatorApp", title: "Calculator", pid: 5 }, { name: "Calculator", id: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" }));
+  assert.ok(isLaunched({ app: "WINWORD", title: "Document1 - Word", pid: 5 }, { name: "Word", id: "Microsoft.Office.WINWORD.EXE.15" }));
+  assert.ok(isLaunched({ app: "tool", title: "", pid: 5 }, { name: "tool", app: "C:\\apps\\tool.exe" }));
+  assert.ok(isLaunched({ app: "java", title: "", pid: 77 }, { name: "Thing", app: "C:\\apps\\Thing.exe", pid: 77 }));
+  assert.ok(!isLaunched({ app: "chrome", title: "New message - Mail", pid: 5 }, { name: "Notepad", id: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", pid: 0 }));
+  assert.ok(!isLaunched({ app: "?", title: "x", pid: 5 }, { name: "Notepad" }));
+});
+
 if (process.platform !== "win32") {
   console.log("  SKIP the desktop checks need Windows");
   console.log(`\n${pass} passed, ${fail} failed`);
@@ -160,6 +170,9 @@ try {
     assert.match(yes.asked.at(-1), /type into powershell: omni was here/);
     const no = asker((summary) => (/^type into/.test(summary) ? "n" : "y"));
     await assert.rejects(ext.computer_type({ ref: refOf(await tree(), /edit "Query"/), text: "rm -rf" }, no.ctx), /did not let Omni type that/);
+    const long = `echo ${"a".repeat(120)}\nthe-end`;
+    await assert.rejects(ext.computer_type({ ref: refOf(await tree(), /edit "Query"/), text: long }, no.ctx), /did not let/);
+    assert.ok(no.asked.at(-1).endsWith(`type into powershell: ${long}`), "the whole text is shown");
     assert.match(await tree(), /edit "Query" value="omni was here"/);
   });
 
@@ -201,6 +214,8 @@ try {
   await ok("every action is logged, with thumbnails of the window before and after", async () => {
     const lines = fs.readFileSync(path.join(home, "computer-actions.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     const done = lines.filter((l) => !l.error);
+    assert.ok(lines.some((l) => l.args?.text === "(13 characters)"), "how much was typed");
+    assert.doesNotMatch(JSON.stringify(lines), /omni was here|hunter2/, "not what");
     assert.ok(done.length >= 6, `${done.length} lines`);
     assert.ok(lines.some((l) => l.error && /password/.test(l.error)), "a refused action is logged too");
     const last = done.at(-1);

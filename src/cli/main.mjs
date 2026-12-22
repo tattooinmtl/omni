@@ -31,14 +31,14 @@ import { currentVersion } from "../integrations/update-check.mjs";
 import { dispatchCommand, findCommand, skillLoadedLine, slashKind, parseSlashLine } from "./commands.mjs";
 import { loadScannedSkills, applySkillIndexSetting } from "../core/skill-index.mjs";
 import { loadInstructions } from "../core/instructions.mjs";
-import { loadHooks, runHooks, submitPromptHooks } from "../core/hooks.mjs";
+import { loadHooks, runHooks, submitPromptHooks, submitSkillHooks } from "../core/hooks.mjs";
 import { setPermissionMode, getPermissionMode } from "../core/permission-mode.mjs";
-import { parseHeadlessFlags, captureStdout, streamSessionEvents, buildResult, readStdin, logFailure, EXIT } from "./headless.mjs";
+import { parseHeadlessFlags, isPackageCommand, captureStdout, streamSessionEvents, buildResult, readStdin, logFailure, EXIT } from "./headless.mjs";
 import { loadTemplates, expandTemplate } from "../core/templates.mjs";
 import { loadAgents, agentSystemPrompt, agentPermissions, agentAllowedTools } from "../core/agents.mjs";
 import { loadLearnedSkills } from "../core/skill-learn.mjs";
 import { isSessionCode } from "../core/config.mjs";
-import { isFolderTrusted } from "../core/workspace.mjs";
+import { isFolderTrusted, untrustedProjectFiles, TRUST_HINT } from "../core/workspace.mjs";
 import { publishActivity } from "../local/activity-bus.mjs";
 import { canAskInTerminal, oneShotAsker } from "./oneshot-ask.mjs";
 
@@ -161,8 +161,8 @@ export async function main(args) {
   // the cwd — .mcp.json discovery, session slugs, project detection — because
   // it may chdir into the workflow hub or ask to trust the launch folder.
   // Package/key subcommands never touch the workspace, so they skip it.
-  const PKG_CMDS = new Set(["install", "uninstall", "remove", "list", "search"]);
-  if (!PKG_CMDS.has(args[0]) && !args.includes("--set-key")) {
+  const isPkgCmd = isPackageCommand(args);
+  if (!isPkgCmd && !args.includes("--set-key")) {
     await initWorkspace({
       settings,
       // A headless run must never stop to ask which folder to trust.
@@ -208,7 +208,7 @@ export async function main(args) {
 
   // Package-management subcommands run once and exit (no model/API key needed):
   //   omni install <name> | uninstall <name> | list | search <query>
-  if (PKG_CMDS.has(args[0])) {
+  if (isPkgCmd) {
     const [sub, ...rest] = args;
     const baseUrl = process.env.OMNI_REGISTRY || project.registry || DEFAULT_REGISTRY;
     try {
@@ -419,6 +419,9 @@ export async function main(args) {
   // One-shot / headless: `omni "do this"`, `omni -p "do this" --output json`,
   // `omni /skill args`, `omni /template args`, or the prompt piped on stdin
   // with -p. Runs once and exits with a code scripts can act on (EXIT).
+  // Every flag Omni knows was taken out of args above.
+  const unknown = args.filter((a) => /^--./.test(a));
+  if (unknown.length) warnLine(`ignored ${unknown.join(", ")}: not a flag Omni knows (put the prompt in quotes to keep it as text)`);
   let promptArg = args.filter((a) => !a.startsWith("--")).join(" ").trim();
   if (!promptArg && (headless.print || jsonOut)) promptArg = await readStdin();
   if (promptArg || headless.print || jsonOut) {
@@ -473,8 +476,11 @@ export async function main(args) {
         if (r?.closed) return finish("done");
       }
       if (multi.skills.length) {
+        const hooked = await submitSkillHooks(promptArg, multi.text);
+        for (const err of hooked.errors) warnLine(`hook ${err}`);
+        if (hooked.denied) return finish("error", `prompt blocked by hook ${hooked.by}: ${hooked.reason}`);
         for (const sk of multi.skills) infoLine(skillLoadedLine(sk));
-        await applySkills(multi.skills, multi.text, messages, session, { contextMode: ctx.contextMode });
+        await applySkills(multi.skills, hooked.task, messages, session, { contextMode: ctx.contextMode });
       } else if (multi.text) {
         const hooked = await submitPromptHooks(multi.text);
         for (const err of hooked.errors) warnLine(`hook ${err}`);
@@ -486,9 +492,13 @@ export async function main(args) {
         return finish("done");
       }
     } else if (skill) {
+      const hooked = await submitSkillHooks(promptArg, promptArg.slice(firstWord.length).trim());
+      for (const err of hooked.errors) warnLine(`hook ${err}`);
+      if (hooked.denied) return finish("error", `prompt blocked by hook ${hooked.by}: ${hooked.reason}`);
       infoLine(skillLoadedLine(skill));
-      await applySkill(skill, promptArg.slice(firstWord.length).trim(), messages, session, { contextMode: ctx.contextMode });
+      await applySkill(skill, hooked.task, messages, session, { contextMode: ctx.contextMode });
     } else {
+      if (kind === "unknown" && untrustedProjectFiles("commands")) warnLine(`${firstWord} is not a command here: ${TRUST_HINT}`);
       const text = kind === "template"
         ? expandTemplate(ctx.templates.get(firstWord.toLowerCase()), promptArg.slice(firstWord.length))
         : promptArg;
@@ -504,8 +514,10 @@ export async function main(args) {
     // an agent run is never routed.
     let agent = null;
     if (headless.agent) {
-      agent = loadAgents().get(headless.agent) || null;
-      if (!agent) return finish("error", `no agent named "${headless.agent}" (/agents lists them)`);
+      // A project agent spawned into its own worktree: the project is trusted,
+      // the copy's folder is new.
+      agent = loadAgents(process.env.OMNI_PROJECT_AGENT === headless.agent ? { projectTrusted: true } : {}).get(headless.agent) || null;
+      if (!agent) return finish("error", `no agent named "${headless.agent}" (/agents lists them)${untrustedProjectFiles("agents") ? `; ${TRUST_HINT}` : ""}`);
       messages[0] = { ...messages[0], content: agentSystemPrompt(messages[0].content, agent) };
       if (agent.model && mi === -1) {
         try { ctx.model = resolveModel(settings, agent.model); } catch (e) { return finish("error", `agent ${agent.name}: ${e.message}`); }

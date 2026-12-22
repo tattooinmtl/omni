@@ -14,7 +14,7 @@ import {
   deleteServiceDef, serviceFile, definitionFromTarget, describeTarget, displayPath,
   isValidServiceName,
 } from "../integrations/services.mjs";
-import { addServer, removeServer, connectServer, serverStatuses, serverDef } from "../integrations/mcp.mjs";
+import { addServer, removeServer, connectServer, serverStatuses, serverDef, serverSnapshot, restoreServer } from "../integrations/mcp.mjs";
 import {
   getSignIn, saveSignIn, deleteSignIn, oauthSignIn, discoverOAuth, signInState,
 } from "../integrations/mcp-auth.mjs";
@@ -194,6 +194,7 @@ export async function connectCommand(ctx, arg = "", io = {}) {
   const shadowed = serverDef(name) && !existing ? serverStatuses().find((s) => s.name === name && !s.service) : null;
   if (shadowed) warnLine(`"${name}" is also defined in ${SOURCE_LABEL[shadowed.source] || shadowed.source}; the service takes its place.`);
 
+  const before = shadowed ? { server: serverSnapshot(name), signIn: getSignIn(name) } : null;
   const file = writeServiceDef(name, def);
   addServer(name, def, { service: true });
   try {
@@ -203,11 +204,13 @@ export async function connectCommand(ctx, arg = "", io = {}) {
     if (!existing) infoLine(c.dim(`saved to ${displayPath(file)}`));
   } catch (e) {
     if (!existing) {
-      // Nothing half-made left behind for a service that never worked.
-      removeServer(name);
+      // Nothing half-made left behind for a service that never worked, and the
+      // server it stood in for is back as it was.
       deleteServiceDef(name);
-      deleteSignIn(name);
+      if (before?.server) restoreServer(before.server); else removeServer(name);
+      if (before?.signIn) saveSignIn(name, before.signIn); else deleteSignIn(name);
       errorLine(`couldn't connect ${name}: ${e.message}`);
+      if (before?.server) infoLine(`"${name}" from ${SOURCE_LABEL[shadowed.source] || shadowed.source} is in use again`);
     } else {
       errorLine(`couldn't connect ${name}: ${e.message}`);
       infoLine(`its definition stays in ${displayPath(file)} — /disconnect ${name} removes it`);

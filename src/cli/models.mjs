@@ -2,7 +2,7 @@
 // Every function takes the mutable CLI context `ctx` (see main.mjs).
 
 import { c, infoLine, warnLine, errorLine } from "../ui.mjs";
-import { saveSettings, removeProvider, resolveModel, providerKeyMissing, providerKeyEnvVar, setProviderKey, isRetiredMiniMaxId, MINIMAX_PROVIDER } from "../core/config.mjs";
+import { saveSettings, removeProvider, resolveModel, providerKeyMissing, setProviderKey, isRetiredMiniMaxId, MINIMAX_PROVIDER } from "../core/config.mjs";
 import { detectContextWindow, formatContextSize } from "../core/context.mjs";
 import { setLastProvider } from "../core/last-provider.mjs";
 import { listProviderModelDetails, probeModel, authHeaders } from "../core/provider.mjs";
@@ -428,7 +428,11 @@ export async function switchToProvider(ctx, provKey) {
 export async function doctorModel(ctx, keyOrProvider = "") {
   const wanted = String(keyOrProvider || "").trim();
   let key = wanted || ctx.model.key;
-  if (ctx.settings.providers[wanted] && !ctx.settings.models[wanted]) key = ctx.model.key;
+  if (ctx.settings.providers[wanted] && !ctx.settings.models[wanted]) {
+    // A provider: the model in use when it is that provider's, else its first one.
+    key = ctx.model.providerName === wanted ? ctx.model.key : firstModelOf(ctx.settings, wanted);
+    if (!key) { errorLine(`${wanted} has no models yet: load them with /provider ${wanted}`); return { ok: false, message: "no models" }; }
+  }
   if (!ctx.settings.models[key] && wanted.includes("/")) {
     const slash = wanted.indexOf("/");
     const prov = wanted.slice(0, slash);
@@ -1130,11 +1134,12 @@ export async function openProviderCard(ctx, start = null, io = {}) {
     process.stdin.resume();
   }
   let result;
+  let saved = null;   // a provider the card connected: it stays, whatever happens next
   try {
     result = await runCard({
       state, input, out,
       size: io.size || (() => ({ cols: process.stdout.columns || 80, rows: process.stdout.rows || 24 })),
-      connect: (form) => connectProviderFromCard(ctx, form),
+      connect: async (form) => { const r = await connectProviderFromCard(ctx, form); saved = r; return r; },
       choose: (model) => testModelFromCard(ctx, model, { probe: io.probe }),
     });
   } finally {
@@ -1143,7 +1148,12 @@ export async function openProviderCard(ctx, start = null, io = {}) {
       ctx.rl?.resume();
     }
   }
-  if (!result) { infoLine("provider setup closed — nothing changed"); return null; }
+  if (!result) {
+    infoLine(saved
+      ? `provider setup closed — ${saved.label} was saved; still using ${ctx.model?.key || "no model"} (/provider ${saved.provider} to switch)`
+      : "provider setup closed — nothing changed");
+    return null;
+  }
   ctx.model = resolveModel(ctx.settings, result.model.key);
   setLastProvider(ctx.model.key, "/login");
   await saveSettings(ctx.settings);
@@ -1173,8 +1183,12 @@ export function buildDisconnectRows(settings) {
 
 export async function disconnectInteractive(ctx, arg) {
   // Non-interactive fast path: /logout <provider>
-  const directName = (arg || "").trim();
+  let directName = (arg || "").trim();
   if (directName) {
+    if (!ctx.settings.providers[directName]) {
+      const known = resolveProviderAlias(ctx.settings, directName);
+      if (ctx.settings.providers[known]) directName = known;
+    }
     const p = ctx.settings.providers[directName];
     if (!p) { errorLine(`unknown provider "${directName}" — try /providers to see the list.`); return; }
     if (!providerHasKey(p)) { infoLine(`${directName} has no API key set.`); return; }

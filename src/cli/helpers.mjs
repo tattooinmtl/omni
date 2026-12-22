@@ -272,7 +272,7 @@ export function reportInsecureEndpoint(model) {
   } catch {
     return false;
   }
-  const isLoopback = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
+  const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.protocol !== "http:" || isLoopback) return false;
   warnLine(`Provider "${model.providerName}" uses plaintext http:// to ${url.hostname} — requests and model responses are unencrypted and can be tampered with in transit.`);
   return true;

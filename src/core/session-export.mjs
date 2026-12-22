@@ -62,7 +62,8 @@ function prettyArgs(raw) {
 export function toMarkdown(entries, { title = "Omni session", code = "", started = "" } = {}) {
   const lines = [`# ${title}`, ""];
   if (code || started) lines.push(`${[started && `Started ${started}`, code && `Resume with \`omni --resume ${code}\``].filter(Boolean).join(" · ")}`, "");
-  const fence = (s) => "```" + (s.includes("```") ? "~" : "");
+  // Longer than any run of backticks inside, or the text would end it.
+  const fence = (s) => "`".repeat(Math.max(3, ...(String(s).match(/`+/g) || []).map((r) => r.length + 1)));
   for (const e of entries) {
     if (e.role === "user") lines.push("## You", "", e.text, "");
     else if (e.role === "assistant") {
