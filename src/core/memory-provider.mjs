@@ -563,7 +563,8 @@ export function memorableText(msg) {
   return text.replace(STEERING_PREFIX_RE, "");
 }
 
-// Scans user AND assistant messages for cue phrases (typed statements of
+// Scans the user's messages (never the assistant's: its "I will never…" is
+// not the user's constraint) for cue phrases (typed statements of
 // preference/constraint/decision/correction/outcome) and weighs+places a
 // matching sentence straight into the index (layeredProvider.propose — no
 // review step). Sentences that don't match a cue but look like real,
@@ -576,7 +577,7 @@ export function extractAtomsFromMessages(messages, { source = "session" } = {}) 
   const created = [];
   let catchAllUsed = 0;
   for (const msg of messages || []) {
-    if (msg.role !== "user" && msg.role !== "assistant") continue;
+    if (msg.role !== "user") continue;
     // Keys out first: memory goes into later prompts, to any provider.
     const text = redactForModel(memorableText(msg));
     for (const sentence of sentencesOf(text)) {
@@ -588,7 +589,7 @@ export function extractAtomsFromMessages(messages, { source = "session" } = {}) 
       if (cue) {
         type = cue.type; confidence = cue.weight;
       } else if (
-        msg.role === "user" && catchAllUsed < MAX_CATCHALL &&
+        catchAllUsed < MAX_CATCHALL &&
         sentence.length >= 24 && !sentence.endsWith("?") &&
         !FILLER_RE.test(sentence.trim()) && !CODE_LIKE_RE.test(sentence)
       ) {

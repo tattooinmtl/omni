@@ -116,12 +116,16 @@ assert("filler acknowledgments are never captured, even at low confidence",
   catchAll, (list) => !list.some((a) => /sounds good/i.test(a.text)));
 assert("questions are never captured by the catch-all tier",
   catchAll, (list) => !list.some((a) => a.text.includes("?")));
-assert("assistant text is scanned for cue phrases but not the catch-all tier (avoids restating the same fact twice)",
+assert("the assistant repeating a fact does not capture it twice",
   catchAll, (list) => list.filter((a) => /staging database/.test(a.text)).length === 1);
 
 // ---- Keys never reach memory ------------------------------------------------
 // Memory is put into later prompts, to any provider. A key typed in a sentence
 // or shown by a failing tool was stored as it was.
+
+assert("Omni's own sentences are never stored as the user's words",
+  extractAtomsFromMessages([{ role: "assistant", content: "I will never touch the payroll folder. We decided to use plum jam." }], { source: "test" }),
+  (list) => list.length === 0);
 
 const patternKey = "sk-fake0000abcdef1111ghijkl2222mnop", oddKey = "plainkeywithnoprefix-formemory";
 process.env.OMNI_FAKEPROVIDER_KEY = oddKey;
