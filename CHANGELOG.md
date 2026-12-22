@@ -8,9 +8,45 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.88 — 2026-12-21
+
+- **Shipped:** this PR · — · TattooAI/omni-errors-audit-fixes-5d6746 · 3edeba10-155a-4a30-9cb9-1749ceadbbd1
+- The 16 high errors of the full audit of 3.6.87 (`docs/OMNI-AUDIT.md`, local), each with a test that fails on the old code.
+- **API keys no longer leak.**
+  - A key that only the environment holds was written to `settings.json` in plain text by the second load and save of one run. The first load had put it into the shared defaults, so the next one took it for a saved key.
+  - The session log removed only keys of a known shape. It now removes every configured key.
+  - Memory stored keys typed in a sentence, or shown by a failing tool, and memory goes into later prompts to any provider. They are removed first.
+- **Nothing runs that wasn't asked for.**
+  - A tool call whose arguments arrived cut or garbled ran with no arguments. It is refused, the model is told, and the broken JSON isn't sent back.
+  - The risk check now sees deletes on a second line, in `{ }`, after `then`/`do`, and inside `cmd /c`, `bash -c`, `pwsh`; git commands behind git's own options (`git -C repo reset --hard`); and writes to Omni's settings through `~`, `$HOME` or `%USERPROFILE%`.
+  - Plan mode took `git branch -D`, `git diff --output=`, `git remote -v add` and `dir (Remove-Item x)` for reads. It refuses them.
+  - `find_files` with a pattern like `--exec=node` ran every file found. The pattern is only a pattern now.
+  - A `settings.json` with `//` comments lost its Docker or SSH shell backend without a word, and commands ran on this PC. Comments are read; a file that can't be parsed but names Docker or SSH stops the command.
+- **No more lost work.**
+  - A zip update on Windows replaced `omni.config.json`, so installed packages and MCP servers were gone. New `install/merge-config.mjs` keeps the user's file and adds only settings, extensions and skills that are new in the release.
+  - `git_commit` on a folder committed its `.env`, and with a very long file list also `node_modules`. It checks the files really staged, and says what it left out.
+  - `apply_patch` matched inside a line (`x = 1` changed `max = 1`). It matches whole lines, and removing a line no longer leaves an empty one.
+  - An answer that mentions the `<think>` tag was cut there. The API server and the Anthropic and Responses providers had their own copies of that cut; all use one version now.
+  - On providers without native tools, edits lost their first line's indentation and files their final newline.
+- **No more hidden failures.**
+  - `run_shell` output over 30,000 characters lost its end, exit code included. The middle is cut instead.
+  - `stop_process` stopped only the shell, and the dev server kept its port. It stops the whole tree.
+  - One `GET //` to the brain view ended Omni. It gets a 400.
+- Filled in the Shipped line of 3.6.87 (#150).
+- Tests: new `git-commit-safety.test.mjs`; additions to `settings-save`, `redact-secrets`, `memory`, `leaked-calls`, `busy-slash-yolo`, `model-choice`, `permission-mode`, `tools`, `shell-backends`, `installer-runtime` (the real `Update-FromZip` against a made-up release), `toolcalls`, `shell-exec`, `neuralview-server`.
+- Still open:
+  - The audit's medium and low errors (`docs/fix_plan.md`, local). Linux, macOS and Termux are left for later at the user's request, including the `install.sh` half of the `omni.config.json` loss.
+  - The API server has the same `GET //` crash (`src/cli/serve.mjs`, V1 in the plan).
+  - A key already written to a `settings.json`, a session log or memory by an older version stays there: nothing cleans old files.
+  - A zip update keeps the user's values, so a changed default (theme, registry address) or a new shipped MCP server doesn't reach an install that has the old one.
+  - A `<think>` pair written in plain words, with no backticks or quotes ("between <think> and </think>"), still loses the text between the tags.
+  - Command checks still match text: they can't see inside `node -e`, a script or a variable. A line that starts with `rm` or `del` inside a multi-line quoted text now asks.
+  - A Qwen-style text call whose `arguments` is a broken JSON string still runs with none (`src/core/toolcalls.mjs`, `parseBlock`); only native calls are checked.
+  - Not run against a live provider, a real Docker or SSH host, or a real zip download.
+
 ## 3.6.87 — 2026-12-18
 
-- **Shipped:** this PR · — · TattooAI/unruffled-nobel-cb17b1 · be218a5e-d130-463e-8637-704a28735328
+- **Shipped:** [#150](https://github.com/tattooinmtl/omni/pull/150) · 7b32245 · TattooAI/unruffled-nobel-cb17b1 · be218a5e-d130-463e-8637-704a28735328
 - **`run_shell` no longer runs browser sign-ins; it hands them back.** On 2026-12-18 the agent ran `npx vercel login 2>&1 | Select-Object -Last 20` through `run_shell`. The pipe held the device link back until the command ended. The 120 s timeout then stopped the CLI that owned the code while the user was still signing in by email (Vercel's 6-digit code), so every link the user got was already dead. Each retry made a new code, and Vercel rate-limited the account. Now `vercel login` (also `vc`, through `npx`/`pnpm dlx`/`bunx`/`yarn dlx`), `gh auth login`, `npm login`/`adduser`, `az login`, `gcloud auth [application-default] login`, `firebase login`, `wrangler login`, `netlify login`, `supabase login`, `railway login`, `heroku login`, `fly auth login` and `aws sso login` get a `NOT RUN:` answer. It tells the model to ask the user to run the command in their own terminal, or to start it once with `start_process`, pass on the link once, and never restart or retry it. Logins with a token or service identity (`--with-token`, `--token`, `--service-principal`, `--identity`, `--cred-file`, `--federated-token`) still run. `dry_run` still reports. The `run_shell` description says so in one sentence.
   - How: `signInCommand(command)` in `src/tools/index.mjs` checks each `;`/`&&`/`|` segment of the command, after any launcher (`npx -y`, `pnpm dlx`, `cmd /c`, `&`…), with path and `@version` stripped from the program name.
 - This was not Omni's `/connect vercel` (MCP OAuth): no Vercel service or sign-in had been saved, and the session log shows the CLI device flow.
