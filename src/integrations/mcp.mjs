@@ -412,7 +412,10 @@ function connectSse(name, def) {
     if (!res.ok || !res.body) throw new Error(`MCP SSE ${res.status}: ${conn.url}`);
     await readSse(res.body, ({ event, data }) => {
       if (event === "endpoint") {
-        conn.endpoint = new URL(data.trim(), conn.url).href;
+        const endpoint = new URL(data.trim(), conn.url);
+        // Every request there carries this server's headers and sign-in.
+        if (endpoint.origin !== new URL(conn.url).origin) throw new Error(`MCP server "${name}" asked for its messages on another site (${endpoint.origin}): refused`);
+        conn.endpoint = endpoint.href;
         gotEndpoint(conn.endpoint);
         return false;
       }
