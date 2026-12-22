@@ -59,7 +59,7 @@ install with a database, a loose `%USERPROFILE%\.env`) is reported by the OmniBo
 | `src/cli/omnibots-cmd.mjs` | The `/omnibots` command. It runs the launcher's tools directly |
 | `skills/omnibots/SKILL.md` | For plain-language requests ("start omnibots") |
 | `tests/omnibots-launcher.test.mjs` | The tests: `node tests/omnibots-launcher.test.mjs` |
-| `extensions/omnibots-launcher.json` | Created by the launcher: which Python works for each OmniBots folder, on this PC. Git-ignored, never committed |
+| `omnibots-launcher.json` in Omni's data folder (`~/.omni`, or `OMNI_HOME`) | Created by the launcher: which Python works for each OmniBots folder, on this PC. Git-ignored, never committed |
 
 **Check:** `/help` lists `/omnibots`, and `/omnibots status` answers (running or "not running"), not
 "omnibots launcher is not loaded".
@@ -187,7 +187,7 @@ A git push does not publish that page. Upload `website/` to FastComet for omni.g
   by OmniBots, the doctor included.
 - Without Omni, OmniBots' keys are DPAPI-encrypted in its database, never in a text file.
 - The launcher's status is a short summary. It never passes on provider details or keys.
-- `extensions/omnibots-launcher.json` holds paths from this PC. It stays git-ignored.
+- `omnibots-launcher.json` in Omni's data folder holds paths from this PC. It stays git-ignored.
 
 ## Changing this file
 

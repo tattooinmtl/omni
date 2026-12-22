@@ -21,6 +21,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { plainPage } from "./_plain-page.mjs";
 
 let pass = 0, fail = 0;
 async function ok(label, fn) {
@@ -32,7 +33,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const root = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([a-zA-Z]:)/, "$1")), "..");
 const mod = await import(pathToFileURL(path.join(root, "extensions/browser-use.js")).href);
 const { normalizeDomain, hostAllowed, control, readDevToolsPort } = mod;
-const ext = mod.default.impl;
+const ext = plainPage(mod.default.impl);
 
 // ── 1. the allowlist ───────────────────────────────────────────────────────
 await ok("domains normalize, and a bare TLD or a non-host is refused", () => {

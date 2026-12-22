@@ -34,7 +34,6 @@ import { authHeaderFor, authHeaderSync, refreshSignIn } from "./mcp-auth.mjs";
 
 const CACHE_PATH = path.join(HOME, "mcp-cache.json");
 const TRUST_PATH = path.join(HOME, "mcp-trust.json");
-// OMNI_MCP_RPC_TIMEOUT_MS changes it (tests use a short one).
 // The MCP revision Omni asks for. A server that speaks an older one answers
 // with that (2024-11-05, 2025-03-26, 2025-06-18), and Omni goes on in it:
 // nothing Omni sends depends on the newer revisions. Asking for 2024-11-05,
@@ -44,6 +43,8 @@ export const MCP_PROTOCOL_VERSION = "2025-11-25";
 const OMNI_VERSION = (() => {
   try { return JSON.parse(fs.readFileSync(path.join(INSTALL_ROOT, "package.json"), "utf8")).version || "0.0.0"; } catch { return "0.0.0"; }
 })();
+// How long one call may take. OMNI_MCP_RPC_TIMEOUT_MS changes it (tests use a
+// short one). Time the server spends waiting for the user isn't counted.
 const RPC_TIMEOUT = Number(process.env.OMNI_MCP_RPC_TIMEOUT_MS) > 0 ? Number(process.env.OMNI_MCP_RPC_TIMEOUT_MS) : 30000;
 
 let servers = {}; // { name: def }
@@ -116,18 +117,52 @@ const isNotification = (m) => m && typeof m.method === "string" && m.id == null;
 // moment it connected until the next reconnect.
 function handleNotification(conn, msg) {
   if (msg.method !== "notifications/tools/list_changed" || !conn.ready || conn.dead) return;
-  rpc(conn, "tools/list", {})
+  listTools(conn)
     .then((list) => {
-      if (conn.dead || !Array.isArray(list?.tools)) return;
-      conn.tools = list.tools;
+      if (conn.dead || !list) return;
+      conn.tools = list;
       cacheTools(conn.name, conn.tools);
     })
     .catch(() => { /* keep the list we had */ });
 }
 
+// Every page of a server's tool list, or null when it gave none. A server
+// that keeps handing out the same cursor doesn't loop forever.
+async function listTools(conn) {
+  const out = [];
+  const seen = new Set();
+  let cursor;
+  for (;;) {
+    const page = await rpc(conn, "tools/list", cursor ? { cursor } : {});
+    if (!Array.isArray(page?.tools)) return cursor ? out : null;
+    out.push(...page.tools);
+    cursor = page.nextCursor;
+    if (!cursor || seen.has(cursor)) return out;
+    seen.add(cursor);
+  }
+}
+
+// A call's time limit. It stands still while the server waits for a form or
+// an approval from the user (replyToServer), who may take longer than that.
+function callTimer(conn, onTimeout) {
+  let left = RPC_TIMEOUT, since = 0, t = null;
+  const timer = {
+    pause() { if (t) { clearTimeout(t); t = null; left -= Date.now() - since; } },
+    resume() { if (!t) { since = Date.now(); t = setTimeout(() => { timer.clear(); onTimeout(); }, Math.max(1, left)); t.unref?.(); } },
+    clear() { clearTimeout(t); t = null; conn.timers.delete(timer); },
+  };
+  (conn.timers ??= new Set()).add(timer);
+  if (!conn.asking) timer.resume();
+  return timer;
+}
+
 // Answer a server's request on whichever way back the transport has.
 async function replyToServer(conn, msg) {
-  const answer = await answerServerRequest(conn.name, msg);
+  conn.asking = (conn.asking || 0) + 1;
+  for (const t of conn.timers || []) t.pause();
+  let answer;
+  try { answer = await answerServerRequest(conn.name, msg); }
+  finally { if (!--conn.asking) for (const t of conn.timers || []) t.resume(); }
   const body = JSON.stringify({ jsonrpc: "2.0", id: msg.id, ...answer });
   if (conn.transport === "stdio") {
     if (!conn.dead) conn.proc.stdin.write(body + "\n");
@@ -145,12 +180,16 @@ async function readSse(body, onEvent, signal) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
+  let cr = "";   // a \r that ended a chunk: its \n may start the next one
   try {
     for (;;) {
       if (signal?.aborted) break;
       const { value, done } = await reader.read();
       if (done) break;
-      buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let text = cr + decoder.decode(value, { stream: true });
+      cr = text.endsWith("\r") ? "\r" : "";
+      if (cr) text = text.slice(0, -1);
+      buf += text.replace(/\r\n/g, "\n");
       let cut;
       while ((cut = buf.indexOf("\n\n")) >= 0) {
         const block = buf.slice(0, cut);
@@ -399,16 +438,16 @@ function connectSse(name, def) {
   let gotEndpoint, failEndpoint;
   conn.endpointReady = new Promise((res, rej) => { gotEndpoint = res; failEndpoint = rej; });
   conn.endpointReady.catch(() => {});
-  const failAll = (msg) => {
+  const failAll = (err) => {
     conn.dead = true;
-    failEndpoint(new Error(msg));
-    for (const { reject } of conn.pending.values()) reject(new Error(msg));
+    failEndpoint(err);
+    for (const { reject } of conn.pending.values()) reject(err);
     conn.pending.clear();
   };
   (async () => {
     const headers = await httpHeaders(conn, { Accept: "text/event-stream" });
     const res = await fetch(conn.url, { headers, signal: conn.controller.signal });
-    if (res.status === 401) throw new Error(conn.service ? `MCP HTTP 401: "${name}" needs you to sign in. Run /connect ${name}` : `MCP HTTP 401: "${name}" needs a sign-in`);
+    if (res.status === 401) throw signInError(conn, res);
     if (!res.ok || !res.body) throw new Error(`MCP SSE ${res.status}: ${conn.url}`);
     await readSse(res.body, ({ event, data }) => {
       if (event === "endpoint") {
@@ -424,34 +463,46 @@ function connectSse(name, def) {
       handleIncoming(conn, msg);
       return false;
     }, conn.controller.signal);
-    failAll(`MCP server "${name}" closed its event stream`);
-  })().catch((e) => { if (!conn.controller.signal.aborted) failAll(e.message || String(e)); });
+    failAll(new Error(`MCP server "${name}" closed its event stream`));
+  })().catch((e) => { if (!conn.controller.signal.aborted) failAll(e instanceof Error ? e : new Error(String(e))); });
   return conn;
 }
 
-async function rpcSse(conn, method, params) {
+// A 401: what /connect needs to offer the sign-in.
+function signInError(conn, res) {
+  const err = new Error(conn.service
+    ? `MCP HTTP 401: "${conn.name}" needs you to sign in. Run /connect ${conn.name}`
+    : `MCP HTTP 401: "${conn.name}" needs a sign-in`);
+  err.authRequired = true;
+  err.wwwAuthenticate = res.headers.get("www-authenticate") || "";
+  return err;
+}
+
+async function rpcSse(conn, method, params, call = {}) {
   if (conn.dead) throw new Error("MCP server not running");
   let wait;
   const endpoint = await Promise.race([
     conn.endpointReady,
     new Promise((_, rej) => { wait = setTimeout(() => rej(new Error(`MCP "${conn.name}" sent no endpoint event within ${RPC_TIMEOUT / 1000}s`)), RPC_TIMEOUT); }),
   ]).finally(() => clearTimeout(wait));
-  const id = conn.nextId++;
+  const id = call.id = conn.nextId++;
+  let timer;
   const answer = new Promise((resolve, reject) => {
-    let timer;
-    const settle = (fn) => (v) => { clearTimeout(timer); fn(v); };
-    conn.pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
-    timer = setTimeout(() => {
+    timer = callTimer(conn, () => {
       if (conn.pending.has(id)) { conn.pending.delete(id); reject(new Error(`MCP "${method}" timed out`)); }
-    }, RPC_TIMEOUT);
-    timer.unref?.();
+    });
+    const settle = (fn) => (v) => { timer.clear(); fn(v); };
+    conn.pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
   });
+  answer.catch(() => {});   // the POST below may fail first
   const headers = await httpHeaders(conn, { "Content-Type": "application/json" });
   const res = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }), signal: AbortSignal.timeout(RPC_TIMEOUT) })
-    .catch((e) => { conn.pending.delete(id); throw e?.name === "TimeoutError" ? new Error(`MCP "${method}" timed out`) : e; });
+    .catch((e) => { conn.pending.delete(id); timer.clear(); throw e?.name === "TimeoutError" ? new Error(`MCP "${method}" timed out`) : e; });
   res.body?.cancel?.().catch?.(() => {});
   if (!res.ok && res.status !== 202) {
     conn.pending.delete(id);
+    timer.clear();
+    if (res.status === 401) throw signInError(conn, res);
     throw new Error(`MCP SSE POST ${res.status}`);
   }
   return answer;
@@ -500,28 +551,45 @@ function hasHeader(headers, name) {
 
 // ---- JSON-RPC --------------------------------------------------------------
 
-function rpc(conn, method, params) {
-  if (conn.transport === "http") return rpcHttp(conn, method, params);
-  if (conn.transport === "sse") return rpcSse(conn, method, params);
-  const id = conn.nextId++;
+// A tool call that Esc can end: the server is told, and nobody waits for the
+// answer any more.
+async function callTool(conn, name, args, signal) {
+  const call = {};
+  const answer = rpc(conn, "tools/call", { name, arguments: args }, call);
+  if (!signal) return answer;
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => {
+      if (call.id != null) notify(conn, "notifications/cancelled", { requestId: call.id, reason: "the user stopped it" }).catch(() => {});
+      reject(new Error(`MCP "${name}" stopped by the user`));
+    };
+    if (signal.aborted) onAbort(); else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  answer.catch(() => {});
+  return Promise.race([answer, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
+}
+
+// call.id is set to the request's id once it has one.
+function rpc(conn, method, params, call = {}) {
+  if (conn.transport === "http") return rpcHttp(conn, method, params, call);
+  if (conn.transport === "sse") return rpcSse(conn, method, params, call);
+  const id = call.id = conn.nextId++;
   return new Promise((resolve, reject) => {
     if (conn.dead) return reject(new Error("MCP server not running"));
     // The timer is cleared by whichever of the two settles first, so a busy
     // session doesn't accumulate a 30s timer per RPC.
-    let timer;
-    const settle = (fn) => (v) => {
-      clearTimeout(timer);
-      fn(v);
-    };
-    conn.pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
-    conn.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-    timer = setTimeout(() => {
+    const timer = callTimer(conn, () => {
       if (conn.pending.has(id)) {
         conn.pending.delete(id);
         reject(new Error(`MCP "${method}" timed out`));
       }
-    }, RPC_TIMEOUT);
-    timer.unref?.();
+    });
+    const settle = (fn) => (v) => {
+      timer.clear();
+      fn(v);
+    };
+    conn.pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
+    conn.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
   });
 }
 
@@ -536,39 +604,44 @@ function renewHttpSession(conn) {
   return conn.renewing;
 }
 
-async function rpcHttp(conn, method, params, retried = false) {
-  const id = conn.nextId++;
+async function rpcHttp(conn, method, params, call = {}, retried = false) {
+  // The same limit as a stdio call; it also covers reading an SSE answer.
+  // Without it a slow HTTP server hung the turn with no end (2026-12-13).
+  const limit = new AbortController();
+  const timer = callTimer(conn, () => limit.abort());
+  try {
+    return await rpcHttpOnce(conn, method, params, call, retried, limit.signal);
+  } catch (e) {
+    throw limit.signal.aborted ? new Error(`MCP "${method}" timed out`) : e;
+  } finally {
+    timer.clear();
+  }
+}
+
+async function rpcHttpOnce(conn, method, params, call, retried, signal) {
+  const id = call.id = conn.nextId++;
   const session = conn.sessionId;
   const headers = await httpHeaders(conn, {
     "Content-Type": "application/json",
     Accept: "application/json, text/event-stream",
   });
-  // The same limit as a stdio call; it also covers reading an SSE answer.
-  // Without it a slow HTTP server hung the turn with no end (2026-12-13).
   const res = await fetch(conn.url, {
     method: "POST",
     headers,
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-    signal: AbortSignal.timeout(RPC_TIMEOUT),
-  }).catch((e) => { throw e?.name === "TimeoutError" ? new Error(`MCP "${method}" timed out`) : e; });
+    signal,
+  });
   const sid = res.headers.get("mcp-session-id");
   if (sid) conn.sessionId = sid;
   if (res.status === 401) {
     // An access token can be revoked or expire early: one refresh, one retry.
-    if (conn.service && !retried && (await refreshSignIn(conn.name))) return rpcHttp(conn, method, params, true);
-    const err = new Error(
-      conn.service
-        ? `MCP HTTP 401: "${conn.name}" needs you to sign in. Run /connect ${conn.name}`
-        : `MCP HTTP 401: "${conn.name}" needs a sign-in`
-    );
-    err.authRequired = true;
-    err.wwwAuthenticate = res.headers.get("www-authenticate") || "";
-    throw err;
+    if (conn.service && !retried && (await refreshSignIn(conn.name))) return rpcHttp(conn, method, params, call, true);
+    throw signInError(conn, res);
   }
   if (res.status === 404 && session && !retried && method !== "initialize") {
     res.body?.cancel?.().catch?.(() => {});
     if (conn.sessionId === session || conn.renewing) await renewHttpSession(conn);
-    return rpcHttp(conn, method, params, true);
+    return rpcHttp(conn, method, params, call, true);
   }
   if (!res.ok) throw new Error(`MCP HTTP ${res.status}`);
   const ct = res.headers.get("content-type") || "";
@@ -677,8 +750,7 @@ async function openConnection(name) {
   connections.set(name, conn);
   try {
     await initialize(conn);
-    const list = await rpc(conn, "tools/list", {});
-    conn.tools = list?.tools || [];
+    conn.tools = (await listTools(conn)) || [];
   } catch (e) {
     // A handshake that fails partway leaves a live child process behind and a
     // connection object that would be reused by the next caller. Tear both
@@ -688,6 +760,7 @@ async function openConnection(name) {
     throw e;
   }
   lastConnectError.delete(name);
+  listed.add(name);
   conn.ready = true;
   cacheTools(name, conn.tools);
   touch(conn);
@@ -756,14 +829,19 @@ function liveConn(name) {
   return conn && !conn.dead && conn.ready ? conn : null;
 }
 
+// Servers whose tool list was read from them in this run: for those the disk
+// cache is as good as asking again.
+const listed = new Set();
+
 // Tools for a server, preferring a live connection, then the disk cache, then a
-// one-time connect to populate the cache.
-async function toolsForServer(name) {
+// one-time connect to populate the cache. fresh: ask a server that was only
+// read from the cache so far.
+async function toolsForServer(name, { fresh = false } = {}) {
   if (!servers[name]) return null;
   const conn = liveConn(name);
   if (conn) return conn.tools;
   const cached = cachedTools(name);
-  if (cached) return cached;
+  if (cached && !(fresh && !listed.has(name) && !lastConnectError.has(name))) return cached;
   try {
     const tools = (await ensureConnected(name)).tools;
     lastConnectError.delete(name);
@@ -776,21 +854,23 @@ async function toolsForServer(name) {
 
 const norm = (s) => String(s).toLowerCase().replace(/[-_:]/g, "");
 
-// Find which server owns a tool name (bare or server::tool, hyphen/underscore
-// insensitive). Loads each server's tools (cache or connect) as needed.
+// Find which server owns a tool name (bare or server::tool). An exact name
+// wins over one that only matches without its hyphens and underscores,
+// whichever server is first. Loads each server's tools (cache or connect) as
+// needed; a name no cached list knows may be newer than the cache, so the
+// servers not asked in this run are asked before giving up.
 async function findToolOwner(toolName) {
-  for (const name of Object.keys(servers)) {
-    const list = await toolsForServer(name);
-    for (const t of list || []) {
-      if (
-        t.name === toolName ||
-        `${name}::${t.name}` === toolName ||
-        norm(t.name) === norm(toolName) ||
-        norm(`${name}${t.name}`) === norm(toolName)
-      ) {
-        return { server: name, tool: t };
+  const names = String(toolName).includes("::") && servers[String(toolName).split("::")[0]]
+    ? [String(toolName).split("::")[0]] : Object.keys(servers);
+  for (const fresh of [false, true]) {
+    let close = null;
+    for (const name of names) {
+      for (const t of (await toolsForServer(name, { fresh })) || []) {
+        if (t.name === toolName || `${name}::${t.name}` === toolName) return { server: name, tool: t };
+        if (!close && (norm(t.name) === norm(toolName) || norm(`${name}${t.name}`) === norm(toolName))) close = { server: name, tool: t };
       }
     }
+    if (close) return close;
   }
   return null;
 }
@@ -858,7 +938,7 @@ const proxyToolDef = {
   },
 };
 
-async function mcpProxy(a = {}) {
+async function mcpProxy(a = {}, ctx = null) {
   const names = Object.keys(servers);
   if (names.length === 0) {
     return "No MCP servers configured. Connect a service with /connect, add one to omni.config.json `mcpServers` or a project .mcp.json, or `omni install` an mcp package.";
@@ -884,7 +964,7 @@ async function mcpProxy(a = {}) {
       }
     }
     const conn = await ensureConnected(owner.server);
-    const result = await rpc(conn, "tools/call", { name: owner.tool.name, arguments: parsed });
+    const result = await callTool(conn, owner.tool.name, parsed, ctx?.signal);
     return formatToolResult(result);
   }
 
@@ -955,9 +1035,9 @@ function registerDirectTool(server, t) {
       parameters: t.inputSchema || { type: "object", properties: {} },
     },
   });
-  impl[fullName] = async (args) => {
+  impl[fullName] = async (args, ctx = null) => {
     const conn = await ensureConnected(server);
-    const result = await rpc(conn, "tools/call", { name: t.name, arguments: args || {} });
+    const result = await callTool(conn, t.name, args || {}, ctx?.signal);
     return formatToolResult(result);
   };
 }

@@ -191,7 +191,9 @@ async function videoGenerate(args = {}, ctx = {}) {
   }
   const account = mediaAccounts(settings)[model.family];
   const cost = model.cost(spec);
-  await approve(ctx, `a ${spec.duration} s ${spec.resolution} ${frames[0] ? "image-to-video" : spec.ratio} video with ${model.id} on ${account.name}${model.audio ? (args.audio === false ? ", silent" : ", with sound") : ", silent"}, about ${money(cost)} charged to that account. Prompt: ${clip(prompt, 240)}`, { allowAlways: false });
+  const noSound = args.audio === true && !model.audio
+    ? (args.model ? `${model.id} makes no sound` : "no available model makes sound") : "";
+  await approve(ctx, `a ${spec.duration} s ${spec.resolution} ${frames[0] ? "image-to-video" : spec.ratio} video with ${model.id} on ${account.name}${model.audio ? (args.audio === false ? ", silent" : ", with sound") : ", silent"}${noSound ? ` (${noSound})` : ""}, about ${money(cost)} charged to that account. Prompt: ${clip(prompt, 240)}`, { allowAlways: false });
 
   let submitted;
   try {
@@ -205,7 +207,8 @@ async function videoGenerate(args = {}, ctx = {}) {
     prompt, ...spec, path: args.path || null, estimate: cost, created: new Date().toISOString(), state: "pending",
   });
   const r = await waitForVideo(task, account, { minutes: args.wait_minutes ?? 10, signal: ctx.signal }).catch((e) => ({ state: "pending", error: e.message }));
-  return videoReport(task, r);
+  const report = videoReport(task, r);
+  return noSound ? `${report}\nSound was asked for, but ${noSound}: tell the user this video is silent.` : report;
 }
 
 async function videoStatus(args = {}, ctx = {}) {

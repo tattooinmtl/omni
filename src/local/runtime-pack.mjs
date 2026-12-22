@@ -286,8 +286,28 @@ export function status({ checkSystem = true } = {}) {
 // `maxBytes` (the catalog's size) caps what is written: a wrong or hostile
 // response that keeps streaming is cut off instead of filling the disk
 // before the checksum gets a chance to reject it.
-export async function downloadVerified(url, dest, sha256, { onProgress, fetchImpl = fetch, maxBytes } = {}) {
-  const res = await fetchImpl(url, { redirect: "follow", headers: { "User-Agent": "omni-runtime-pack" } });
+//
+// `stallMs`: how long the server may send nothing. There is no limit on the
+// whole download, which on a slow line takes as long as it takes.
+export async function downloadVerified(url, dest, sha256, { onProgress, fetchImpl = fetch, maxBytes, stallMs = 60_000 } = {}) {
+  const stalled = new AbortController();
+  let watchdog;
+  const alive = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => stalled.abort(new Error(`download stopped: ${new URL(url).host} sent nothing for ${Math.round(stallMs / 1000)}s`)), stallMs);
+  };
+  alive();
+  try {
+    return await downloadOnce(url, dest, sha256, { onProgress, fetchImpl, maxBytes, signal: stalled.signal, alive });
+  } catch (e) {
+    throw stalled.signal.aborted ? stalled.signal.reason : e;
+  } finally {
+    clearTimeout(watchdog);
+  }
+}
+
+async function downloadOnce(url, dest, sha256, { onProgress, fetchImpl, maxBytes, signal, alive }) {
+  const res = await fetchImpl(url, { redirect: "follow", headers: { "User-Agent": "omni-runtime-pack" }, signal });
   if (!res.ok || !res.body) throw new Error(`download failed: HTTP ${res.status} for ${url}`);
   const total = Number(res.headers.get("content-length")) || 0;
   if (maxBytes && total > maxBytes) throw new Error(`download refused: ${path.basename(url)} is ${total} bytes, expected ${maxBytes}`);
@@ -300,6 +320,7 @@ export async function downloadVerified(url, dest, sha256, { onProgress, fetchImp
   let tooBig = false;
   try {
     for await (const chunk of Readable.fromWeb(res.body)) {
+      alive();
       got += chunk.length;
       if (maxBytes && got > maxBytes) { tooBig = true; break; }
       hash.update(chunk);

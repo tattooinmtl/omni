@@ -168,7 +168,7 @@ export function _resetFfmpegCache() { _ffmpegOk = null; }
 
 export function checkFfmpeg() {
   if (_ffmpegOk === true) return { ok: true };
-  const r = spawnSync("ffmpeg", ["-version"], { windowsHide: true, encoding: "utf8" });
+  const r = spawnSync("ffmpeg", ["-version"], { windowsHide: true, encoding: "utf8", timeout: 15_000 });
   if (r.status === 0) { _ffmpegOk = true; return { ok: true, version: (r.stdout || "").split("\n")[0] }; }
   _ffmpegOk = false;
   return {
@@ -179,13 +179,17 @@ export function checkFfmpeg() {
   };
 }
 
+// A damaged file or a stalled network path must not hold the turn for good.
+const PROBE_TIMEOUT_MS = 30_000;
+const FFMPEG_TIMEOUT_MS = Number(process.env.OMNI_FFMPEG_TIMEOUT_MS) || 5 * 60_000;
+
 async function probeDuration(input) {
   return await new Promise((resolve) => {
     let out = "";
     const p = spawn(
       "ffprobe",
       ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", input],
-      { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }
+      { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], timeout: PROBE_TIMEOUT_MS }
     );
     p.stdout.on("data", (d) => { out += d.toString(); });
     p.on("error", () => resolve(null));
@@ -196,10 +200,10 @@ async function probeDuration(input) {
 async function runFfmpeg(args) {
   return await new Promise((resolve) => {
     let err = "";
-    const p = spawn("ffmpeg", args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    const p = spawn("ffmpeg", args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"], timeout: FFMPEG_TIMEOUT_MS });
     p.stderr.on("data", (d) => { err += d.toString(); });
     p.on("error", (e) => resolve({ ok: false, err: e.message }));
-    p.on("exit", (code) => resolve({ ok: code === 0, err: err.slice(-2000) }));
+    p.on("exit", (code, signal) => resolve({ ok: code === 0, err: signal ? `ffmpeg stopped after ${FFMPEG_TIMEOUT_MS / 1000}s` : err.slice(-2000) }));
   });
 }
 

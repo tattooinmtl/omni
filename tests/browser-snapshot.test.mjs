@@ -10,6 +10,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { plainPage } from "./_plain-page.mjs";
 
 let pass = 0, fail = 0;
 async function ok(label, fn) {
@@ -83,7 +84,7 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-const ext = (await import(pathToFileURL(path.join(root, "extensions/browser-use.js")).href)).default.impl;
+const ext = plainPage((await import(pathToFileURL(path.join(root, "extensions/browser-use.js")).href)).default.impl);
 const refOf = (text, pattern) => {
   const line = text.split("\n").find((l) => pattern.test(l));
   assert.ok(line, `no line matches ${pattern}:\n${text}`);

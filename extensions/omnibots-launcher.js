@@ -15,11 +15,10 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { atomicWriteFileSync } from "../src/core/atomic-write.mjs";
+import { HOME } from "../src/core/config.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const CACHE = path.join(HERE, "omnibots-launcher.json");
+const CACHE = path.join(HOME, "omnibots-launcher.json");
 const DEPS_PROBE = "import PySide6, keyring, httpx, pydantic, sys; assert sys.version_info >= (3, 11)";
 const STARTING = "OmniBots is open but still finishing its start. On a first run it asks you to pick its output folder: " +
   "look for its window (or click the tray icon).";

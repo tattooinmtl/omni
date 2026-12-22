@@ -60,7 +60,7 @@ async function scheduleTool(args = {}, ctx = {}) {
     assertMain(ctx, "schedule a job");
     const cwd = process.cwd();
     await askUser(ctx,
-      `add a scheduled job, ${describeWhen(when)}, in ${cwd} (${mode} mode${args.agent ? `, as ${args.agent}` : ""}). It runs unattended until removed. Prompt: ${clip(prompt, 400)}`,
+      `add a scheduled job, ${describeWhen(when)}, in ${cwd} (${mode} mode${args.agent ? `, as ${args.agent}` : ""}). It runs unattended until removed. Prompt: ${prompt}`,
       "The user did not want that job scheduled.");
     const { job, registration } = addJobFrom({ when, prompt, mode, model: args.model || null, agent: args.agent || null, createdBy: "agent" }, { cwd });
     return [
