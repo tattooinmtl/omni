@@ -22,7 +22,7 @@ export const DEFAULT_CONTEXT_WINDOW = 32768;
 // candidate fields above), that overrides whatever the family table says.
 const FAMILY_WINDOWS = [
   // MiniMax (minimax.io)
-  [/minimax-m[23]/i, 1000000],
+  [/minimax-m(?:[2-9]|\d\d)/i, 1000000],
   // Moonshot Kimi — different model variants encode their context in the
   // name; keep the specific ones above the generic fallback.
   [/kimi-k2|kimi-thinking/i, 262144],

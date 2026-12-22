@@ -117,8 +117,8 @@ export async function* sseEvents(body) {
   let buf = "";
   for (;;) {
     const { value, done } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+    // The last event may come without its blank line.
+    buf = (buf + (done ? decoder.decode() + "\n\n" : decoder.decode(value, { stream: true }))).replace(/\r\n/g, "\n");
     let cut;
     while ((cut = buf.indexOf("\n\n")) >= 0) {
       const block = buf.slice(0, cut);
@@ -134,6 +134,7 @@ export async function* sseEvents(body) {
       try { json = JSON.parse(data.join("\n")); } catch { continue; }
       yield { event, data: json };
     }
+    if (done) break;
   }
 }
 

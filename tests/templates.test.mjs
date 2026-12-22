@@ -24,6 +24,7 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), "omni-tpl-work-"));
 process.chdir(work);
 
 const { loadTemplates, expandTemplate, splitArgs } = await import(u("src/core/templates.mjs"));
+const { trustFolder } = await import(u("src/core/workspace.mjs"));
 const { slashKind, findCommand } = await import(u("src/cli/commands.mjs"));
 
 const put = (rel, text) => { fs.mkdirSync(path.dirname(rel), { recursive: true }); fs.writeFileSync(rel, text); };
@@ -39,6 +40,9 @@ put(path.join(work, "src", "app.js"), "const answer = 42;\n");
 let templates;
 
 await ok("loads project and personal templates; project wins; subfolders get a prefix", () => {
+  assert.deepEqual([...loadTemplates().keys()].sort(), ["/review", "/standup"], "a folder that isn't trusted brings none");
+  assert.equal(loadTemplates().get("/review").scope, "personal");
+  trustFolder(work);
   templates = loadTemplates();
   assert.deepEqual([...templates.keys()].sort(), ["/git:pr", "/help", "/review", "/standup"]);
   assert.equal(templates.get("/review").scope, "project");

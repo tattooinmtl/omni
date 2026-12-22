@@ -45,7 +45,7 @@ import {
   resolveProviderAlias, PROVIDER_PRESETS, switchToProvider, autoFetchModels,
 } from "./models.mjs";
 import {
-  getWorkspaceScope, setAndSaveScope, isFolderTrusted, trustFolder, untrustFolder,
+  getWorkspaceScope, setAndSaveScope, isFolderTrusted, trustFolder, untrustFolder, untrustedProjectFiles, TRUST_HINT,
 } from "../core/workspace.mjs";
 import { llamaCommand } from "./llama-cmd.mjs";
 import { hardwareCommand } from "./hardware-cmd.mjs";
@@ -931,6 +931,7 @@ export const COMMANDS = [
     handler: async (ctx, arg) => {
       const agents = loadAgents();
       if (arg.trim().toLowerCase() === "reload") { refreshAgentCatalog(agents); infoLine("agent definitions reloaded"); }
+      if (untrustedProjectFiles("agents")) infoLine(TRUST_HINT);
       if (!agents.size) infoLine("no agent definitions. Add one as .omni/agents/<name>.md (see the README).");
       else {
         infoLine(`${agents.size} named agent(s) — the agent can spawn them with spawn_agent({agent: "<name>", …}):`);
@@ -957,6 +958,7 @@ export const COMMANDS = [
     summary: "list your prompt templates (.omni/commands/*.md and ~/.omni/agent/commands/*.md)",
     handler: (ctx, arg) => {
       if (arg.trim().toLowerCase() === "reload" || !ctx.templates) ctx.templates = loadTemplates();
+      if (untrustedProjectFiles("commands")) infoLine(TRUST_HINT);
       const list = [...ctx.templates.values()].sort((a, b) => a.command.localeCompare(b.command));
       if (!list.length) {
         infoLine("no prompt templates yet. Put a Markdown file in .omni/commands/ (this project) or ~/.omni/agent/commands/ (every project): review.md becomes /review, and $ARGUMENTS in it is replaced by what you type after the command.");
@@ -1147,6 +1149,8 @@ export const COMMANDS = [
       } else if (sub === "trust") {
         trustFolder(cwd);
         infoLine(`trusted ${cwd}`);
+        ctx.templates = loadTemplates();
+        refreshAgentCatalog();
       } else if (sub === "untrust") {
         infoLine(untrustFolder(cwd) ? `trust revoked for ${cwd} (takes effect next launch)` : "this folder was not in the trust list");
       } else {

@@ -652,7 +652,7 @@ const KNOWN_VISION_MODEL_IDS = [
   /^gpt-4\.1(-mini|-nano)?$/i,
   /^gpt-4o(-mini)?$/i,
   /^o4-mini$/i,
-  /^o3(-mini)?$/i,
+  /^o3$/i,
 ];
 
 function stampKnownVisionModels(settings) {
@@ -1323,9 +1323,50 @@ function cwdSlug(cwd = process.cwd()) {
   );
 }
 
+// Two folders can spell the same slug (C:\a\b and C:\a-b). The first one in
+// keeps it; the other gets a short hash of its path added, so each has its own
+// sessions. A folder both already used before this stays shared.
+const sessionSlugs = new Map();
+function sessionSlug(cwd = process.cwd()) {
+  const same = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const me = same(cwd);
+  if (sessionSlugs.has(me)) return sessionSlugs.get(me);
+  const slug = cwdSlug(cwd);
+  const own = slug.replace(/--$/, "") + "-" + crypto.createHash("sha1").update(me).digest("hex").slice(0, 7) + "--";
+  let pick = slug;
+  if (fs.existsSync(path.join(SESSIONS_DIR, own))) pick = own;
+  else {
+    let others = 0, mine = false;
+    let files = [];
+    try { files = fs.readdirSync(path.join(SESSIONS_DIR, slug)).filter((f) => f.endsWith(".jsonl")); } catch { /* new here */ }
+    for (const f of files) {
+      const from = sessionCwd(path.join(SESSIONS_DIR, slug, f));
+      if (!from) continue;
+      if (same(from) === me) { mine = true; break; }
+      others++;
+    }
+    if (others && !mine) pick = own;
+  }
+  // Until there is a session of ours in it, the answer can still change.
+  if (fs.existsSync(path.join(SESSIONS_DIR, pick))) sessionSlugs.set(me, pick);
+  return pick;
+}
+
+// The folder a session log was started in: on its first line.
+function sessionCwd(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, "r");
+    const buf = Buffer.alloc(4096);
+    const line = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0)).toString("utf8").split("\n")[0];
+    return JSON.parse(line).cwd || null;
+  } catch { return null; }
+  finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
+}
+
 // Folder holding the session logs for `cwd`.
 export function projectSessionsDir(cwd = process.cwd()) {
-  return path.join(SESSIONS_DIR, cwdSlug(cwd));
+  return path.join(SESSIONS_DIR, sessionSlug(cwd));
 }
 
 export function readSessionRecords(file) {
@@ -1530,7 +1571,7 @@ export class Session {
   constructor({ kind = "main", parent = null } = {}) {
     this._parent = parent;
     ensureHome();
-    const dir = path.join(SESSIONS_DIR, cwdSlug());
+    const dir = projectSessionsDir();
     fs.mkdirSync(dir, { recursive: true });
     // Two sessions started in the same millisecond (parallel sub-agents)
     // would share one log and one session code; take the next free one.
@@ -1549,7 +1590,7 @@ export class Session {
     // the CLI, so wrap and swallow.
     try {
       const sessionId = "session-" + path.basename(this.file, ".jsonl");
-      const projectId = "project-" + cwdSlug();
+      const projectId = "project-" + path.basename(dir);
       publishActivity({
         kind: "live_node", op: "add", nodeId: projectId, parent: "sys-sessions",
         label: path.basename(process.cwd()) || process.cwd(),
@@ -1570,7 +1611,7 @@ export class Session {
     recordSession({
       id: "session-" + path.basename(this.file, ".jsonl"),
       code: this.code, file: this.file, kind, cwd: process.cwd(),
-      projectId: "project-" + cwdSlug(), projectLabel: path.basename(process.cwd()) || process.cwd(),
+      projectId: "project-" + path.basename(dir), projectLabel: path.basename(process.cwd()) || process.cwd(),
     });
   }
 

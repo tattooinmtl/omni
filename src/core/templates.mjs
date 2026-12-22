@@ -22,6 +22,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { HOME } from "./config.mjs";
+import { isFolderTrusted } from "./workspace.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
 
 const MAX_INCLUDE = 50 * 1024;
@@ -58,8 +59,9 @@ function readTemplate({ name, file }, scope) {
   };
 }
 
-// Every template for `cwd`, keyed by "/command". Project beats personal.
-export function loadTemplates({ cwd = process.cwd(), home = HOME } = {}) {
+// Every template for `cwd`, keyed by "/command". Project beats personal; a
+// project's own load only once its folder is trusted.
+export function loadTemplates({ cwd = process.cwd(), home = HOME, projectTrusted = isFolderTrusted(cwd) } = {}) {
   const map = new Map();
   const add = (dir, scope) => {
     const found = [];
@@ -70,7 +72,7 @@ export function loadTemplates({ cwd = process.cwd(), home = HOME } = {}) {
     }
   };
   if (home) add(path.join(home, "commands"), "personal");
-  add(path.join(cwd, ".omni", "commands"), "project");
+  if (projectTrusted) add(path.join(cwd, ".omni", "commands"), "project");
   return map;
 }
 

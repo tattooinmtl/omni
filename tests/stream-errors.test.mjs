@@ -57,6 +57,36 @@ await test("a stream sent as data:{...} (no space) is read", async () => {
   assert.equal(out.finishReason, "stop");
 });
 
+await test("the last line counts even without a newline after it", async () => {
+  const last = await chat(
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "hel" } }] })}\n\n` +
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "lo" }, finish_reason: "stop" }], usage: { total_tokens: 7 } })}`,
+  );
+  assert.equal(last.message.content, "hello");
+  assert.equal(last.finishReason, "stop");
+  assert.equal(last.usage.total_tokens, 7);
+  assert.equal((await completion(`data: ${JSON.stringify({ choices: [{ text: "end", finish_reason: "stop" }] })}`)).message.content, "end");
+  const { sseEvents } = await import(u("core/provider-anthropic.mjs"));
+  const got = [];
+  for await (const e of sseEvents(new Response('event: a\r\ndata: {"n":1}\r\n\r\nevent: b\r\ndata: {"n":2}').body)) got.push([e.event, e.data.n]);
+  assert.deepEqual(got, [["a", 1], ["b", 2]]);
+});
+
+await test("a refused max_output_tokens (Responses API) is lowered and sent again", async () => {
+  const sent = [], realFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, o) => {
+    sent.push(JSON.parse(o.body).max_output_tokens);
+    if (sent.length === 1) return new Response(JSON.stringify({ error: { message: "Invalid 'max_output_tokens': integer above maximum value. Expected a value <= 4096, but got 9000 instead." } }), { status: 400 });
+    return new Response(`data: ${JSON.stringify({ type: "response.completed", response: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }], usage: {} } })}\n\n`, { status: 200 });
+  };
+  try {
+    let saved = null;
+    await chatStream({ model: { key: "o/m", id: "m", maxTokens: 9000, provider: { baseUrl: "https://example.test/v1", apiKey: "k", api: "openai-responses" } }, messages: [{ role: "user", content: "hi" }], onTokenCap: (n) => { saved = n; } });
+    assert.deepEqual(sent, [9000, 4096]);
+    assert.equal(saved, 4096);
+  } finally { globalThis.fetch = realFetch; }
+});
+
 console.log("\nerrors inside the stream:");
 
 await test("an error chunk after some content throws, not an empty reply", async () => {

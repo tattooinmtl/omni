@@ -527,6 +527,19 @@ const CODE_LIKE_RE = /[{}<>;]|=>|\bfunction\b|\bconst\b|\bimport\b|^\s*[-*]\s|^\
 // single long paste from flooding the store in one shot.
 const MAX_CATCHALL = 5;
 
+// What a preference, rule or decision is about: its words without the ones
+// that only say like, never, always, use... findContradictions compares these,
+// so "Always use tabs" meets "Never use tabs". Many words is not one topic.
+const TOPIC_TYPES = new Set(["preference", "constraint", "decision"]);
+const NOT_TOPIC = new Set(("a an the this that these those it its is are was be been i you we he she they me my your our us to of in on at for with from by and or but not no "
+  + "do don does did doesn t s ll ve re d m will would should must can could never always please make sure now use using used go going want wants prefer like generally let lets "
+  + "decided instead over rather than any anymore ever again just only so if when then as").split(" "));
+function topicTags(type, sentence) {
+  if (!TOPIC_TYPES.has(type)) return [];
+  const words = [...new Set(sentence.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter((w) => w && !NOT_TOPIC.has(w)))];
+  return words.length <= 5 ? words : [];
+}
+
 function sentencesOf(text) {
   return String(text || "").split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
 }
@@ -573,7 +586,8 @@ export function memorableText(msg) {
 // out what actually matters later. Deduplicates against existing atoms with
 // identical normalized text so repeated runs don't spam.
 export function extractAtomsFromMessages(messages, { source = "session" } = {}) {
-  const existingText = new Set(currentAtoms().map((a) => a.text.toLowerCase().trim()));
+  // Known here: what another project learned doesn't count, recall never shows it.
+  const existingText = new Set(currentAtoms().filter(atomMatchesCurrentProject).map((a) => a.text.toLowerCase().trim()));
   const created = [];
   let catchAllUsed = 0;
   for (const msg of messages || []) {
@@ -601,6 +615,7 @@ export function extractAtomsFromMessages(messages, { source = "session" } = {}) 
       const atom = layeredProvider.propose({
         type,
         text: sentence,
+        tags: cue ? topicTags(type, sentence) : [],
         confidence,
         sources: [{ source, snippet: sentence.slice(0, 160) }],
       });
@@ -632,7 +647,7 @@ export function captureToolActivity({ tool, args = {}, result }) {
     return null;
   }
   const norm = text.toLowerCase().trim();
-  if (currentAtoms().some((a) => a.text.toLowerCase().trim() === norm)) return null;
+  if (currentAtoms().some((a) => atomMatchesCurrentProject(a) && a.text.toLowerCase().trim() === norm)) return null;
   return layeredProvider.propose({ type, text, tags: [tool], confidence: 0.3, sources: [{ source: `tool:${tool}` }] });
 }
 

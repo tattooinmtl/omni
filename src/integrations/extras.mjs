@@ -173,12 +173,12 @@ function discoverSkills() {
 export function loadSkills(config) {
   const configured = Array.isArray(config.skills) ? config.skills : [];
   const discovered = config.autoDiscoverSkills ? discoverSkills() : [];
-  // Order matters: configured → discovered. Later entries shadow earlier
-  // ones by command, so a configured `omni.config.json` entry overrides
-  // an auto-discovered built-in with the same command.
+  // A configured `omni.config.json` entry overrides an auto-discovered
+  // built-in with the same command (see the dedupe below).
   const entries = [...configured, ...discovered];
+  const fromConfig = new Set();
   const skills = [];
-  for (const entry of entries) {
+  for (const [i, entry] of entries.entries()) {
     const isAbs = path.isAbsolute(entry);
     const base = isAbs ? entry : path.join(INSTALL_ROOT, entry);
     const file = entry.endsWith("SKILL.md") ? base : path.join(base, "SKILL.md");
@@ -208,13 +208,18 @@ export function loadSkills(config) {
         // built-ins.
         category: categoryForSkillDir(dir),
       });
+      if (i < configured.length) fromConfig.add(skills.at(-1));
     } catch {
       /* skip missing skill */
     }
   }
-  // Dedupe by command — last one wins (user skill overrides built-in).
+  // Dedupe by command — last one wins, but a discovered one never replaces a
+  // configured one.
   const byCommand = new Map();
-  for (const s of skills) byCommand.set(s.command, s);
+  for (const s of skills) {
+    if (fromConfig.has(byCommand.get(s.command)) && !fromConfig.has(s)) continue;
+    byCommand.set(s.command, s);
+  }
   return [...byCommand.values()];
 }
 

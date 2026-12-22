@@ -44,9 +44,10 @@ await ok("an ordinary English word is not taken for a tool name", () => {
 });
 
 await ok("a Hermes tool Omni lacks is named as unavailable", () => {
-  const body = "Call image_generate for each panel.";
+  const body = "Call image_generate for each panel, then send_message.";
   const note = portedToolNote(HERMES_FM + body, body);
-  assert.match(note, /no `image_generate` tool/);
+  assert.match(note, /no `send_message` tool/);
+  assert.doesNotMatch(note, /image_generate/, "Omni has that one");
 });
 
 await ok("a skill that isn't a Hermes port gets no note", () => {

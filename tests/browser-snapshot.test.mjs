@@ -60,6 +60,7 @@ const PAGE = `<!doctype html><html><head><title>Sign up</title></head><body>
   <button disabled>Disabled one</button>
   <div style="display:none"><button>Hidden button</button></div>
   <p id="out">nothing yet</p>
+  <svg width="80" height="40"><style>.bar { fill: rebeccapurple }</style><defs><text>unused shape</text></defs><text x="5" y="20">Sales 42</text></svg>
   <ul><li>First item</li><li><a href="/second">Second item</a></li></ul>
   <table><tr><th>Plan</th><th>Price</th></tr><tr><td>Pro plan</td><td><a href="/buy">Buy now</a></td></tr></table>
   <host-el></host-el>
@@ -98,6 +99,8 @@ try {
   await ok("browser_navigate returns a snapshot with roles, names and refs", async () => {
     first = await ext.browser_navigate({ url: base + "/", allow_internal: true });
     assert.equal(first.title, "Sign up");
+    assert.match(first.snapshot, /Sales 42/, "a chart's label is text");
+    assert.doesNotMatch(first.snapshot, /rebeccapurple|unused shape/, "its styles and definitions are not");
     const s = first.snapshot;
     assert.match(s, /^Page: Sign up\nURL: http:\/\/127\.0\.0\.1:\d+\//);
     assert.match(s, /- heading "Sign up" \[level=1\]/);

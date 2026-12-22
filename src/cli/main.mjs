@@ -38,7 +38,7 @@ import { loadTemplates, expandTemplate } from "../core/templates.mjs";
 import { loadAgents, agentSystemPrompt, agentPermissions, agentAllowedTools } from "../core/agents.mjs";
 import { loadLearnedSkills } from "../core/skill-learn.mjs";
 import { isSessionCode } from "../core/config.mjs";
-import { isFolderTrusted } from "../core/workspace.mjs";
+import { isFolderTrusted, untrustedProjectFiles, TRUST_HINT } from "../core/workspace.mjs";
 import { publishActivity } from "../local/activity-bus.mjs";
 import { canAskInTerminal, oneShotAsker } from "./oneshot-ask.mjs";
 
@@ -504,8 +504,10 @@ export async function main(args) {
     // an agent run is never routed.
     let agent = null;
     if (headless.agent) {
-      agent = loadAgents().get(headless.agent) || null;
-      if (!agent) return finish("error", `no agent named "${headless.agent}" (/agents lists them)`);
+      // A project agent spawned into its own worktree: the project is trusted,
+      // the copy's folder is new.
+      agent = loadAgents(process.env.OMNI_PROJECT_AGENT === headless.agent ? { projectTrusted: true } : {}).get(headless.agent) || null;
+      if (!agent) return finish("error", `no agent named "${headless.agent}" (/agents lists them)${untrustedProjectFiles("agents") ? `; ${TRUST_HINT}` : ""}`);
       messages[0] = { ...messages[0], content: agentSystemPrompt(messages[0].content, agent) };
       if (agent.model && mi === -1) {
         try { ctx.model = resolveModel(settings, agent.model); } catch (e) { return finish("error", `agent ${agent.name}: ${e.message}`); }

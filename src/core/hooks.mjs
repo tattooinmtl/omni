@@ -229,8 +229,9 @@ export function emitStreamToken(token) {
     if (h.event !== "StreamToken" || h.dead) continue;
     try {
       const r = h.fn({ event: "StreamToken", token });
-      if (r && typeof r.catch === "function") r.catch(() => { h.fails = (h.fails || 0) + 1; if (h.fails >= 10) h.dead = true; });
-      h.fails = 0;
+      // An async hook's outcome comes later: calling it is not yet a success.
+      if (r && typeof r.then === "function") r.then(() => { h.fails = 0; }, () => { h.fails = (h.fails || 0) + 1; if (h.fails >= 10) h.dead = true; });
+      else h.fails = 0;
     } catch {
       h.fails = (h.fails || 0) + 1;
       if (h.fails >= 10) h.dead = true;

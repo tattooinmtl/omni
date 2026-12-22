@@ -354,6 +354,14 @@ await assert("find_symbol rejects regex injection",
   r => String(r).startsWith("ERROR:")
 );
 
+fs.mkdirSync("tmp-sym", { recursive: true });
+fs.writeFileSync("tmp-sym/a.js", "const $el = 1;\nuse($el);\nuse(x$el);\nconst value$ = 2;\nvalue$.subscribe();\n");
+await assert("find_symbol finds names that start or end with $",
+  [await runTool("find_symbol", { name: "$el", path: "tmp-sym", references: true }), await runTool("find_symbol", { name: "value$", path: "tmp-sym", kind: "variable" })],
+  ([a, b]) => /:1:/.test(a) && /:2:/.test(a) && !/:3:/.test(a) && /:4:/.test(b) && !/:5:/.test(b)
+);
+fs.rmSync("tmp-sym", { recursive: true, force: true });
+
 await assert("find_symbol reports missing symbols cleanly",
   await runTool("find_symbol", { name: "definitelyNotASymbolXyz", path: "src" }),
   r => r.includes("no definition")

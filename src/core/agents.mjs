@@ -22,6 +22,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { HOME } from "./config.mjs";
+import { isFolderTrusted } from "./workspace.mjs";
 import { INSTALL_ROOT } from "../paths.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
 import { READ_ONLY_TOOLS } from "./permission-mode.mjs";
@@ -57,8 +58,9 @@ function readAgent(file, scope) {
   };
 }
 
-// Every agent definition, keyed by name.
-export function loadAgents({ cwd = process.cwd(), home = HOME, installRoot = INSTALL_ROOT } = {}) {
+// Every agent definition, keyed by name. A project's own only once its folder
+// is trusted, like its instruction files and hooks.
+export function loadAgents({ cwd = process.cwd(), home = HOME, installRoot = INSTALL_ROOT, projectTrusted = isFolderTrusted(cwd) } = {}) {
   const map = new Map();
   const add = (dir, scope) => {
     let files = [];
@@ -70,7 +72,7 @@ export function loadAgents({ cwd = process.cwd(), home = HOME, installRoot = INS
   };
   if (installRoot) add(path.join(installRoot, "agents"), "built-in");
   if (home) add(path.join(home, "agents"), "personal");
-  add(path.join(cwd, ".omni", "agents"), "project");
+  if (projectTrusted) add(path.join(cwd, ".omni", "agents"), "project");
   return map;
 }
 

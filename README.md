@@ -826,7 +826,8 @@ full contract is in [docs/EXTENDING.md](docs/EXTENDING.md#hooks).
 A Markdown file in `.omni/commands/` (this project) or
 `~/.omni/agent/commands/` (every project) becomes a slash command:
 `review.md` is `/review`, and `.omni/commands/git/pr.md` is `/git:pr`. Its
-text is what gets sent, as if you had typed it.
+text is what gets sent, as if you had typed it. A project's own load once you
+trust the folder (`/workspace trust`).
 
 ```markdown
 ---
@@ -894,7 +895,8 @@ The agent can pass `model: "session"` to keep a sub-agent on your model.
 
 Add your own as `.omni/agents/<name>.md` (this project) or
 `~/.omni/agent/agents/<name>.md` (every project). A project agent with a
-shipped name replaces it.
+shipped name replaces it. A project's own load once you trust the folder
+(`/workspace trust`).
 
 ```markdown
 ---

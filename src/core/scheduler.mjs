@@ -16,6 +16,7 @@
 // Unattended runs never stop to ask: tools set to "ask" are refused, so give
 // a job only work your permission settings allow without asking.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -86,7 +87,9 @@ function saveJobs(jobs, home = HOME) {
 
 function newId(jobs) {
   for (;;) {
-    const id = "job-" + Math.random().toString(36).slice(2, 6);
+    // Long enough not to meet another profile's: they share the Task Scheduler
+    // folder, where the same name would replace the other job.
+    const id = "job-" + crypto.randomBytes(5).toString("hex");
     if (!jobs.some((j) => j.id === id)) return id;
   }
 }

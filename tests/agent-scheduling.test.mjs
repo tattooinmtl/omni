@@ -72,7 +72,7 @@ await ok("with the user's OK the job is added as the agent's, its prompt kept wo
   asked.length = 0;
   const prompt = "check the build --mode auto and report";
   const out = await sched({ action: "add", when: "weekdays 18:30", prompt, agent: "reviewer" }, yes);
-  assert.match(out, /^Scheduled job-\w{4}: weekdays at 18:30/);
+  assert.match(out, /^Scheduled job-\w{10}: weekdays at 18:30/);
   assert.equal(asked.length, 1);
   assert.match(asked[0], /^schedule: add a scheduled job, weekdays at 18:30, in .+ \(default mode, as reviewer\)\. It runs unattended until removed\. Prompt: check the build --mode auto and report$/);
   const [job] = scheduler.loadJobs();

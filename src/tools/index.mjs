@@ -1985,27 +1985,30 @@ export const impl = {
   find_symbol({ name, kind = "any", path: p = ".", references = false }) {
     if (!name || !/^[\w$.]+$/.test(name)) throw new Error("name must be a plain symbol (letters, digits, _, $, .)");
     const n = name.replace(/[.$]/g, "\\$&");
+    // \b sees no edge beside a $, so names like $el or value$ need their own.
+    const S = /^\w/.test(name) ? "\\b" : "(?:^|[^\\w$])";
+    const E = /\w$/.test(name) ? "\\b" : "(?:$|[^\\w$])";
 
     // Definition patterns by symbol kind, covering the common languages.
     // Keyword-led declarations are the reliable core; assignment and method
     // forms catch JS/TS arrow functions and class bodies.
     const PATTERNS = {
       function: [
-        `(?:function|def|fn|func|sub|proc)\\s+(?:\\([^)]*\\)\\s*)?${n}\\b`,
+        `(?:function|def|fn|func|sub|proc)\\s+(?:\\([^)]*\\)\\s*)?${n}${E}`,
         `${n}\\s*[:=]\\s*(?:async\\s+)?(?:function\\b|\\()`,
         `^\\s*(?:public|private|protected|internal|static|final|override|virtual|async|export)[\\w<>\\[\\], ]*\\s${n}\\s*\\(`,
         `^\\s*(?:async\\s+)?${n}\\s*\\([^)]*\\)\\s*\\{`,
       ],
       class: [
-        `(?:class|struct|enum|trait|interface|type|module|impl|protocol|record)\\s+${n}\\b`,
+        `(?:class|struct|enum|trait|interface|type|module|impl|protocol|record)\\s+${n}${E}`,
       ],
       variable: [
-        `(?:const|let|var|val|static|readonly)\\s+(?:mut\\s+)?${n}\\b`,
+        `(?:const|let|var|val|static|readonly)\\s+(?:mut\\s+)?${n}${E}`,
         `^\\s*${n}\\s*[:=][^=]`,
       ],
     };
     const patterns = references
-      ? [`\\b${n}\\b`]
+      ? [`${S}${n}${E}`]
       : kind === "any"
         ? [...PATTERNS.function, ...PATTERNS.class, ...PATTERNS.variable]
         : PATTERNS[kind] || [];
@@ -2805,12 +2808,13 @@ export const impl = {
     if (rec.status !== "running") throw new Error(`process ${id} is ${rec.status} — cannot send input to it`);
     const stdin = rec.child.stdin;
     if (!stdin || stdin.destroyed || stdin.writableEnded) throw new Error(`process ${id} stdin is closed`);
-    const before = rec.log.length;
+    const before = rec.logged || 0;
     stdin.write(newline === false ? String(input) : String(input) + "\n");
     // Give the child a beat to react so the result shows the effect of the
     // input (a prompt answered, a REPL evaluation) instead of a stale log.
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const fresh = rec.log.slice(before).trim();
+    const added = (rec.logged || 0) - before;
+    const fresh = added > 0 ? rec.log.slice(-added).trim() : "";
     return clip(fresh || `(input sent to ${id}; no new output yet)`);
   },
 
@@ -3370,6 +3374,7 @@ function inspectProject(p = ".", maxDepth = 2) {
 
 function appendProcessLog(rec, chunk) {
   rec.log += chunk;
+  rec.logged = (rec.logged || 0) + chunk.length; // all of it, also what the cap below drops
   if (rec.log.length > PROCESS_LOG_LIMIT) rec.log = rec.log.slice(-PROCESS_LOG_LIMIT);
 }
 
@@ -3767,6 +3772,7 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
             // last-good/default, not the model this session is on.
             cwd: worktree.cwd, prompt, model: key || _sessionCtx?.model?.key || null, agent: agent?.name || null,
             mode: childMode(), signal: rec.controller.signal,
+            env: agent?.scope === "project" ? { OMNI_PROJECT_AGENT: agent.name } : {},
           });
           // The child process's spend, from its result line, counts here.
           const u = o?.result?.usage;

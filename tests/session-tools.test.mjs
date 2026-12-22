@@ -152,6 +152,15 @@ await ok("export: JSON, and rewound turns are left out", async () => {
   assert.throws(() => exportSession(readSessionRecords(s.file), { format: "pdf", cwd: work }), /unknown format/);
 });
 
+await ok("export: text with code fences in it stays inside its own fence", async () => {
+  const { toMarkdown } = await import(u("src/core/session-export.mjs"));
+  const text = "a\n````md\n```js\nx\n```\n````\nb";
+  const md = toMarkdown([{ role: "tool", name: "read_file", text }]).split("\n");
+  const open = md.findIndex((l) => /^`+$/.test(l));
+  assert.equal(md[open], "`````");
+  assert.equal(md.indexOf("`````", open + 1), open + 1 + text.split("\n").length);
+});
+
 await ok("conversationFromRecords keeps tool results paired with their call", () => {
   const entries = conversationFromRecords([
     { type: "user", content: "x" },
