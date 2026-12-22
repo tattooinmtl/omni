@@ -2666,17 +2666,31 @@ export const impl = {
   git_commit({ message, paths = [], all = false, allow_unsafe = false }) {
     if (!message || !String(message).trim()) throw new Error("commit message is required");
 
-    let candidates;
+    // Both nets below look at the files that are really staged (never the
+    // names passed in: a folder would hide its .env), as paths from the
+    // repository's root, which is what git lists.
+    const top = path.resolve(gitRaw(["rev-parse", "--show-cdup"]).trim() || ".");
+    const staged = (filter) => gitRaw(["diff", "--staged", "--name-only", "--no-renames", "-z", `--diff-filter=${filter}`]).split("\0").filter(Boolean);
+    let candidates, heavy;
     if (all) {
       runGit(["add", "-A"]);
-      candidates = runGit(["diff", "--staged", "--name-only"]).split("\n").map((s) => s.trim()).filter(Boolean);
+      candidates = staged("d"); // all but deletions
+      heavy = candidates.filter(isInHeavyDirectory);
     } else {
       const selected = Array.isArray(paths) ? paths : [];
       if (!selected.length) throw new Error("provide paths or set all=true");
-      for (const p of selected) resolve(p);
+      const prefix = gitRaw(["rev-parse", "--show-prefix"]).trim();
+      const wanted = selected.map((p) => path.posix.join(prefix, path.relative(process.cwd(), resolve(p)).replace(/\\/g, "/")).replace(/\/$/, ""));
       runGit(["add", "--", ...selected]);
-      candidates = selected;
+      const under = (f, w) => w === "." || w === "" || f === w || f.startsWith(w + "/");
+      candidates = staged("d").filter((f) => wanted.some((w) => under(f, w)));
+      // A tracked file in a folder that is only named like a build folder is
+      // the project's own; it is refused only when asked for by that name.
+      const added = new Set(staged("A"));
+      heavy = candidates.filter((f) => isInHeavyDirectory(f) && (added.has(f) || wanted.some((w) => isInHeavyDirectory(w) && under(f, w))));
     }
+    // Over stdin: thousands of names don't fit on a command line.
+    const unstage = (files) => gitRaw(["--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { cwd: top, input: files.join("\0") });
 
     // Heavy-directory safety net for `all=true` (TODO #19). `git add -A`
     // stages everything; if .gitignore is missing or wrong, the entire
@@ -2685,11 +2699,12 @@ export const impl = {
     // the destructive-command path uses (see checkCommandRisk). Listing
     // here matches inspectProject's skip-list so the two tools agree on
     // what counts as a build dir.
-    if (!allow_unsafe) {
-      const heavy = candidates.filter(isInHeavyDirectory);
+    if (allow_unsafe) heavy = [];
+    else {
       if (heavy.length) {
-        runGit(["reset", "--", ...heavy]);
-        candidates = candidates.filter((p) => !heavy.includes(p));
+        unstage(heavy);
+        const refused = new Set(heavy);
+        candidates = candidates.filter((p) => !refused.has(p));
         // Surface the warning — same UX as the secret-file branch below.
         if (!candidates.length) {
           throw new Error(
@@ -2703,8 +2718,8 @@ export const impl = {
     // Secret-looking filenames that aren't gitignored get unstaged before the
     // commit happens — a live key belongs in .gitignore, not in git history
     // forever, and git history is effectively permanent. See security audit L3.
-    const risky = candidates.filter((p) => looksLikeSecretFile(p) && !isGitIgnored(p));
-    if (risky.length) runGit(["reset", "--", ...risky]);
+    const risky = candidates.filter((p) => looksLikeSecretFile(p) && !isGitIgnored(path.join(top, p)));
+    if (risky.length) unstage(risky);
 
     const stagedNow = runGit(["diff", "--staged", "--name-only"]).trim();
     if (!stagedNow) {
@@ -2716,10 +2731,13 @@ export const impl = {
     }
 
     const out = runGit(["commit", "-m", String(message)]);
+    const skipped = heavy.length
+      ? `\n\n⚠ Skipped staging ${heavy.length} file(s) in build folders, not committed: ${heavy.slice(0, 10).join(", ")}${heavy.length > 10 ? ` (+${heavy.length - 10} more)` : ""} — add to .gitignore, or pass allow_unsafe=true to commit them.`
+      : "";
     const warning = risky.length
       ? `\n\n⚠ Skipped staging ${risky.length} secret-looking file(s), not committed: ${risky.join(", ")} — add to .gitignore, or stage explicitly if this is a false positive.`
       : "";
-    return clip(out) + warning;
+    return clip(out) + skipped + warning;
   },
 
   project_todo(args) {
@@ -3170,6 +3188,14 @@ function applyPatchText(patch) {
 function isGitIgnored(relPath) {
   const r = spawnSync(gitBinary(), ["check-ignore", "-q", "--", relPath], { cwd: process.cwd(), timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true });
   return r.status === 0;
+}
+
+// git's stdout exactly as it is: never clipped, for lists that are acted on.
+function gitRaw(args, { cwd = process.cwd(), input } = {}) {
+  const r = spawnSync(gitBinary(), args, { cwd, input, encoding: "utf8", maxBuffer: 1024 * 1024 * 256, timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true });
+  if (r.error) throw new Error(`git ${args[0]} failed: ${r.error.message}`);
+  if (r.status !== 0) throw new Error(r.stderr.trim() || `git exited with code ${r.status}`);
+  return r.stdout;
 }
 
 function runGit(args) {
