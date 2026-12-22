@@ -305,6 +305,12 @@ await ok("too many files is refused the same way", async () => {
   for (let i = 0; i < 6; i++) write(`f${i}.txt`, "x", dir);
   const c = new Checkpointer({ cwd: dir, home, limits: { maxFiles: 5 } });
   await assert.rejects(() => c.snapshot({}), /files \(limit 5\)/);
+  c.enable(); // /rewind on: the limit no longer applies, and the files are really in it
+  const e = await c.snapshot({});
+  write("f0.txt", "changed", dir);
+  await c.restore(e);
+  assert.equal(fs.readFileSync(path.join(dir, "f0.txt"), "utf8"), "x");
+  assert.equal(fs.readdirSync(dir).length, 6);
 });
 
 await ok("the home folder, a drive root and Omni's own data folder are never checkpointed", async () => {

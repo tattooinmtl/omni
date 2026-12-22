@@ -426,7 +426,7 @@ export class Checkpointer {
       throw e;
     }
     const paths = [...new Set(raw.split("\0").filter(Boolean))];
-    if (paths.length > this.limits.maxFiles) return { files: paths.length, bytes: 0, big: [] };
+    if (paths.length > this.limits.maxFiles && !this.forced()) return { files: paths.length, bytes: 0, big: [] };
     const maxFile = this.limits.maxFileMB * MB;
     let bytes = 0;
     const big = [];
@@ -499,7 +499,7 @@ export class Checkpointer {
     await this.ensureRepo(deadline, signal);
     this.writeExcludes();
     const s = await this.scan({ deadline, signal });
-    if (!this.forced()) {
+    if (!this.forced() || !s.keep) { // no list at all: too many paths even to read
       if (s.files > this.limits.maxFiles) {
         throw errorCode("ETOOBIG", `${Number.isFinite(s.files) ? s.files.toLocaleString("en-US") : "too many"} files (limit ${this.limits.maxFiles.toLocaleString("en-US")})`);
       }
