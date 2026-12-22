@@ -84,6 +84,27 @@ await ok("git_clone rejects a dest outside the workspace", async () => {
   );
 });
 
+await ok("move_file refuses to overwrite unless asked, and works between drives", async () => {
+  const { default: files } = await import("../extensions/file-tools.js");
+  const { move_file } = files.impl;
+  const read = (f) => fs.readFileSync(f, "utf8");
+  fs.writeFileSync("mv-a.txt", "A"); fs.writeFileSync("mv-b.txt", "B"); fs.mkdirSync("mv-dir");
+  assert.throws(() => move_file({ from: "mv-a.txt", to: "mv-b.txt" }), /already exists.*overwrite/);
+  assert.throws(() => move_file({ from: "mv-a.txt", to: "mv-dir", overwrite: true }), /is a folder/);
+  assert.equal(read("mv-a.txt") + read("mv-b.txt"), "AB", "nothing was touched");
+  move_file({ from: "mv-a.txt", to: "mv-b.txt", overwrite: true });
+  assert.equal(read("mv-b.txt"), "A"); assert.ok(!fs.existsSync("mv-a.txt"));
+  move_file({ from: "mv-b.txt", to: "MV-B.txt" });
+  assert.ok(fs.readdirSync(".").includes("MV-B.txt"), "a change of case only is a rename");
+  // Another drive: rename says EXDEV for the original.
+  fs.mkdirSync("mv-src/deep", { recursive: true }); fs.writeFileSync("mv-src/deep/f.txt", "deep");
+  const real = fs.renameSync;
+  fs.renameSync = (a, b) => { if (path.basename(a) === "mv-src") throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" }); return real(a, b); };
+  try { move_file({ from: "mv-src", to: "out/mv-dst" }); } finally { fs.renameSync = real; }
+  assert.equal(read("out/mv-dst/deep/f.txt"), "deep"); assert.ok(!fs.existsSync("mv-src"));
+  assert.deepEqual(fs.readdirSync("out"), ["mv-dst"], "no temporary copy left");
+});
+
 process.chdir(origCwd);
 
 console.log(`\n${pass} passed, ${fail} failed`);
