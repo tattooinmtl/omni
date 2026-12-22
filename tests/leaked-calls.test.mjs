@@ -115,6 +115,44 @@ await ok("a leaked call on a native-tools provider runs instead of ending the tu
   }
 });
 
+// A call whose arguments were cut or garbled ran with no arguments at all, so
+// the tool did something nobody asked for (list_dir listed the whole project).
+await ok("a call with unreadable arguments doesn't run; the model is told", async () => {
+  const work = fs.mkdtempSync(path.join(tmp, "badargs-"));
+  fs.writeFileSync(path.join(work, "only-here.txt"), "x");
+  const startCwd = process.cwd();
+  process.chdir(work);
+  const mock = await startMockProvider([
+    { tool: "list_dir", rawArgs: '{"path":"sub' },
+    { tool: "list_dir", rawArgs: '"sub"' },
+    { tool: "list_dir", rawArgs: "" }, // no arguments is a normal call
+    "done",
+  ]);
+  try {
+    const settings = mockSettings(mock.baseUrl);
+    const msgs = [{ role: "system", content: "S" }, { role: "user", content: "list sub" }];
+    const session = new MockSession();
+    const out = await runTurn({ model: resolveModel(settings, "mock/main"), settings, messages: msgs, session, maxIterations: 6, diffPreview: false });
+    assert.equal(out.stop, "done");
+    const results = msgs.filter((m) => m.role === "tool").map((m) => String(m.content));
+    assert.equal(results.length, 3);
+    for (const r of results.slice(0, 2)) {
+      assert.match(r, /^ERROR: .*did not run/s, r);
+      assert.ok(!r.includes("only-here.txt"), `the tool ran anyway:\n${r}`);
+    }
+    assert.match(results[0], /"path":"sub/, "the model sees what arrived");
+    assert.match(results[2], /only-here\.txt/, "a call without arguments still runs");
+    // What goes back to the provider, and into the log, must be valid JSON.
+    const logged = session.records.filter((r) => r.type === "assistant").flatMap((r) => r.message.tool_calls || []);
+    const sent = mock.requests.flatMap((r) => r.messages).flatMap((m) => m.tool_calls || []);
+    assert.ok(logged.length === 3 && sent.length > 0);
+    for (const c of [...logged, ...sent]) assert.equal(typeof JSON.parse(c.function.arguments || "{}"), "object");
+  } finally {
+    await mock.close();
+    process.chdir(startCwd);
+  }
+});
+
 console.log("\n[leaked-calls] when to compact");
 
 await ok("a 1M window compacts at the cap, not near 850k", () => {

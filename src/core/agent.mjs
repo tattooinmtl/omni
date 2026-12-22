@@ -1019,6 +1019,15 @@ export async function checkCommandRisk(name, args, confirmTool) {
 // removed. Forced independent of the tool's configured permission, same
 // shape as checkCommandRisk above, but unconditional: every call qualifies,
 // there's no "safe" create_tool call the way there's a safe run_shell call.
+// Why a call's arguments can't be used, or null. None at all is a normal call.
+function unreadableArguments(text) {
+  if (typeof text !== "string" || !text.trim()) return null;
+  try {
+    const v = JSON.parse(text);
+    return v === null || (typeof v === "object" && !Array.isArray(v)) ? null : "are not a JSON object";
+  } catch { return "are not valid JSON"; }
+}
+
 // One tool call through every gate the user set, in order: plan mode and
 // permission settings (with the "ask" prompt), the high-risk command gate,
 // the create_tool gate, then PreToolUse hooks, which see only what the
@@ -1531,6 +1540,19 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
       }
     }
 
+    // Arguments that arrived cut or garbled: the call must not run (as {} it
+    // did something nobody asked for), and the broken text must not go back to
+    // the provider or into the log, where strict APIs reject it.
+    const badArgs = new Map();
+    for (const call of msg.tool_calls || []) {
+      const why = unreadableArguments(call.function?.arguments);
+      if (!why) continue;
+      badArgs.set(call, `ERROR: ${call.function.name} did not run: its arguments ${why}.` +
+        (resp.finishReason === "length" ? " The reply hit the output limit, so do this in smaller parts." : " Send the call again with complete JSON arguments.") +
+        `\nReceived (${call.function.arguments.length} characters): ${call.function.arguments.slice(0, 200)}`);
+      call.function.arguments = "{}";
+    }
+
     messages.push(msg);
     // Which model wrote this step, and the effort it ran at: a failover or
     // a vision hop can answer on another model than the session's, and
@@ -1634,12 +1656,17 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
       } catch (e) {
         warnLine(`preview render failed for ${name}: ${e.message}`);
       }
-      return { call, name, args };
+      return { call, name, args, badArgs: badArgs.get(call) };
     });
 
     // Resolve permissions sequentially BEFORE parallel execution so "ask"
     // confirmations don't interleave on the terminal.
     for (const p of parsed) {
+      if (p.badArgs) {
+        p.permission = { allowed: false, message: p.badArgs };
+        warnLine(`${p.name}: not run, its arguments could not be read`);
+        continue;
+      }
       const g = await gateToolCall(p.name, p.args, { permissions, confirmTool });
       p.permission = g.permission;
       p.args = g.args;
