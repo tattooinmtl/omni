@@ -1360,7 +1360,7 @@ export function resolveSessionCode(code) {
   const m = CODE_RE.exec(String(code || "").trim().toLowerCase());
   if (!m) return null;
   const ms = parseInt(m[1], 36);
-  if (!Number.isFinite(ms)) return null;
+  if (Number.isNaN(new Date(ms).getTime())) return null; // past what a date can hold: a mistyped code
   const name = new Date(ms).toISOString().replace(/[:.]/g, "-") + ".jsonl";
   let dirs = [];
   try { dirs = fs.readdirSync(SESSIONS_DIR); } catch { return null; }
@@ -1596,7 +1596,13 @@ export class Session {
         schemaVersion: L0_SCHEMA_VERSION,
         ...record,
       });
-      await fs.promises.appendFile(this.file, JSON.stringify(stamped) + "\n");
+      // One write at a time, in the order the records came: callers don't all
+      // wait, and a tool result must not land before its call.
+      const file = this.file;
+      const line = JSON.stringify(stamped) + "\n";
+      const write = (this._lastWrite || Promise.resolve()).then(() => fs.promises.appendFile(file, line));
+      this._lastWrite = write.catch(() => {}); // a failed write doesn't stop the next
+      await write;
       // "session events -> L0 immutable conversation log" (NewPlanConversion.md)
       // — every captured record pulses the L0 node in the /neuralview map.
       publishActivity({ kind: "l0_event", eventType: record.type || "event" });

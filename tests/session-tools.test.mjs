@@ -172,5 +172,32 @@ await ok("/clear starts a new log and names the old conversation's code", async 
   assert.equal(describeSession(s.file).title, "old topic", "the old conversation is still whole");
 });
 
+await ok("a code that is no date answers null instead of throwing", () => {
+  const bad = "omni-session-zzzzzzzzzzz-" + sessionCode(new Session().file).split("-").pop();
+  assert.equal(isSessionCode(bad), true, "it has the shape of a code");
+  assert.equal(resolveSessionCode(bad), null);
+});
+
+await ok("records land in the log in the order they were appended, slow writes included", async () => {
+  const s = new Session();
+  await settle();
+  // The disk answers the first write last.
+  const real = fs.promises.appendFile;
+  let n = 0;
+  fs.promises.appendFile = async (...a) => { await new Promise((r) => setTimeout(r, 40 - 10 * n++)); return real.apply(fs.promises, a); };
+  try {
+    const all = await Promise.all([0, 1, 2, 3].map((i) => s.append({ type: "user", content: `m${i}` })));
+    assert.deepEqual(all, [true, true, true, true]);
+    // One failed write is reported, and the next one still lands.
+    fs.promises.appendFile = async () => { throw new Error("disk full (test)"); };
+    const err = console.error; console.error = () => {};
+    const lost = await s.append({ type: "user", content: "lost" });
+    console.error = err;
+    assert.equal(lost, false);
+  } finally { fs.promises.appendFile = real; }
+  assert.equal(await s.append({ type: "user", content: "m4" }), true);
+  assert.deepEqual(readSessionRecords(s.file).filter((r) => r.type === "user").map((r) => r.content), ["m0", "m1", "m2", "m3", "m4"]);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
