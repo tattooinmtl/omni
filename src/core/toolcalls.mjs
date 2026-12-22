@@ -184,7 +184,18 @@ export function stripToolCallText(content) {
 // Coerce a raw text value guided by the parameter's declared schema type.
 // String-typed params (file contents, commands, patches) are NEVER coerced —
 // a JSON file written via write_file must stay a string.
-function coerceValue(raw, type = "") {
+//
+// Text that goes into a file (or is looked for in one) keeps its spaces and
+// line breaks; only the line break the tags add around it goes. Every other
+// value (a path, a command) is trimmed.
+const FILE_TEXT = new Set(["content", "old_string", "new_string"]);
+const LINE_TEXT = new Set(["pattern", "replacement"]);
+function coerceValue(raw, type = "", key = "") {
+  if (type === "string" && FILE_TEXT.has(key)) {
+    const block = /^\r?\n/.exec(raw);
+    return block ? raw.slice(block[0].length).replace(/\r?\n$/, "") : raw;
+  }
+  if (type === "string" && LINE_TEXT.has(key)) return raw.replace(/^[\r\n]+|[\r\n]+$/g, "");
   const t = String(raw).trim();
   if (t === "") return t;
   if (type === "string") return t;
@@ -279,9 +290,9 @@ function parseBlock(body, registry) {
     // Resolve the tool name from leading free text before typing any value,
     // so schema-aware coercion works for hybrid forms like "list_dir<path>…".
     if (!name && freeText.trim()) name = normalizeName(freeText, registry);
-    if (mode === "param" && key != null) args[key] = unescapeValue(coerceValue(buf, typeOf(key)));
+    if (mode === "param" && key != null) args[key] = unescapeValue(coerceValue(buf, typeOf(key), key));
     else if (mode === "arg_key") pendingArgKey = buf.trim();
-    else if (mode === "arg_value" && pendingArgKey) args[pendingArgKey] = unescapeValue(coerceValue(buf, typeOf(pendingArgKey)));
+    else if (mode === "arg_value" && pendingArgKey) args[pendingArgKey] = unescapeValue(coerceValue(buf, typeOf(pendingArgKey), pendingArgKey));
     mode = null;
     key = null;
     buf = "";

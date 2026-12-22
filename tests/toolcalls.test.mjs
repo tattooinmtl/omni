@@ -227,5 +227,23 @@ for (const [label, text] of [
 checkSplit("reasoning cut off at the start of the reply or of a line stays reasoning",
   ["Hello.\n<think>never closes"], { think: "never closes", answer: "Hello.\n" });
 
+// String values were trimmed: an edit lost its first line's indentation and a
+// written file its final newline, on every provider without native tools.
+check("an edit keeps its indentation",
+  `<tool_call>\n<function=edit_file>\n<parameter=path>a.py</parameter>\n<parameter=old_string>    return 1</parameter>\n<parameter=new_string>        return 2  </parameter>\n</function>\n</tool_call>`,
+  [{ name: "edit_file", args: { path: "a.py", old_string: "    return 1", new_string: "        return 2  " } }]);
+check("a written file keeps its final newline",
+  `<tool_call>\n<function=write_file>\n<parameter=path>a.txt</parameter>\n<parameter=content>\tone\ntwo\n</parameter>\n</function>\n</tool_call>`,
+  [{ name: "write_file", args: { path: "a.txt", content: "\tone\ntwo\n" } }]);
+check("a value on lines of its own loses only those two line breaks",
+  `<tool_call>\n<function=edit_file>\n<parameter=path>\na.py\n</parameter>\n<parameter=old_string>\n    x = 1\n</parameter>\n<parameter=new_string>\n\n    x = 2\n\n</parameter>\n</function>\n</tool_call>`,
+  [{ name: "edit_file", args: { path: "a.py", old_string: "    x = 1", new_string: "\n    x = 2\n" } }]);
+check("removing text by replacing it with nothing still works",
+  `<tool_call>\n<function=edit_file>\n<parameter=path>a.py</parameter>\n<parameter=old_string>  x</parameter>\n<parameter=new_string></parameter>\n</function>\n</tool_call>`,
+  [{ name: "edit_file", args: { path: "a.py", old_string: "  x", new_string: "" } }]);
+check("a search pattern keeps its spaces, not a stray line break; names and commands are trimmed as before",
+  `<tool_call>\n<function=search>\n<parameter=pattern>  foo\n</parameter>\n<parameter=path> src\n</parameter>\n</function>\n</tool_call>`,
+  [{ name: "search", args: { pattern: "  foo", path: "src" } }]);
+
 console.log(`\n  ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
