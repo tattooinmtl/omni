@@ -51,6 +51,39 @@ await ok("a tool call the HTTP server never answers times out", async () => {
 });
 
 mcp.disconnectAll();
+await ok("a server that restarted (404 for the old session) is initialized again and the call goes through", async () => {
+  let current = null, inits = 0, calls = 0, gone = false;
+  const srv = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d) => { raw += d; });
+    req.on("end", () => {
+      const msg = JSON.parse(raw || "{}");
+      if (msg.method === "initialize") { inits++; current = `s${inits}`; }
+      else if (gone || req.headers["mcp-session-id"] !== current) { res.writeHead(404); res.end(); return; }
+      if (msg.id == null) { res.writeHead(202); res.end(); return; }
+      if (msg.method === "tools/call") calls++;
+      res.writeHead(200, { "content-type": "application/json", "mcp-session-id": current });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: msg.method === "tools/list" ? { tools: [{ name: "hi", description: "", inputSchema: { type: "object", properties: {} } }] }
+        : msg.method === "tools/call" ? { content: [{ type: "text", text: `hello ${calls}` }] } : { protocolVersion: "2024-11-05", capabilities: {} } }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  mcp.addServer("again", { url: `http://127.0.0.1:${srv.address().port}/mcp` });
+  try {
+    assert.match(JSON.stringify(await mcp.callServerTool("again", "hi", {})), /hello 1/);
+    current = "restarted";
+    const both = await Promise.all([mcp.callServerTool("again", "hi", {}), mcp.callServerTool("again", "hi", {})]);
+    assert.match(JSON.stringify(both), /hello 2.*hello 3/);
+    assert.equal(inits, 2, "two calls at once share one new session");
+    gone = true; // still 404 after a new session: one try, then the error
+    await assert.rejects(mcp.callServerTool("again", "hi", {}), /MCP HTTP 404/);
+    assert.equal(inits, 3);
+  } finally {
+    mcp.disconnectAll();
+    await new Promise((r) => { srv.close(r); srv.closeAllConnections(); });
+  }
+});
+
 for (const res of hung) res.destroy();
 await new Promise((r) => { server.close(r); server.closeAllConnections(); });
 await new Promise((r) => setTimeout(r, 150));

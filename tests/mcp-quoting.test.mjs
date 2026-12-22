@@ -5,17 +5,18 @@
 // `&` as a command separator — letting a malicious MCP config inject a
 // second command.
 //
-// The new quoteForCmdExe escapes every cmd.exe metacharacter that keeps
-// meaning inside double quotes (`& | < >`, `^`, `%`) before wrapping in
-// `"..."`. This test pins the quoting directly (the integration via
-// connectStdio needs a Windows shell to exercise, which the test env
-// doesn't reliably provide).
+// quoteForCmdExe wraps every argument in `"..."`, where & | < > ; ^ mean
+// nothing to cmd.exe. (It used to escape them with ^ as well: inside quotes
+// that ^ is just a character, and the server got it in its argument.)
 //
 // Run: node tests/mcp-quoting.test.mjs
 
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
+import fs from "node:fs";
+import os from "node:os";
+import { spawnSync } from "node:child_process";
 
 let pass = 0, fail = 0;
 function ok(label, fn) {
@@ -28,47 +29,19 @@ const root = path.join(here, "..");
 const mcpUrl = pathToFileURL(path.join(root, "src/integrations/mcp.mjs")).href;
 const { quoteForCmdExe } = await import(mcpUrl);
 
-// ---- metacharacter escaping (the actual injection vector) ----
+// ---- the actual injection vector ----
 
-ok("a bare '&' is escaped with ^ so cmd.exe cannot split commands", () => {
-  const out = quoteForCmdExe("foo & calc.exe");
-  // The literal `&` must NOT survive unescaped between two non-quote
-  // characters — otherwise cmd.exe would treat it as a separator.
-  assert.ok(!/[^\^]&/.test(out), `unescaped & present: ${out}`);
-  assert.ok(out.includes("^&"), `^& escape missing: ${out}`);
+// What cmd.exe sees outside double quotes: only there do & | < > act.
+const outsideQuotes = (q) => q.split('"').filter((_, i) => i % 2 === 0).join("");
+
+ok("no metacharacter of an argument ends up outside the quotes, whatever quotes it holds", () => {
+  for (const arg of ["foo & calc.exe", "a | b", "a < f.txt", "a > f.txt", 'x" & calc.exe & "y', '"', '""&calc', "%PATH% & calc", 'a"b"c|d']) {
+    assert.doesNotMatch(outsideQuotes(quoteForCmdExe(arg)), /[&|<>]/, arg);
+  }
 });
 
-ok("a pipe '|' is escaped", () => {
-  const out = quoteForCmdExe("a | b");
-  assert.ok(out.includes("^|"), `^| escape missing: ${out}`);
-  assert.ok(!/[^\^]\|/.test(out), `unescaped | present: ${out}`);
-});
-
-ok("input redirection '<' is escaped", () => {
-  const out = quoteForCmdExe("a < file.txt");
-  assert.ok(out.includes("^<"), `^< escape missing: ${out}`);
-});
-
-ok("output redirection '>' is escaped", () => {
-  const out = quoteForCmdExe("a > file.txt");
-  assert.ok(out.includes("^>"), `^> escape missing: ${out}`);
-});
-
-ok("a semicolon (less common but still risky) is escaped", () => {
-  // `;` isn't strictly a cmd.exe separator, but we treat it the same way
-  // for defense in depth — a future fix or non-cmd shell might.
-  const out = quoteForCmdExe("a ; b");
-  assert.ok(out.includes("^;"), `^; escape missing: ${out}`);
-});
-
-ok("'%' env-expansion is escaped", () => {
-  const out = quoteForCmdExe("PATH=%USERPROFILE%");
-  assert.ok(out.includes("^%"), `^% escape missing: ${out}`);
-});
-
-ok("the escape character '^' is itself escaped", () => {
-  const out = quoteForCmdExe("a^b");
-  assert.ok(out.includes("^^"), `^^ escape missing: ${out}`);
+ok("'%' is escaped, outside the quotes, where ^ works", () => {
+  assert.equal(quoteForCmdExe("PATH=%USERPROFILE%"), '"PATH="^%"USERPROFILE"^%""');
 });
 
 // ---- normal args still work ----
@@ -88,24 +61,21 @@ ok("an arg with an internal double quote is wrapped with quotes doubled", () => 
   assert.ok(out.includes('""hi""'), `internal quotes should be doubled: ${out}`);
 });
 
-// ---- the actual attack vector from the TODO ----
+// ---- through a real cmd.exe ----
 
-ok("a 'foo & calc.exe' payload cannot inject a second command", () => {
-  const out = quoteForCmdExe("foo & calc.exe");
-  // After cmd.exe parses the quoted string, the `&` must be a literal `&`
-  // character — not a command separator. The escape we add is `^&`, and
-  // `^` is itself an escape char so cmd.exe strips it.
-  //
-  // Verify two things:
-  //  (a) the string contains `^&` (not bare `&` outside `^`)
-  //  (b) the string contains `calc.exe` (the literal arg we wanted)
-  assert.ok(out.includes("^&"), `expected ^& escape: ${out}`);
-  assert.ok(out.includes("calc.exe"), `expected the literal payload: ${out}`);
-  // Critically: there's no position where a `&` appears WITHOUT a leading
-  // `^` (or being part of the `^&` pair). We check that no unescaped `&`
-  // exists anywhere in the output.
-  const stripped = out.replace(/\^&/g, "");
-  assert.ok(!stripped.includes("&"), `unescaped & survived: ${out}`);
+ok("every argument arrives as it was written, straight and through a .cmd shim", () => {
+  if (process.platform !== "win32") return console.log("    (skipped: Windows only)");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omni quote-"));
+  fs.writeFileSync(path.join(dir, "echo.mjs"), "console.log(JSON.stringify(process.argv.slice(2)))");
+  fs.writeFileSync(path.join(dir, "shim.cmd"), `@"${process.execPath}" "%~dp0echo.mjs" %*\r\n`);
+  const args = ["https://x.test/?a=1&b=2", "a|b", "a;b", "<tag>", "100%", "a\\%PATH%", "%PATH%", "%OS%x%OS%", "a^b", "C:\\my dir\\", 'say "hi" & echo pwned', 'x" & echo pwned & "y', "plain", "", "caf\u00e9"];
+  const run = (cmd) => spawnSync(`${cmd} ${args.map(quoteForCmdExe).join(" ")}`, { shell: true, encoding: "utf8" });
+  try {
+    for (const cmd of [`${quoteForCmdExe(process.execPath)} ${quoteForCmdExe(path.join(dir, "echo.mjs"))}`, quoteForCmdExe(path.join(dir, "shim.cmd"))]) {
+      const r = run(cmd);
+      assert.deepEqual(JSON.parse(r.stdout), args, r.stderr);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

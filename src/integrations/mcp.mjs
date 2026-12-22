@@ -271,28 +271,16 @@ function substituteInstallRoot(s) {
   return typeof s === "string" ? s.split("{{INSTALL_ROOT}}").join(INSTALL_ROOT) : s;
 }
 
-// cmd.exe argument quoting. The shell parses its argument even inside double
-// quotes for several metacharacters — `& | < >` are still command
-// separators, `%` is still expanded from environment, and `^` is the
-// escape character itself. Naively wrapping an arg in `"..."` (the old
-// behaviour) lets a malicious MCP config inject `foo & calc.exe` and have
-// the shell run a second command. We escape those metacharacters with `^`
-// (cmd.exe's standard escape), then wrap in double quotes with internal
-// quotes doubled per cmd.exe convention.
+// cmd.exe argument quoting. Inside double quotes `& | < > ; ^` are plain
+// characters, so every argument is wrapped in them and none of those is
+// escaped: a `^` there is not an escape, the server would get it. A quote in
+// the argument is doubled, which leaves cmd.exe inside the quotes, so a
+// malicious MCP config can't get `& calc.exe` out of them. Only `%` still
+// acts inside quotes (`%PATH%`): it is put outside them, where `^%` works.
+// Backslashes before any quote are doubled: the program reads \" as a quote.
 function quoteForCmdExe(arg) {
-  let s = String(arg);
-  // Escape characters that keep their meaning inside double quotes. Order
-  // matters: `^` first so the metacharacter we use as escape is itself
-  // escaped, then the metacharacters themselves (cmd.exe command
-  // separators/redirection; `;` is included for defense in depth — it isn't
-  // strictly a separator in cmd.exe but the TODO lists it as a concern),
-  // then `%` (env expansion).
-  s = s.replace(/\^/g, "^^");
-  s = s.replace(/[&|<>;]/g, "^$&");
-  s = s.replace(/%/g, "^%");
-  // Internal double quotes are doubled so cmd.exe sees a literal quote.
-  s = s.replace(/"/g, '""');
-  return `"${s}"`;
+  const s = String(arg).replace(/(\\*)"/g, '$1$1""').replace(/\\+$/, "$&$&");
+  return `"${s.replace(/(\\*)%/g, '$1$1"^%"')}"`;
 }
 
 // Exported for testing — call `quoteForCmdExe("foo & calc.exe")` directly.
@@ -534,8 +522,20 @@ function rpc(conn, method, params) {
   });
 }
 
+// The server forgot our session (it restarted): start a new one. Calls that
+// find out at the same time share it.
+function renewHttpSession(conn) {
+  conn.renewing ||= (async () => {
+    conn.sessionId = null;
+    conn.protocolVersion = null;
+    await initialize(conn);
+  })().finally(() => { conn.renewing = null; });
+  return conn.renewing;
+}
+
 async function rpcHttp(conn, method, params, retried = false) {
   const id = conn.nextId++;
+  const session = conn.sessionId;
   const headers = await httpHeaders(conn, {
     "Content-Type": "application/json",
     Accept: "application/json, text/event-stream",
@@ -561,6 +561,11 @@ async function rpcHttp(conn, method, params, retried = false) {
     err.authRequired = true;
     err.wwwAuthenticate = res.headers.get("www-authenticate") || "";
     throw err;
+  }
+  if (res.status === 404 && session && !retried && method !== "initialize") {
+    res.body?.cancel?.().catch?.(() => {});
+    if (conn.sessionId === session || conn.renewing) await renewHttpSession(conn);
+    return rpcHttp(conn, method, params, true);
   }
   if (!res.ok) throw new Error(`MCP HTTP ${res.status}`);
   const ct = res.headers.get("content-type") || "";
@@ -635,6 +640,19 @@ function ensureConnected(name) {
   return p;
 }
 
+// The MCP handshake.
+async function initialize(conn) {
+  const init = await rpc(conn, "initialize", {
+    protocolVersion: MCP_PROTOCOL_VERSION,
+    capabilities: clientCapabilities(),
+    clientInfo: { name: "Omni Agent", version: OMNI_VERSION },
+  });
+  // The server answers with the revision it speaks (the one asked for, or
+  // an older one): every later HTTP request names it (MCP-Protocol-Version).
+  conn.protocolVersion = typeof init?.protocolVersion === "string" ? init.protocolVersion : "2024-11-05";
+  await notify(conn, "notifications/initialized", {});
+}
+
 async function openConnection(name) {
   const def = servers[name];
   if (!def) throw new Error(`unknown MCP server: ${name}`);
@@ -655,15 +673,7 @@ async function openConnection(name) {
   const conn = !def.url ? connectStdio(name, def) : usesSseTransport(def) ? connectSse(name, def) : connectHttp(name, def);
   connections.set(name, conn);
   try {
-    const init = await rpc(conn, "initialize", {
-      protocolVersion: MCP_PROTOCOL_VERSION,
-      capabilities: clientCapabilities(),
-      clientInfo: { name: "Omni Agent", version: OMNI_VERSION },
-    });
-    // The server answers with the revision it speaks (the one asked for, or
-    // an older one): every later HTTP request names it (MCP-Protocol-Version).
-    conn.protocolVersion = typeof init?.protocolVersion === "string" ? init.protocolVersion : "2024-11-05";
-    await notify(conn, "notifications/initialized", {});
+    await initialize(conn);
     const list = await rpc(conn, "tools/list", {});
     conn.tools = list?.tools || [];
   } catch (e) {
