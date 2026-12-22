@@ -108,6 +108,10 @@ if (!ps) {
     put("rel/omni-main/omni.config.json", { theme: "shipped", newSetting: 1, extensions: ["extensions/kept.js", "extensions/removed.js", "extensions/brandnew.js"], mcpServers: { okf: {} } });
     fs.mkdirSync(path.join(tmp, "rel/omni-main/install"));
     fs.copyFileSync(path.join(root, "install/merge-config.mjs"), path.join(tmp, "rel/omni-main/install/merge-config.mjs"));
+    // A release's files never carry the installed ones' time. Written here in the
+    // same clock tick they could, and robocopy skips a file whose size and time match.
+    const older = new Date(Date.now() - 60_000);
+    for (const f of ["package.json", "extensions/kept.js", "extensions/removed.js"]) fs.utimesSync(path.join(tmp, "inst", f), older, older);
     const q = (s) => `'${s.replace(/'/g, "''")}'`;
     const r = spawnSync(ps, ["-NoProfile", "-NonInteractive", "-Command", [
       "Set-StrictMode -Version Latest", "$ErrorActionPreference = 'Stop'", "$Force = $false; $NoUpdate = $false; $RepoOwner = 'x'; $RepoName = 'x'; $Branch = 'main'",

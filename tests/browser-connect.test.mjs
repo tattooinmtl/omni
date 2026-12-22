@@ -228,7 +228,20 @@ try {
   });
 
   await ok("browser_close closes only Omni's tabs; the user's browser stays up and connected", async () => {
-    const r = await ext.browser_close({});
+    // A busy browser says a tab is closed before it is gone. Here that always
+    // happens: the answer comes at once, the real close 300 ms later.
+    const send = WebSocket.prototype.send;
+    let delayed = 0;
+    WebSocket.prototype.send = function (data) {
+      const m = JSON.parse(data);
+      if (m.method !== "Target.closeTarget") return send.call(this, data);
+      delayed++;
+      setTimeout(() => send.call(this, JSON.stringify({ ...m, id: 1e9 + m.id })), 300);
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id: m.id, result: { success: true } }) })));
+    };
+    let r;
+    try { r = await ext.browser_close({}); } finally { WebSocket.prototype.send = send; }
+    assert.equal(delayed, 2, "both of Omni's tabs were closed late");
     assert.equal(r.still_connected, true);
     const left = await pages();
     assert.ok(left.some((p) => p.url.endsWith("/secret")), "the user's tab is still open");

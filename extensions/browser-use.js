@@ -1661,6 +1661,12 @@ class BrowserSession {
       // The user's browser stays up and connected: only Omni's tabs close.
       const ids = [...this.tabs.keys()];
       if (this.isAlive()) for (const targetId of ids) await this._send("Target.closeTarget", { targetId }, { timeoutMs: 3000 }).catch(() => {});
+      // The browser answers before the tabs are gone: on a busy PC they stay
+      // listed a moment longer. "closed" waits for that, 2 seconds at most.
+      for (const end = Date.now() + 2000; this.isAlive() && Date.now() < end; await sleep(20)) {
+        const { targetInfos = [] } = await this._send("Target.getTargets", {}, { timeoutMs: 2000 }).catch(() => ({}));
+        if (!targetInfos.some((t) => ids.includes(t.targetId))) break;
+      }
       this._failAll("closed");
       this._resetTabs();
       return { closed: true, tabs: ids.length, still_connected: this.isAlive() };
