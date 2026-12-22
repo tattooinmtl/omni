@@ -75,5 +75,31 @@ ok("interleaving a simulated extension push with registerGoalTool doesn't drop e
   assert.ok(tools.length >= afterExt, `expected >= ${afterExt} tools after registerGoalTool, got ${tools.length}`);
 });
 
+{
+  const { goalCommand, nextGoalStep } = await import(goalUrl);
+  const session = { totalTokens: 1000 };
+  const newGoal = (extra) => ({ goal: { objective: "x", status: "active", iterations: 0, tokensAtStart: 0, budgetTokens: null, summary: null, ...extra }, session });
+  const rounds = (ctx) => { let n = 0; while (nextGoalStep(ctx) && n < 100) n++; return n; };
+  const capped = newGoal();
+  const first = rounds(capped);
+  await goalCommand(capped, "resume");
+  const again = rounds(capped);
+  const budget = newGoal({ budgetTokens: 500 });
+  const stopped = nextGoalStep(budget);
+  await goalCommand(budget, "resume");
+  const resumed = nextGoalStep(budget);
+  const byHand = newGoal({ budgetTokens: 5000, iterations: 3 });
+  await goalCommand(byHand, "pause");
+  await goalCommand(byHand, "resume");
+  ok("/goal resume after a limit gives the goal that much again", () => {
+    assert.ok(first > 5, String(first));
+    assert.equal(again, first);
+    assert.equal(stopped, null);
+    assert.ok(resumed, "the token budget starts again too");
+    assert.equal(byHand.goal.iterations, 3, "a pause by hand resets nothing");
+    assert.equal(byHand.goal.tokensAtStart, 0);
+  });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

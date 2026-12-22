@@ -24,7 +24,7 @@ const root = path.join(here, "..");
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "omni-save-home-"));
 process.env.OMNI_HOME = home;
 
-const { loadSettings, saveSettings, SETTINGS_PATH } = await import(pathToFileURL(path.join(root, "src/core/config.mjs")).href);
+const { loadSettings, saveSettings, removeProvider, SETTINGS_PATH } = await import(pathToFileURL(path.join(root, "src/core/config.mjs")).href);
 
 await ok("25 saves at once all land, in order, and leave no temp file", async () => {
   const base = await loadSettings();
@@ -68,6 +68,41 @@ await ok("load, load, save never writes a key that only the environment holds", 
   }
   const after = await loadSettings();
   assert.equal(after.providers.openai.apiKey, "", "a removed key must not stay in the defaults");
+});
+
+await ok("removing a built-in provider lasts; adding it again brings it back", async () => {
+  const s = await loadSettings();
+  assert.ok(s.providers.openai && s.providers["minimax.io"], "both ship with Omni");
+  removeProvider(s, "openai");
+  removeProvider(s, "minimax.io");
+  await saveSettings(s);
+  let next = await loadSettings();
+  assert.equal(next.providers.openai, undefined);
+  assert.equal(next.providers["minimax.io"], undefined);
+  assert.ok(next.providers.nvidia, "the others are still there");
+  await saveSettings(next);
+  next = await loadSettings();
+  assert.equal(next.providers.openai, undefined, "and after another save");
+  next.providers.openai = { baseUrl: "https://api.openai.com/v1", apiKey: "sk-test" };
+  await saveSettings(next);
+  next = await loadSettings();
+  assert.equal(next.providers.openai.apiKey, "sk-test");
+  assert.deepEqual(next.removedProviders, ["minimax.io"]);
+});
+
+await ok("/addprovider minimax <key> installs the minimax.io preset", async () => {
+  const { addProviderInteractive } = await import(pathToFileURL(path.join(root, "src/cli/models.mjs")).href);
+  const settings = await loadSettings();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ data: [] }), { status: 200 }); // no network
+  try {
+    await addProviderInteractive({ settings, canRaw: false }, "minimax fake-key-1");
+    await addProviderInteractive({ settings, canRaw: false }, "nosuch fake-key-2");
+  } finally { globalThis.fetch = realFetch; }
+  assert.equal(settings.providers["minimax.io"].apiKey, "fake-key-1");
+  assert.match(settings.providers["minimax.io"].baseUrl, /^https:\/\//);
+  assert.equal(settings.providers.minimax, undefined);
+  assert.equal(settings.providers.nosuch, undefined, "an unknown name with no URL is still refused");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
