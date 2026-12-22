@@ -467,7 +467,7 @@ an ACP plugin. In Zed's `settings.json`:
 
 ```json
 "agent_servers": {
-  "Omni": { "command": "node", "args": ["C:/Users/<you>/.omni/app/bin/omni.mjs", "--acp"] }
+  "Omni": { "command": "node", "args": ["C:/Users/<you>/.omni/bin/omni.mjs", "--acp"] }
 }
 ```
 

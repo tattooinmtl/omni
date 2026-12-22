@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 try:
-    from sklearn.feature_extraction import HashingVectorizer
+    from sklearn.feature_extraction.text import HashingVectorizer
     from sklearn.linear_model import LogisticRegression
     from sklearn.model_selection import train_test_split
     from sklearn.metrics import classification_report, accuracy_score
