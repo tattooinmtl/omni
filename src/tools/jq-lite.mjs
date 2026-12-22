@@ -32,6 +32,25 @@ export class JqLiteError extends Error {
 
 const IDENT = /[A-Za-z_][A-Za-z0-9_]*/y;
 
+// jq's order: null, false, true, numbers, strings, arrays (item by item),
+// objects (by their sorted keys, then their values).
+const TYPE_ORDER = ["null", "boolean", "number", "string", "array", "object"];
+function compareValues(a, b) {
+  const t = typeName(a);
+  if (t !== typeName(b)) return TYPE_ORDER.indexOf(t) - TYPE_ORDER.indexOf(typeName(b));
+  if (t === "null") return 0;
+  if (t === "object") {
+    const ka = Object.keys(a).sort(), kb = Object.keys(b).sort();
+    return compareValues(ka, kb) || compareValues(ka.map((k) => a[k]), kb.map((k) => b[k]));
+  }
+  if (t !== "array") return a < b ? -1 : a > b ? 1 : 0;
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    const c = compareValues(a[i], b[i]);
+    if (c) return c;
+  }
+  return a.length - b.length;
+}
+
 function typeName(v) {
   if (v === null) return "null";
   if (Array.isArray(v)) return "array";
@@ -209,17 +228,11 @@ const BUILTINS = {
   last: (v) => { requireType("last", v, "array"); return [v.length ? v[v.length - 1] : null]; },
   sort: (v) => {
     requireType("sort", v, "array");
-    return [v.slice().sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : JSON.stringify(a) > JSON.stringify(b) ? 1 : 0))];
+    return [v.slice().sort(compareValues)];
   },
   unique: (v) => {
     requireType("unique", v, "array");
-    const seen = new Set();
-    const out = [];
-    for (const x of v) {
-      const k = JSON.stringify(x);
-      if (!seen.has(k)) { seen.add(k); out.push(x); }
-    }
-    return [out.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))];
+    return [v.slice().sort(compareValues).filter((x, i, all) => i === 0 || compareValues(all[i - 1], x) !== 0)];
   },
   reverse: (v) => { requireType("reverse", v, "array"); return [v.slice().reverse()]; },
   tostring: (v) => [typeof v === "string" ? v : JSON.stringify(v)],

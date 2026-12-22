@@ -174,6 +174,14 @@ ok("sort, unique and reverse", () => {
   assert.deepEqual(one(".tags | reverse"), ["a", "c", "a", "b"]);
 });
 
+ok("sort and unique follow jq's order: null, false, true, numbers, strings, arrays, objects", () => {
+  const v = { n: [10, 2, 33, 2, -1], m: ["b", 10, null, true, [2], "a", false, 2, { a: 1 }, [1, 5]], o: [{ b: 1, a: 2 }, { a: 2, b: 1 }, { a: 10 }, { a: 9 }] };
+  assert.deepEqual(one(".n | sort", v), [-1, 2, 2, 10, 33]);
+  assert.deepEqual(one(".n | unique", v), [-1, 2, 10, 33]);
+  assert.deepEqual(one(".m | sort", v), [null, false, true, 2, 10, "a", "b", [1, 5], [2], { a: 1 }]);
+  assert.deepEqual(one(".o | unique", v), [{ a: 9 }, { a: 10 }, { a: 2, b: 1 }]);
+});
+
 ok("add over numbers and over strings", () => {
   assert.equal(one("add", [1, 2, 3]), 6);
   assert.equal(one("add", ["a", "b"]), "ab");
