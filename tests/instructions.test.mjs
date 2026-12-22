@@ -158,6 +158,16 @@ await ok("syncInstructions adds a block to a prompt that had none", () => {
   assert.ok(extractSessionContext(msgs[0].content).includes("ADDED"));
 });
 
+await ok("instructions holding $&, $$ or $' land in the prompt as written", () => {
+  const text = `${INSTRUCTIONS_START}\ncost $$5, sed 's/x/$&/', $'a' and $\`b\`\n<!-- omni:instructions:end -->`;
+  for (const start of [`${INSTRUCTIONS_START}\nOLD\n<!-- omni:instructions:end -->`, ""]) {
+    const msgs = [{ role: "system", content: buildSystemPrompt({}, [], start) }];
+    syncInstructions(msgs, text);
+    assert.ok(msgs[0].content.includes(text), start ? "replacing" : "adding");
+    assert.equal(msgs[0].content.split(INSTRUCTIONS_START).length, 2);
+  }
+});
+
 await ok("addInstruction creates OMNI.md then appends bullets", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omni-instr-add-"));
   const file = addInstruction("run npm test before committing", { cwd: dir });
