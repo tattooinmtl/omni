@@ -175,6 +175,11 @@ function Update-FromZip([string]$Root) {
     Info "Already on v$latest - nothing to download. Use -Force to resync anyway."
     return
   }
+  # Same as git mode: -NoUpdate leaves an installed copy alone.
+  if ($NoUpdate -and $current -and $current -ne $latest) {
+    Write-Warning "Update available: v$current -> v$latest (-NoUpdate, not applying)"
+    return
+  }
   if ($current) { Info "Updating v$current -> v$latest in $Root" }
   else { Info "Installing v$latest to $Root" }
 

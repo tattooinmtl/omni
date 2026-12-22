@@ -60,6 +60,30 @@ if (!ps) {
     return spawnSync(ps, ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8" });
   };
 
+  await ok("-NoUpdate is honoured by the zip install, which still does a first install", () => {
+    const fake = fs.mkdtempSync(path.join(os.tmpdir(), "omni-zip-"));
+    const zip = (noUpdate) => {
+      const cmd = [
+        "Set-StrictMode -Version Latest", "$ErrorActionPreference = 'Stop'",
+        `$ast = [System.Management.Automation.Language.Parser]::ParseFile('${script.replace(/'/g, "''")}', [ref]$null, [ref]$null)`,
+        `$fns = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Info','Get-LocalVersion','Update-FromZip') }, $true)`,
+        `foreach ($f in $fns) { . ([ScriptBlock]::Create($f.Extent.Text)) }`,
+        `function Get-LatestVersion { '9.9.9' }`, `function Invoke-WebRequest { throw 'DOWNLOADING' }`,
+        `$RepoOwner = 'o'; $RepoName = 'r'; $Branch = 'main'; $Force = $false; $NoUpdate = $${noUpdate}`,
+        `Update-FromZip '${fake.replace(/'/g, "''")}' 3>&1`,
+      ].join("; ");
+      const r = spawnSync(ps, ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8" });
+      return (r.stdout || "") + (r.stderr || "");
+    };
+    assert.match(zip(true), /DOWNLOADING/, "nothing installed yet: -NoUpdate has nothing to keep");
+    fs.writeFileSync(path.join(fake, "package.json"), JSON.stringify({ version: "3.5.15" }));
+    const kept = zip(true);
+    assert.doesNotMatch(kept, /DOWNLOADING/, kept);
+    assert.match(kept.replace(/\s+/g, " "), /Update available: v3\.5\.15 -> v9\.9\.9 \(-NoUpdate, not applying\)/, kept);
+    assert.match(zip(false), /DOWNLOADING/);
+    fs.rmSync(fake, { recursive: true, force: true });
+  });
+
   await ok("an Omni without the runtime command is skipped, never handed `runtime install`", () => {
     const fake = fs.mkdtempSync(path.join(os.tmpdir(), "omni-old-"));
     fs.writeFileSync(path.join(fake, "package.json"), JSON.stringify({ version: "3.5.15" }));
@@ -86,7 +110,7 @@ if (!ps) {
     fs.copyFileSync(path.join(root, "install/merge-config.mjs"), path.join(tmp, "rel/omni-main/install/merge-config.mjs"));
     const q = (s) => `'${s.replace(/'/g, "''")}'`;
     const r = spawnSync(ps, ["-NoProfile", "-NonInteractive", "-Command", [
-      "Set-StrictMode -Version Latest", "$ErrorActionPreference = 'Stop'", "$Force = $false; $RepoOwner = 'x'; $RepoName = 'x'; $Branch = 'main'",
+      "Set-StrictMode -Version Latest", "$ErrorActionPreference = 'Stop'", "$Force = $false; $NoUpdate = $false; $RepoOwner = 'x'; $RepoName = 'x'; $Branch = 'main'",
       `$ast = [System.Management.Automation.Language.Parser]::ParseFile(${q(script)}, [ref]$null, [ref]$null)`,
       `$fns = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Info','Get-LocalVersion','Update-FromZip','Invoke-External') }, $true)`,
       `foreach ($f in $fns) { . ([ScriptBlock]::Create($f.Extent.Text)) }`,
