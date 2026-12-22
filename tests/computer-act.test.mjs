@@ -186,6 +186,18 @@ try {
     }
   });
 
+  await ok("a desktop host started again shows its banner and stop key again before acting", async () => {
+    const first = mod._host();
+    assert.equal(first.armed, true);
+    process.kill(first.pid);
+    for (let i = 0; i < 50 && mod._host(); i++) await sleep(100);
+    const t2 = await tree();
+    assert.equal(mod._host().armed, false, "looking needs no banner");
+    assert.notEqual(mod._host().pid, first.pid);
+    await ext.computer_click({ ref: refOf(t2, /check ?box/i) }, yes.ctx);
+    assert.equal(mod._host().armed, true, "acting does");
+  });
+
   await ok("every action is logged, with thumbnails of the window before and after", async () => {
     const lines = fs.readFileSync(path.join(home, "computer-actions.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     const done = lines.filter((l) => !l.error);
