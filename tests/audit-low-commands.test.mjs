@@ -41,7 +41,7 @@ const strip = (s) => String(s).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
 async function said(fn) {
   const lines = [];
   const orig = { log: console.log, err: console.error };
-  console.log = console.error = (...a) => lines.push(a.join(" "));
+  console.log = console.error = (...a) => lines.push(a.map(String).join(" "));
   try { await fn(); } finally { console.log = orig.log; console.error = orig.err; }
   return strip(lines.join("\n"));
 }
