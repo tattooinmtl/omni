@@ -307,13 +307,15 @@ const BLOCKED_PATTERNS = [
 // stops the shell from being the way around them. Reading is fine, and so is
 // working on Omni itself (the workspace is inside the install).
 const SHELL_WRITES = /\b(copy-item|move-item|set-content|add-content|out-file|new-item|remove-item|rename-item|cpi|mi|sc|ac|ni|ri|cp|mv|rm|del|erase|copy|move|ren|xcopy|robocopy|tee|tee-object|install|ln|mklink|writealltext|writeallbytes|appendalltext|writefilesync|writefile|appendfilesync|copyfilesync|renamesync|unlinksync|rmsync)\b|\bsed\s+-i|>/;
+// Every way a shell writes the user's folder: ~, $HOME, $env:USERPROFILE, %USERPROFILE%.
+const HOME_NAMES = /\$\{?(?:env:)?(?:home|userprofile)\b\}?|%(?:userprofile|home)%|%homedrive%%homepath%|(?<![^\s"'`=(>:,])~(?=[\\/])/g;
+const oneSlash = (s) => s.replace(/[\\/]+/g, "/");
 function mentionsDir(c, dir) {
-  const d = path.resolve(dir).toLowerCase().replace(/[\\/]+$/, "");
-  const forms = new Set([d, d.replace(/\\/g, "/"), d.replace(/\\/g, "\\\\"), d.replace(/\//g, "\\")]);
-  for (const f of forms) {
-    const i = c.indexOf(f);
+  const d = oneSlash(path.resolve(dir).toLowerCase()).replace(/\/$/, "");
+  const text = oneSlash(c.replace(HOME_NAMES, () => os.homedir().toLowerCase()));
+  for (let i = text.indexOf(d); i >= 0; i = text.indexOf(d, i + 1)) {
     // The folder itself or something under it, not a longer sibling name.
-    if (i >= 0 && !/[a-z0-9_.-]/.test(c[i + f.length] || "")) return true;
+    if (!/[a-z0-9_.-]/.test(text[i + d.length] || "")) return true;
   }
   return false;
 }
@@ -331,10 +333,11 @@ export function touchesOmniInstall(command, { cwd = process.cwd(), installRoot =
 // A command that deletes or removes something: files and folders (one or
 // many), git work, registry values, packages, containers, tables. Auto mode
 // (/yolo) runs everything else without asking, so this is what it still asks
-// about. A delete is a command in command position (start of the line, after
-// ; & | ( or sudo / xargs / -exec), so "git commit -m 'del x'" isn't one.
+// about. A delete is a command in command position (start of a line, after
+// ; & | ( { or do / then / sudo / xargs / -exec, or first in a nested shell),
+// so "git commit -m 'del x'" isn't one.
 const DELETE_PATTERNS = [
-  /(?:^|[;&|(`]|\$\(|\b(?:sudo|doas|xargs|-exec|exec|call|cmd(?:\.exe)?\s+\/c|powershell(?:\.exe)?(?:\s+-\w+)*\s+(?:-command\s+)?["']?))\s*(?:rm|del|erase|rd|rmdir|unlink|shred|remove-item|ri|trash|trash-put|gio\s+trash)(?:\.exe)?(?=[\s;&|)"']|$)/,
+  /(?:^|[;&|({`\r\n]|\$\(|\b(?:sudo|doas|xargs|-exec|exec|call|do|then|else|cmd(?:\.exe)?(?:\s+\/\w+)*\s+\/c\s*["']?|(?:ba|da|z)?sh(?:\.exe)?(?:\s+-\w+)*\s+-\w*c\s+["']?|(?:powershell|pwsh)(?:\.exe)?(?:\s+-\w+(?:\s+\w+)?)*\s+(?:-c(?:ommand)?\s+)?["']?))\s*(?:rm|del|erase|rd|rmdir|unlink|shred|remove-item|ri|trash|trash-put|gio\s+trash)(?:\.exe)?(?=[\s;&|)"']|$)/,
   // tag -d / -f drop or replace a tag; remote remove drops its tracking branches.
   /\bgit\s+(?:rm|clean|reset\s+--hard|branch\s+-d|push\s+[^\n;&|]*(?:--delete|\s:\S)|stash\s+(?:drop|clear)|worktree\s+remove|tag\s+(?:-d|--delete|-f|--force)|remote\s+(?:remove|rm))\b/,
   /\breg(?:\.exe)?\s+delete\b/,
@@ -348,15 +351,20 @@ const DELETE_PATTERNS = [
   /\bdocker\s+(?:rm|rmi|(?:volume|network|image|container)\s+(?:rm|prune)|system\s+prune)\b/,
   /\bdrop\s+(?:table|database|schema)\b|\btruncate\s+table\b|\bdelete\s+from\b/,
 ];
+// git's own options come before the verb (git -C repo reset --hard) and would
+// hide it from every pattern, so they are dropped before matching.
+const GIT_OPTIONS = /\bgit(?:\.exe)?(?:\s+(?:(?:-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)(?:=|\s+)(?:"[^"]*"|'[^']*'|[^\s"'])+|-p|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|no-optional-locks)\b))*(?=\s)/gi;
+const plainGit = (command) => String(command || "").replace(GIT_OPTIONS, "git");
+
 export function isDeleteCommand(command) {
-  const c = String(command || "").toLowerCase();
+  const c = plainGit(command).toLowerCase();
   return DELETE_PATTERNS.some((re) => re.test(c));
 }
 
 export function commandRisk(command) {
-  const c = String(command || "").toLowerCase();
+  const raw = plainGit(command);
+  const c = raw.toLowerCase();
   const destructive = isDeleteCommand(c);
-  const raw = String(command || "");
   const hit = BLOCKED_PATTERNS.find(({ re, caseSensitive }) => re.test(caseSensitive ? raw : c));
   if (hit) return { level: "blocked", reason: hit.reason, destructive };
   if (touchesOmniInstall(command)) return { level: "blocked", reason: "writes into Omni's own install or settings (extensions, omni.config.json, keys) from the shell", destructive };
