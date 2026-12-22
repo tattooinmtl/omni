@@ -247,6 +247,14 @@ await ok("a repeated web_search is answered from memory; failures are retried", 
   }
 });
 
+await ok("a code block inside a list item keeps its lines and indentation", () => {
+  const code = "def f():\n    if x:\n\n        return 1";
+  for (const html of [`<li>Run this:<pre><code class="language-py">${code}</code></pre>then stop</li>`, `<li><p>Run this:</p><div class="highlight"><pre><code class="language-py">${code}</code></pre></div><p>then stop</p></li>`]) {
+    const { markdown } = htmlToMarkdown(`<main><h1>T</h1><ol>${html}<li>Next   item</li></ol></main>`, { baseUrl: "https://example.com/" });
+    assert.match(markdown, /1\. Run this:\n  ```py\n  def f\(\):\n      if x:\n\n          return 1\n  ```\n  then stop\n2\. Next item/, markdown);
+  }
+});
+
 fs.rmSync(home, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
