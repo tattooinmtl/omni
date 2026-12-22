@@ -265,6 +265,13 @@ export async function submitPromptHooks(prompt) {
   return { ...r, content: r.context ? `${prompt}\n\n${r.context}` : prompt };
 }
 
+// The same for a prompt that loads a skill: the hooks see what was typed, and
+// what they add goes with the skill's task.
+export async function submitSkillHooks(typed, task) {
+  const r = await submitPromptHooks(typed);
+  return { ...r, task: [task, r.context].filter(Boolean).join("\n\n") };
+}
+
 // Run every hook for `event` whose matcher fits `payload.tool` (if any).
 // Hooks run in registration order; a rewrite (args, result, messages,
 // content) is handed to the next one. Returns { denied, reason, by, args,

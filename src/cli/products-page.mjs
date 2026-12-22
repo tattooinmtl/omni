@@ -111,7 +111,10 @@ select, input.path { font: inherit; font-size: 13px; padding: 5px 8px; border-ra
     return (state?.jobs || []).find((j) => j.state === "running" && j.kind === kind && j.id === id && (to ? j.to === to : true));
   }
 
+  let offline = false;   // the banner says the dashboard can't be reached
+
   async function act(action, id, to, extra = {}) {
+    showBanner("");
     try {
       const res = await fetch(base + "api/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, id, to, ...extra }) });
       const j = await res.json().catch(() => ({}));
@@ -238,12 +241,14 @@ select, input.path { font: inherit; font-size: 13px; padding: 5px 8px; border-ra
       const res = await fetch(base + "api/status", { cache: "no-store" });
       if (!res.ok) throw new Error("the dashboard answered " + res.status);
       state = await res.json();
-      showBanner("");
+      // A failed action's message stays until the next action.
+      if (offline) { offline = false; showBanner(""); }
       renderProducts();
       renderLinks();
       renderLog();
       document.getElementById("checked").textContent = "checked " + new Date(state.checkedAt).toLocaleTimeString();
     } catch (e) {
+      offline = true;
       showBanner("Can't reach Omi: " + e.message + ". Is Omi still running? Open the dashboard again with /dashboard.");
     } finally {
       busy = false;

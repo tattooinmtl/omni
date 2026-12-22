@@ -150,7 +150,19 @@ export async function llamaCommand(ctx, sub, subArg) {
       };
       await saveSettings(ctx.settings);
       infoLine(`default local model set to ${target}`);
-      if (!llama.status().running) {
+      let running = llama.status();
+      let file = target;
+      try { file = llama.resolveModelFile(ctx.settings, target) || target; } catch { /* startServer names the matches */ }
+      if (running.running && running.model !== file) {
+        infoLine(`stopping ${running.model} to load ${file}`);
+        llama.stopServer();
+        if (!(await llama.waitForPortFree(ctx.settings))) {
+          errorLine(`the old llama server is still answering on port ${cfg.port}; not starting a new one`);
+          break;
+        }
+        running = llama.status();
+      }
+      if (!running.running) {
         infoLine("starting local llama server ...");
         try {
           const info = await llama.startServer(ctx.settings, target, { onLog: (m) => warnLine(m), ...localStartOptions(ctx.settings) });

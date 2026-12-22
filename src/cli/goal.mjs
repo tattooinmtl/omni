@@ -13,6 +13,8 @@ import { parseTokenBudget } from "./helpers.mjs";
 const MAX_GOAL_ITERATIONS = 25;
 const MAX_OBJECTIVE_CHARS = 4000;
 
+const DIRECTIVE_HEAD = "# Active goal\nObjective: ";
+
 export function goalDirective(goal) {
   return [
     "# Active goal",
@@ -21,6 +23,16 @@ export function goalDirective(goal) {
     "When (and only when) the objective is fully achieved and verified, call the goal_complete tool",
     "with a concrete summary of what was done. Do not claim completion in prose without calling it.",
   ].join("\n");
+}
+
+// The conversation holds at most one goal directive: an edited, cleared or
+// replaced goal must not leave the old objective standing in the chat.
+function setDirective(ctx, goal) {
+  const msgs = ctx.messages || [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i].role === "system" && typeof msgs[i].content === "string" && msgs[i].content.startsWith(DIRECTIVE_HEAD)) msgs.splice(i, 1);
+  }
+  if (goal) msgs.push({ role: "system", content: goalDirective(goal) });
 }
 
 // Register the goal_complete tool once; it reads the live goal off ctx.
@@ -107,6 +119,7 @@ export async function goalCommand(ctx, arg) {
 
     case "clear":
       ctx.goal = null;
+      setDirective(ctx, null);
       infoLine("goal cleared");
       return { startTurn: false };
 
@@ -114,6 +127,7 @@ export async function goalCommand(ctx, arg) {
       if (!ctx.goal) { warnLine("no goal to edit — /goal <objective>"); return { startTurn: false }; }
       if (!rest) { errorLine("usage: /goal edit <new objective>"); return { startTurn: false }; }
       ctx.goal.objective = rest.slice(0, MAX_OBJECTIVE_CHARS);
+      setDirective(ctx, ctx.goal);
       infoLine("goal objective updated (counters preserved)");
       return { startTurn: false };
     }
@@ -138,7 +152,7 @@ export async function goalCommand(ctx, arg) {
         budgetTokens,
         summary: null,
       };
-      ctx.messages.push({ role: "system", content: goalDirective(ctx.goal) });
+      setDirective(ctx, ctx.goal);
       infoLine(`goal set${budgetTokens ? ` (budget ${Math.round(budgetTokens / 1000)}k tokens)` : ""} — the agent will keep working until goal_complete`);
       return { startTurn: true, prompt: `Begin working toward the goal now: ${ctx.goal.objective}` };
     }

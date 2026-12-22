@@ -231,6 +231,28 @@ await ok("custom provider: name, endpoint, key, then model 3 by number — saved
   assert.ok(t.screen.endsWith("\x1b[?25h\x1b[?1049l"), "and gives the screen back");
 });
 
+await ok("closing the card after the provider was saved says it was saved", async () => {
+  const ctx = await newCtx();
+  const t = fakeTerminal();
+  const lines = [];
+  const orig = console.log;
+  console.log = (...a) => lines.push(strip(a.join(" ")));
+  try {
+    const done = openProviderCard(ctx, null, { input: t.input, out: t.out, size: () => ({ cols: 90, rows: 30 }) });
+    await t.until(/Connect a provider/);
+    t.type("custom"); t.key("return");
+    t.type("keptlab"); t.key("return");
+    t.type(BASE); t.key("return");
+    t.type(GOOD); t.key("return");
+    await t.until(/pick a model/);
+    for (let i = 0; i < 4; i++) t.key("escape");
+    assert.equal(await done, null);
+  } finally { console.log = orig; }
+  assert.ok(ctx.settings.providers.keptlab);
+  assert.ok(lines.some((l) => /keptlab was saved; still using fake\/one/.test(l)), lines.join("\n"));
+  assert.ok(!lines.some((l) => /nothing changed/.test(l)));
+});
+
 await ok("a wrong key: the card says so, stays on the form, and keeps nothing", async () => {
   const ctx = await newCtx();
   const t = fakeTerminal();

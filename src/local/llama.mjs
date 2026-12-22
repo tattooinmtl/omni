@@ -55,9 +55,10 @@ export function cudaDirFor(cfg) {
 
 // How llama-server is spawned. cwd is the binary's own folder, so a CUDA
 // build in server-cuda/ loads its own ggml-cuda.dll and cudart, not the CPU
-// folder's DLLs.
+// folder's DLLs. Its log is on stderr, which startServer reads; stdout nobody
+// reads, so it is dropped: a full pipe would stop the server.
 export function spawnOptionsFor(binPath) {
-  return { cwd: path.dirname(binPath), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] };
+  return { cwd: path.dirname(binPath), windowsHide: true, stdio: ["ignore", "ignore", "pipe"] };
 }
 
 export function binaryFor(cfg, backend) {

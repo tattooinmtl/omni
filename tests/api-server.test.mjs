@@ -33,12 +33,14 @@ async function ok(label, fn) {
 
 // ── the model behind the API ─────────────────────────────────────────────────
 let bodies = [];
+let modelDelay = 0;
 const model = http.createServer((req, res) => {
   let raw = "";
   req.on("data", (d) => { raw += d; });
-  req.on("end", () => {
+  req.on("end", async () => {
     const body = JSON.parse(raw);
     bodies.push(body);
+    if (modelDelay) await new Promise((r) => setTimeout(r, modelDelay));
     const tool = body.messages.find((m) => m.role === "tool");
     res.writeHead(200, { "content-type": "text/event-stream" });
     const send = (o) => res.write(`data: ${JSON.stringify(o)}\n\n`);
@@ -141,6 +143,32 @@ await ok("an unknown model or no user message is a 4xx in OpenAI's error shape",
   assert.equal(b.status, 400);
   const c = await fetch(`${base}/v1/chat/completions`, { method: "POST", headers: auth, body: "{not json" });
   assert.equal(c.status, 400);
+});
+
+await ok("pictures and tool messages are refused, not left out in silence", async () => {
+  const say = async (messages) => { const r = await post({ messages }); return [r.status, (await r.json()).error?.message]; };
+  bodies = [];
+  const img = await say([{ role: "user", content: [{ type: "text", text: "what is this?" }, { type: "image_url", image_url: { url: "data:," } }] }]);
+  assert.equal(img[0], 400);
+  assert.match(img[1], /"image_url" isn't supported/);
+  assert.equal((await say([{ role: "user", content: "x" }, { role: "tool", tool_call_id: "1", content: "y" }]))[0], 400);
+  assert.equal((await say([{ role: "user", content: "x" }, { role: "assistant", content: null, tool_calls: [{ id: "1" }] }]))[0], 400);
+  assert.equal(bodies.length, 0, "the model was never asked");
+});
+
+await ok("a request whose client left while it waited is not run", async () => {
+  bodies = [];
+  const first = post({ messages: [{ role: "user", content: "stay" }] });
+  const gone = new AbortController();
+  const second = fetch(`${base}/v1/chat/completions`, { method: "POST", signal: gone.signal, headers: { "content-type": "application/json", ...auth }, body: JSON.stringify({ messages: [{ role: "user", content: "leaver" }] }) }).catch(() => "gone");
+  modelDelay = 300;
+  await new Promise((r) => setTimeout(r, 100));
+  gone.abort();
+  assert.equal(await second, "gone");
+  await (await first).json();
+  modelDelay = 0;
+  await (await post({ messages: [{ role: "user", content: "after" }] })).json();
+  assert.ok(!bodies.some((b) => JSON.stringify(b).includes("leaver")), "never sent to the model");
 });
 
 await ok("two requests at once both finish (they run one after the other)", async () => {

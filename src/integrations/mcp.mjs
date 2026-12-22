@@ -1017,6 +1017,18 @@ export function addServer(name, def, { service = true } = {}) {
   ensureProxyRegistered();
 }
 
+// What addServer is about to replace, and putting it back as it was (its
+// source and its trust with it) when the new one never worked.
+export function serverSnapshot(name) {
+  if (!servers[name]) return null;
+  return { name, def: servers[name], source: sources[name], service: serviceNames.has(name), untrusted: untrustedNames.has(name) };
+}
+export function restoreServer(snap) {
+  addServer(snap.name, snap.def, { service: snap.service });
+  sources[snap.name] = snap.source;
+  if (snap.untrusted) untrustedNames.add(snap.name);
+}
+
 // Forget a server for this session: close it, drop its cached tool list and
 // any direct tools registered from it.
 export function removeServer(name) {

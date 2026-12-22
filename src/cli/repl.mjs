@@ -34,7 +34,7 @@ import { applySkill, applySkills, resumeSessionInto, resumeTarget, reportMissing
 import { activeModelBlockedByHealth } from "./models.mjs";
 import { dispatchCommand, slashKind, parseSlashLine, startsPasted, keptAsTextNote, recognizedSlashRanges, skillLoadedLine, slashTokenAt, slashMenuRows, acceptSlashRow } from "./commands.mjs";
 import { nextGoalStep } from "./goal.mjs";
-import { submitPromptHooks, runHooks } from "../core/hooks.mjs";
+import { submitPromptHooks, submitSkillHooks, runHooks } from "../core/hooks.mjs";
 import { expandTemplate } from "../core/templates.mjs";
 import { shouldOfferLearning, learnPrompt } from "../core/skill-learn.mjs";
 import { unreadCount } from "../core/scheduler.mjs";
@@ -833,6 +833,17 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
   }, 10000);
   sweepTimer.unref?.();
 
+  // A prompt that loads one or more skills: the UserPromptSubmit hooks have
+  // their say first, then the same checks as any other prompt.
+  async function runSkills(skills, typed, task) {
+    const hooked = await submitSkillHooks(typed, task);
+    for (const err of hooked.errors) warnLine(`hook ${err}`);
+    if (hooked.denied) { warnLine(`prompt blocked by hook ${hooked.by}: ${hooked.reason}`); return; }
+    for (const skill of skills) infoLine(skillLoadedLine(skill));
+    await applySkills(skills, hooked.task, ctx.messages, ctx.session, { contextMode: ctx.contextMode });
+    if (!reportMissingKey(ctx.model) && !activeModelBlockedByHealth(ctx)) await runAgentTurns();
+  }
+
   // Run one agent turn, then keep going while goal mode queues continuations.
   async function runAgentTurns() {
     // Plain mode: readline would echo keystrokes into the streaming output, so
@@ -986,9 +997,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
         }
       }
       if (multi.skills.length) {
-        for (const skill of multi.skills) infoLine(skillLoadedLine(skill));
-        await applySkills(multi.skills, multi.text, ctx.messages, ctx.session, { contextMode: ctx.contextMode });
-        if (!reportMissingKey(ctx.model) && !activeModelBlockedByHealth(ctx)) await runAgentTurns();
+        await runSkills(multi.skills, commandLine, multi.text);
         return showPrompt();
       }
       if (!multi.text) return showPrompt();
@@ -1012,9 +1021,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
         // wins (slashKind), so /omnibots hits the launcher, not the model.
         if (slashKind(ctx, commandLine) === "skill") {
           const skill = ctx.skillByCommand.get(parts[0]);
-          infoLine(skillLoadedLine(skill));
-          await applySkill(skill, arg, ctx.messages, ctx.session, { contextMode: ctx.contextMode });
-          await runAgentTurns();
+          await runSkills([skill], commandLine, arg);
           return showPrompt();
         }
 

@@ -154,12 +154,13 @@ export const COMMANDS = [
       const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
       const wanted = arg.trim().replaceAll('"', "");
 
-      // Claude Code-style cache: <home>/image-cache/<session>/image-N.png so
+      // Claude Code-style cache: <home>/image-cache/<session>/image-N.<ext> so
       // every shared image survives with its session and never collides.
       const dir = path.join(IMAGE_CACHE, path.basename(ctx.session?.file || "adhoc", ".jsonl"));
       fs.mkdirSync(dir, { recursive: true });
-      const n = fs.readdirSync(dir).filter((f) => /^image-\d+\.png$/i.test(f)).length + 1;
-      const dest = path.join(dir, `image-${n}.png`);
+      const n = fs.readdirSync(dir).filter((f) => /^image-\d+\.\w+$/i.test(f)).length + 1;
+      // The copy keeps the picture's own type: its extension is what the model is told.
+      const dest = path.join(dir, `image-${n}${wanted ? path.extname(wanted).toLowerCase() : ".png"}`);
 
       try {
         if (wanted) {
@@ -170,6 +171,9 @@ export const COMMANDS = [
             return {};
           }
           fs.copyFileSync(full, dest);
+        } else if (process.platform !== "win32") {
+          warnLine("taking an image from the clipboard works on Windows only: give a file, /image <file>");
+          return {};
         } else {
           // Clipboard grab via PowerShell (console host is STA, which the
           // WinForms clipboard API requires). Prints OK / EMPTY / error text.
@@ -1492,7 +1496,7 @@ export const COMMANDS = [
     handler: async (ctx, arg) => {
       const opts = parseSearchArgs(arg || "");
       if (!opts.query) {
-        console.log(infoLine("usage: /search <name>[|<other name>…] [--in <folder>] [--files|--dirs] [--all] [--max <n>]"));
+        infoLine("usage: /search <name>[|<other name>…] [--in <folder>] [--files|--dirs] [--all] [--max <n>]");
         console.log(c.dim("  e.g. /search flywire|drosophila    /search *.blend --in D:\\    /search omni --dirs"));
         return;
       }
