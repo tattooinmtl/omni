@@ -344,7 +344,9 @@ function locateInPage(opts) {
   const found = findTarget(opts);
   if (found.error) return found;
   const el = found.el;
-  el.scrollIntoView({ block: "center", inline: "center" });
+  // "instant": on a page with smooth scrolling it would still be moving when
+  // its place is read below.
+  el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const r = el.getBoundingClientRect();
   let x = r.left + r.width / 2;
   let y = r.top + r.height / 2;

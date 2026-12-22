@@ -109,6 +109,7 @@ const ACTION_SETTLE_MS = 400;
 // Starting the browser: how long to wait for its devtools port and endpoint,
 // how often to look, and how long one endpoint probe may take.
 const LAUNCH_TIMEOUT_MS = 10_000;
+let sandboxFailed = null; // why the browser would not start with its sandbox (asked once per run)
 const LAUNCH_POLL_MS = 100;
 const DEVTOOLS_PROBE_TIMEOUT_MS = 2000;
 // After killing the browser: time for it to release its devtools port and profile folder.
@@ -474,9 +475,9 @@ class BrowserSession {
   //
   // The GPU is only ever enabled together with Chromium's sandbox: pages the
   // agent opens are untrusted, and a GPU process without the sandbox would
-  // hand a driver bug the user's account. Where the sandbox can't start
-  // (some containers, restricted job objects), fall back to the old
-  // no-sandbox + software-rendering launch.
+  // hand a driver bug the user's account. On Windows the sandbox is always
+  // tried first. Where it can't start (some containers, restricted job
+  // objects), fall back to the old no-sandbox + software-rendering launch.
   async _spawn() {
     // Shown or hidden since it started: start it again the other way.
     if (this.isAlive() && !this.connected && !!this.mode?.headed !== this.headed) await this._reset();
@@ -498,7 +499,17 @@ class BrowserSession {
         await this._reset();
       }
     }
+    if (process.platform === "win32" && !sandboxFailed) {
+      try {
+        await this._launch({ sandbox: true, gpu: false });
+        return;
+      } catch (e) {
+        await this._reset();
+        sandboxFailed = String(e?.message || e).split("\n")[0];
+      }
+    }
     await this._launch({ sandbox: false, gpu: false });
+    if (sandboxFailed) this._notice(`warning: this browser runs without its own sandbox (it would not start with it: ${sandboxFailed}). Open only sites the user trusts, and tell the user`);
   }
 
   // Shut the real browser down: Browser.close over the browser endpoint,
@@ -688,10 +699,11 @@ class BrowserSession {
   async setHeaded(on) {
     if (this.connected) throw new Error("this is the user's own browser: it is already on their screen");
     const url = this.current?.url;
+    const allow_internal = !!this.current?.allowInternal;
     this.headed = !!on;
     if (!this.isAlive() || !!this.mode?.headed === this.headed) return { headed: this.headed, restarted: false };
     await this._spawn();
-    if (url && /^https?:/i.test(url)) await this.navigate(url, { allow_internal: true }).catch(() => {});
+    if (url && /^https?:/i.test(url)) await this.navigate(url, { allow_internal }).catch(() => {});
     return { headed: this.headed, restarted: true, url: this.current?.url ?? null };
   }
 
@@ -719,6 +731,9 @@ class BrowserSession {
     const tab = {
       targetId: info.targetId, sessionId, url: info.url || "", title: info.title || "",
       seq: ++this._tabSeq, ours: this._creatingTab > 0 || !this.current,
+      // Whether pages here may lead to this PC (navigate's allow_internal). A
+      // popup is like the page that opened it.
+      allowInternal: !!this.tabs.get(info.openerId)?.allowInternal, blocked: null,
       hidden: /^(edge|chrome|devtools):/i.test(info.url || ""),
       console: [], network: [], requests: new Map(), inflight: new Set(), lastNetwork: Date.now(), dialog: null, commits: 0,
     };
@@ -726,7 +741,12 @@ class BrowserSession {
     this.bySession.set(sessionId, tab);
     const setup = (async () => {
       const s = { sessionId, timeoutMs: 10000 };
-      await Promise.all(["Page.enable", "Runtime.enable", "Network.enable", "Log.enable"].map((m) => this._send(m, {}, s).catch(() => {})));
+      await Promise.all([
+        ...["Page.enable", "Runtime.enable", "Network.enable", "Log.enable"].map((m) => this._send(m, {}, s).catch(() => {})),
+        // Every page load asks _checkNavigation first. Not in the user's own
+        // browser: the allowlist decides there.
+        ...(this.connected ? [] : [this._send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, s).catch(() => {})]),
+      ]);
       if (waitingForDebugger) await this._send("Runtime.runIfWaitingForDebugger", {}, s).catch(() => {});
       // Attached by hand (the user's browser), the page may have committed
       // before Page.enable: read where it is, since no frameNavigated came.
@@ -749,6 +769,25 @@ class BrowserSession {
           `${tab.url && tab.url !== "about:blank" ? ` (${tab.url})` : ""}. browser_tabs lists and switches tabs.`);
       }
     });
+  }
+
+  // navigate() checks the address it is given; this checks where the page goes
+  // from there (redirects, links, scripts, frames), by the same rule. A refused
+  // one is cancelled before it leaves the browser: the tab stays where it was.
+  async _checkNavigation(tab, sessionId, { requestId, request }) {
+    const url = request?.url || "";
+    let why = null;
+    if (/^https?:/i.test(url)) {
+      try { await assertPublicUrl(url, { allowInternal: tab.allowInternal }); }
+      // A name this PC can't look up leads nowhere, or through a proxy: the browser says which.
+      catch (e) { if (!/could not resolve host/.test(e.message)) why = e.message; }
+    }
+    if (why) {
+      tab.blocked = { url, why };
+      this._notice(`blocked: the page tried to go to ${clipText(url, 200)}: ${why}`);
+    }
+    await this._send(why ? "Fetch.failRequest" : "Fetch.continueRequest", { requestId, ...(why ? { errorReason: "Aborted" } : {}) }, { sessionId })
+      .catch(() => { /* the page is gone */ });
   }
 
   _dropTab(targetId, { quiet = false } = {}) {
@@ -901,6 +940,9 @@ class BrowserSession {
     }
     if (!tab) return;
     switch (method) {
+      case "Fetch.requestPaused":
+        this._checkNavigation(tab, sessionId, params);
+        return;
       case "Page.frameNavigated": {
         const f = params.frame;
         if (!f || f.parentId) return;
@@ -1070,6 +1112,8 @@ class BrowserSession {
     if (this.connected && !hostAllowed(url, this.connected.allow)) throw notAllowedError(url, this.connected.allow);
     await this._spawn();
     const tab = this.current;
+    tab.allowInternal = !!allow_internal;
+    tab.blocked = null;
     const deadline = Date.now() + timeoutMs;
     const commitsBefore = tab.commits || 0;
     const load = this._waitForLoad(waitUntil, timeoutMs);
@@ -1078,6 +1122,7 @@ class BrowserSession {
     catch (e) { load.cancel(); throw e; }
     if (nav?.errorText) {
       load.cancel();
+      if (tab.blocked) throw new Error(`${url} led to ${tab.blocked.url}: ${tab.blocked.why}`);
       // A link to a file "fails" with ERR_ABORTED: the browser is downloading it.
       if (/ERR_ABORTED/.test(nav.errorText)) {
         await sleep(DOWNLOAD_START_MS);
