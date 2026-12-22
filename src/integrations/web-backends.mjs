@@ -100,7 +100,8 @@ export function parseMojeek(html) {
   return out;
 }
 
-// A page that says "you are blocked" instead of giving results.
+// A page that says "you are blocked" instead of giving results. Pass the body
+// only when no result was found in it: a result may mention a CAPTCHA.
 export function blockedReason(status, body) {
   if ([202, 403, 429, 503].includes(status)) return `HTTP ${status} (blocked or rate-limited)`;
   if (status >= 400) return `HTTP ${status}`;
@@ -126,9 +127,10 @@ const ENGINES = {
     if (region) p.set("kl", region);
     const res = await fetchImpl("https://lite.duckduckgo.com/lite/?" + p, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(15000) });
     const body = await res.text();
-    const why = blockedReason(res.status, body);
+    const results = parseDdgLite(body);
+    const why = blockedReason(res.status, results.length ? "" : body);
     if (why) throw Object.assign(new Error(why), { blocked: true });
-    return { results: parseDdgLite(body) };
+    return { results };
   },
   async "ddg-html"({ query, site, recency, region }, fetchImpl) {
     const p = new URLSearchParams({ q: fullQuery(query, site) });
@@ -136,9 +138,10 @@ const ENGINES = {
     if (region) p.set("kl", region);
     const res = await fetchImpl("https://html.duckduckgo.com/html/?" + p, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(15000) });
     const body = await res.text();
-    const why = blockedReason(res.status, body);
+    const results = parseDdgHtml(body);
+    const why = blockedReason(res.status, results.length ? "" : body);
     if (why) throw Object.assign(new Error(why), { blocked: true });
-    return { results: parseDdgHtml(body) };
+    return { results };
   },
   async mojeek({ query, site, recency, region }, fetchImpl) {
     const p = new URLSearchParams({ q: fullQuery(query, site) });
@@ -147,9 +150,10 @@ const ENGINES = {
     if (region) p.set("lb", String(region).split("-").pop());
     const res = await fetchImpl("https://www.mojeek.com/search?" + p, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(15000) });
     const body = await res.text();
-    const why = blockedReason(res.status, body);
+    const results = parseMojeek(body);
+    const why = blockedReason(res.status, results.length ? "" : body);
     if (why) throw Object.assign(new Error(why), { blocked: true });
-    return { results: parseMojeek(body), notes };
+    return { results, notes };
   },
   async searxng({ query, site, recency, region }, fetchImpl, web) {
     const base = String(web.searxngUrl || "").replace(/\/+$/, "");
@@ -160,10 +164,11 @@ const ENGINES = {
     const res = await fetchImpl(`${base}/search?${p}`, { headers: { "User-Agent": UA, Accept: "application/json" }, signal: AbortSignal.timeout(15000) });
     if (res.status === 403) throw Object.assign(new Error("HTTP 403: turn on the json format in the instance's settings.yml (search.formats)"), { blocked: true });
     const body = await res.text();
-    const why = blockedReason(res.status, body);
+    let data = null;
+    try { data = JSON.parse(body); } catch { /* a page, not results */ }
+    const why = blockedReason(res.status, data ? "" : body);
     if (why) throw Object.assign(new Error(why), { blocked: true });
-    let data;
-    try { data = JSON.parse(body); } catch { throw new Error("the instance did not answer JSON"); }
+    if (!data) throw new Error("the instance did not answer JSON");
     return { results: (data.results || []).map((r) => ({ title: strip(r.title), url: String(r.url || ""), snippet: strip(r.content) })) };
   },
 };
