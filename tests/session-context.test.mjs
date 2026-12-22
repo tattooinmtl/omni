@@ -106,23 +106,26 @@ await ok("wrapSessionContext round-trips through extractSessionContext", () => {
 
 // -- #3 ---------------------------------------------------------------------
 
-await ok("browser_screenshot's default path is one read_media_file accepts", async () => {
-  const src = fs.readFileSync(path.join(root, "extensions", "browser-use.js"), "utf8");
-  assert.ok(
-    /const IMAGE_CACHE = path\.join\(os\.homedir\(\), "\.omni", "image-cache"\)/.test(src),
-    "browser-use must define IMAGE_CACHE the same way vision-tools resolves it",
-  );
-  assert.ok(
-    /: path\.join\(IMAGE_CACHE, `omni-screenshot-/.test(src),
-    "the screenshot default must land in IMAGE_CACHE, not os.tmpdir()",
-  );
-
-  // The two modules must agree on the directory, or the handoff breaks again.
-  const vision = fs.readFileSync(path.join(root, "extensions", "vision-tools.js"), "utf8");
-  assert.ok(
-    /path\.join\(os\.homedir\(\), "\.omni", "image-cache"\)/.test(vision),
-    "vision-tools must still read from the same image-cache root",
-  );
+await ok("an image shared with /image, or a screenshot's default path, is one read_media_file accepts", async () => {
+  const { IMAGE_CACHE } = await import(u("src/core/config.mjs"));
+  assert.equal(IMAGE_CACHE, path.join(tmpHome, "image-cache"), "in Omni's own home");
+  const vision = (await import(u("extensions/vision-tools.js"))).default;
+  const { findCommand } = await import(u("src/cli/commands.mjs"));
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const shared = path.join(tmpHome, "shared.png");
+  fs.writeFileSync(shared, png);
+  await findCommand("image").handler({ session: { file: "s1.jsonl" }, model: { vision: true } }, shared);
+  const saved = path.join(IMAGE_CACHE, "s1", "image-1.png");
+  assert.ok(fs.existsSync(saved), "/image keeps a copy with the session");
+  assert.match(JSON.stringify(await vision.impl.read_media_file({ path: saved })), /image/);
+  // A copy elsewhere in the home is still out of reach.
+  await assert.rejects(async () => vision.impl.read_media_file({ path: path.join(tmpHome, "shared.png") }), /escapes workspace/);
+  // Screenshots go to the same folder.
+  for (const f of ["browser-use.js", "computer-use.js"]) {
+    const src = fs.readFileSync(path.join(root, "extensions", f), "utf8");
+    assert.match(src, /import \{[^}]*\bIMAGE_CACHE\b[^}]*\} from "\.\.\/src\/core\/config\.mjs"/, f);
+    assert.match(src, /: path\.join\(IMAGE_CACHE, `(?:omni-screenshot|computer)-/, f);
+  }
 });
 
 await ok("browser_screenshot's description points at read_media_file, not read_file", async () => {

@@ -9,13 +9,14 @@
 //
 // core/agent.mjs detects both the _omni_image (singular) and _omni_images
 // (plural) markers and attaches the pixels as OpenAI-style image_url parts.
-// Readable roots: current workspace, ~/.omni/image-cache/ (for images),
+// Readable roots: current workspace, <Omni's home>/image-cache/ (for images),
 // ~/.omni/video-cache/ (for videos).
 // Contract: export default { name, tools: [...], impl: { toolName: fn } }
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { IMAGE_CACHE } from "../src/core/config.mjs";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 
@@ -81,14 +82,18 @@ function resolveWithinRoots(p, cacheRoots) {
   return full;
 }
 
+// The second is where screenshots went before 3.6.89: an older session's
+// paths still open.
+const IMAGE_ROOTS = [IMAGE_CACHE, path.join(os.homedir(), ".omni", "image-cache")];
+
 function resolveImage(p) {
-  return resolveWithinRoots(p, [path.join(os.homedir(), ".omni", "image-cache")]);
+  return resolveWithinRoots(p, IMAGE_ROOTS);
 }
 
 function resolveVideo(p) {
   return resolveWithinRoots(p, [
     path.join(os.homedir(), ".omni", "video-cache"),
-    path.join(os.homedir(), ".omni", "image-cache"),
+    ...IMAGE_ROOTS,
   ]);
 }
 

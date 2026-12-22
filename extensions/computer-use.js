@@ -28,7 +28,7 @@
 //     in settings.computerDenyApps): their titles are hidden in the window
 //     list, a screenshot of one is refused, and in a screen shot their
 //     windows are painted black.
-//   - Every screenshot is saved under ~/.omni/image-cache, so the session
+//   - Every screenshot is saved under <home>/image-cache, so the session
 //     log points at exactly what the model was shown.
 //   - Acting on an app needs the user's OK for that app, asked the first
 //     time in this session (any permission mode, auto included). Typing or
@@ -46,11 +46,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveContained } from "./file-tools.js";
 import { warnLine } from "../src/ui.mjs";
-import { HOME } from "../src/core/config.mjs";
+import { HOME, IMAGE_CACHE } from "../src/core/config.mjs";
 
 const HOST_CS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "local", "desktop-host.cs");
-// Must match vision-tools.js's readable roots, so read_media_file can attach it.
-const IMAGE_CACHE = path.join(os.homedir(), ".omni", "image-cache");
 const MAX_IMAGE_PX = 1568;
 
 // Process names (without .exe), compared case-insensitively.
@@ -581,7 +579,7 @@ export default {
         window: { type: "string", description: "A window: its handle from computer_windows, its app name (notepad), or part of its title" },
         ref: { type: "string", description: "Just one control, by its ref from computer_ui_tree (e.g. w1:e7)" },
         monitor: { type: "integer", description: "One monitor, from 1 (when no window is given)" },
-        path: { type: "string", description: "Where to save the PNG (default ~/.omni/image-cache/)" },
+        path: { type: "string", description: "Where to save the PNG (default: the image-cache folder in the home of Omni)" },
       }),
   ],
   impl: {

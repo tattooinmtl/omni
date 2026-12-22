@@ -28,6 +28,9 @@ export const HOME =
 
 export const SETTINGS_PATH = path.join(HOME, "settings.json");
 export const SESSIONS_DIR = path.join(HOME, "sessions");
+// Shared images and screenshots: written by /image, browser_screenshot and
+// computer use, read back by read_media_file.
+export const IMAGE_CACHE = path.join(HOME, "image-cache");
 
 // Default config — the shape Omni Agent writes to settings.json on first run.
 // IMPORTANT: never hardcode secrets here. API keys start empty and are supplied
@@ -912,10 +915,19 @@ function migrateMiniMax(settings) {
   }
 }
 
-function mergeProviders(savedProviders = {}) {
+// Take a provider out of the settings. A built-in one comes with every load,
+// so its removal is written down (removedProviders); adding it again puts it
+// back in `providers`, which wins over that list.
+export function removeProvider(settings, name) {
+  delete settings.providers[name];
+  if (DEFAULT_SETTINGS.providers[name]) settings.removedProviders = [...new Set([...(settings.removedProviders || []), name])];
+}
+
+function mergeProviders(savedProviders = {}, removed = []) {
   // A copy: loadSettings puts environment keys into these objects, and writing
   // them into the shared defaults made the next load take them for saved keys.
   const merged = structuredClone(DEFAULT_SETTINGS.providers);
+  for (const name of Array.isArray(removed) ? removed : []) delete merged[name];
   for (const [name, provider] of Object.entries(savedProviders || {})) {
     merged[name] = { ...(merged[name] || {}), ...(provider || {}) };
   }
@@ -977,12 +989,13 @@ export async function loadSettings() {
     const settings = {
       ...structuredClone(DEFAULT_SETTINGS),
       ...saved,
-      providers:   mergeProviders(saved.providers),
+      providers:   mergeProviders(saved.providers, saved.removedProviders),
       models:      { ...DEFAULT_SETTINGS.models, ...(saved.models || {}) },
       permissions: { ...(saved.permissions || {}) },
       workspace:   { ...DEFAULT_SETTINGS.workspace, ...(saved.workspace || {}) },
       memory:      { ...DEFAULT_SETTINGS.memory, ...(saved.memory || {}) },
     };
+    if (Array.isArray(saved.removedProviders)) settings.removedProviders = saved.removedProviders.filter((n) => !saved.providers?.[n]);
     migrateSettings(settings);
     applyEnvKeyOverrides(settings);
     liveSettings = settings;

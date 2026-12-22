@@ -82,10 +82,9 @@ import {
   scrollExpression, fileInputExpression, probeExpression, activeFieldExpression,
 } from "../src/core/browser-snapshot.mjs";
 import { runSandboxed } from "../src/core/script-sandbox.mjs";
+// Where screenshots land by default: the folder read_media_file reads from.
+import { IMAGE_CACHE } from "../src/core/config.mjs";
 
-// Where screenshots land by default. Must match vision-tools.js's readable
-// roots exactly, or read_media_file refuses the file we just wrote.
-const IMAGE_CACHE = path.join(os.homedir(), ".omni", "image-cache");
 // Longest side of a screenshot sent to a vision model: larger images are
 // downscaled by the providers anyway, and cost more tokens on the way.
 const MAX_IMAGE_PX = 1568;

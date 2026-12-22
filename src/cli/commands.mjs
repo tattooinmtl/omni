@@ -13,7 +13,7 @@ import readline from "node:readline";
 import { spawnSync } from "node:child_process";
 import { c, infoLine, warnLine, errorLine, costLine } from "../ui.mjs";
 import {
-  saveSettings, resolveModel, SETTINGS_PATH, HOME, Session,
+  saveSettings, resolveModel, SETTINGS_PATH, HOME, IMAGE_CACHE, Session,
   isSessionCode, resolveSessionCode, describeSession, readSessionRecords,
   activateAccount, findAccountProvider, setProviderKey,
 } from "../core/config.mjs";
@@ -154,9 +154,9 @@ export const COMMANDS = [
       const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
       const wanted = arg.trim().replaceAll('"', "");
 
-      // Claude Code-style cache: ~/.omni/image-cache/<session>/image-N.png so
+      // Claude Code-style cache: <home>/image-cache/<session>/image-N.png so
       // every shared image survives with its session and never collides.
-      const dir = path.join(HOME, "image-cache", path.basename(ctx.session?.file || "adhoc", ".jsonl"));
+      const dir = path.join(IMAGE_CACHE, path.basename(ctx.session?.file || "adhoc", ".jsonl"));
       fs.mkdirSync(dir, { recursive: true });
       const n = fs.readdirSync(dir).filter((f) => /^image-\d+\.png$/i.test(f)).length + 1;
       const dest = path.join(dir, `image-${n}.png`);
