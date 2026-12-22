@@ -3068,13 +3068,17 @@ function applyUpdateChunk(text, file, body) {
       throw new Error(`Malformed update line: ${line}`);
     }
   }
-  const oldText = oldLines.join("\n");
-  const newText = newLines.join("\n");
-  const count = oldText ? text.split(oldText).length - 1 : 0;
-  if (!oldText) throw new Error("Update patch has no context/removal lines");
+  // Whole lines only: found as text, "x = 1" also matched inside "max = 1".
+  const lines = text.split("\n");
+  let count = 0, at = -1;
+  for (let i = 0; i + oldLines.length <= lines.length; i++) {
+    if (oldLines.every((l, j) => lines[i + j] === l)) { count++; if (at < 0) at = i; }
+  }
+  if (!oldLines.some(Boolean)) throw new Error("Update patch has no context/removal lines");
   if (count === 0) throw new Error(`Patch context not found in ${path.relative(workspaceRoot(), file)}`);
   if (count > 1) throw new Error(`Patch context matched ${count} times in ${path.relative(workspaceRoot(), file)}; add more context`);
-  return text.replace(oldText, () => newText);
+  lines.splice(at, oldLines.length, ...newLines);
+  return lines.join("\n");
 }
 
 function applyPatchText(patch) {
