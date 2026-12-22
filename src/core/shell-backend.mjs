@@ -41,8 +41,16 @@ export function shellSettings() {
   if (forced) return forced;
   const now = Date.now();
   if (cache.value && now - cache.at < 5000) return cache.value;
-  let value = {};
-  try { value = JSON.parse(fs.readFileSync(SETTINGS_PATH, "utf8")).shell || {}; } catch { /* no settings yet */ }
+  let value = {}, raw = "";
+  try {
+    // // comments are allowed in settings.json, like loadSettings does.
+    raw = fs.readFileSync(SETTINGS_PATH, "utf8").replace(/^\s*\/\/.*$/gm, "");
+    value = JSON.parse(raw).shell || {};
+  } catch {
+    // No settings yet: local. A file that names Docker or SSH but can't be
+    // parsed: refuse, never run on this PC what was meant for elsewhere.
+    if (/"backend"\s*:\s*"(?:docker|ssh)"/.test(raw)) value = { backend: "unreadable" };
+  }
   cache = { at: now, value };
   return value;
 }
@@ -55,6 +63,9 @@ export function _setShellSettings(value) {
 
 // The backend in force, with its defaults filled in.
 export function currentBackend(s = shellSettings()) {
+  if (s?.backend === "unreadable") {
+    return { kind: "unreadable", host: "(unknown)", error: "settings.json can't be read, and it sets a Docker or SSH shell backend, so the command was not run on this PC; fix its JSON" };
+  }
   const kind = BACKENDS.includes(s?.backend) ? s.backend : "local";
   if (kind === "docker") {
     const d = s.docker || {};
@@ -196,6 +207,7 @@ export function killScript(runId) {
 // Local returns null: the caller keeps its own PowerShell / sh path.
 export async function remoteInvocation(command, { cwd = process.cwd(), interactive = false, backend = currentBackend() } = {}) {
   if (backend.kind === "local") return null;
+  if (backend.error) return { error: backend.error };
   const runId = crypto.randomBytes(6).toString("hex");
   if (backend.kind === "docker") {
     const dir = containerDir(cwd);
