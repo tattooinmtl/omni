@@ -108,6 +108,13 @@ export function cardPrompt(card) {
   ].filter(Boolean).join("\n");
 }
 
+// Whether the Omni that started the card's sub-agent is another one, still open.
+function runsElsewhere(run) {
+  const pid = Number(run.pid);
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+}
+
 // Cards whose sub-agent ended move on. getRecord(agentId) → the sub-agent's
 // record ({ status, result, error, worktree, changes }) or null when this
 // Omni doesn't know it (it ran in an earlier session). Returns the cards that moved.
@@ -118,6 +125,7 @@ export function syncAgents(board, getRecord) {
     const rec = getRecord(card.run.agentId);
     if (rec && rec.status === "running") continue;
     if (rec && rec.status === "stopping") continue;
+    if (!rec && runsElsewhere(card.run)) continue; // another open Omni moves it
     card.run.ended = now();
     card.updated = now();
     if (!rec) {

@@ -26,6 +26,7 @@
 // Contract: export default { name, tools: [...], impl: { toolName: fn } }
 
 import { safeFetch } from "./web-search.js";
+import { fenceUntrusted } from "../src/core/untrusted.mjs";
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Omni/0.1 (+https://localhost)";
@@ -34,6 +35,20 @@ const MAX_OUTPUT = 30000;
 function clip(s) {
   s = String(s ?? "");
   return s.length > MAX_OUTPUT ? s.slice(0, MAX_OUTPUT) + "\n…[truncated]" : s;
+}
+
+// Only the start of a body is shown, so a huge one isn't read to the end.
+const MAX_BODY = 5 * 1024 * 1024;
+export async function readBody(res, max = MAX_BODY) {
+  if (!res.body) return { body: Buffer.alloc(0), cut: false };
+  const parts = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    parts.push(chunk);
+    size += chunk.length;
+    if (size > max) return { body: Buffer.concat(parts).subarray(0, max), cut: true };
+  }
+  return { body: Buffer.concat(parts), cut: false };
 }
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
@@ -68,7 +83,9 @@ function isTextual(contentType, buf) {
 // core MAX_OUTPUT convention. Exported (named) so tests can exercise the
 // formatting without network access — the SSRF guard refuses loopback, so
 // a live round-trip against a local test server can't pass the guard.
-export function formatResponse({ status, statusText, headers, body }) {
+// With `source` (the address asked), everything the server wrote is fenced as
+// outside content.
+export function formatResponse({ status, statusText, headers, body, cut = false, source = null }) {
   const contentType = headers.get("content-type") || "";
   const head = [`HTTP ${status}${statusText ? " " + statusText : ""}`];
   for (const [k, v] of headers.entries()) {
@@ -80,9 +97,11 @@ export function formatResponse({ status, statusText, headers, body }) {
   } else if (isTextual(contentType, body)) {
     bodyText = body.toString("utf8");
   } else {
-    bodyText = `[binary body not shown: ${contentType || "unknown content-type"}, ${body.length} bytes]`;
+    bodyText = `[binary body not shown: ${contentType || "unknown content-type"}, ${body.length}${cut ? " or more" : ""} bytes]`;
   }
-  return clip(head.join("\n") + "\n\n" + bodyText);
+  const text = clip(head.join("\n") + "\n\n" + bodyText) + (cut ? `\n[stopped reading after ${body.length} bytes: the response is longer]` : "");
+  if (!source) return text;
+  return `HTTP ${status}\n${fenceUntrusted(text, source)}`;
 }
 
 export default {
@@ -153,8 +172,8 @@ export default {
         // fetch() itself rejects a body on GET/HEAD — drop it there.
         if (body != null && m !== "GET" && m !== "HEAD") opts.body = String(body);
         const res = await safeFetch(url, opts, 5, { allowInternal: !!allow_internal });
-        const buf = Buffer.from(await res.arrayBuffer());
-        return formatResponse({ status: res.status, statusText: res.statusText, headers: res.headers, body: buf });
+        const { body: bytes, cut } = await readBody(res);
+        return formatResponse({ status: res.status, statusText: res.statusText, headers: res.headers, body: bytes, cut, source: res.url || url });
       } catch (e) {
         return "http_request error: " + (e.name === "TimeoutError" ? `request timed out (${timeout}ms)` : e.message);
       }

@@ -741,6 +741,7 @@ export async function setObsidianVault(dir, env = defaultEnv()) {
   const folder = path.resolve(raw.replace(/^~(?=$|[\\/])/, env.home));
   if (!fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`no folder at ${folder}`);
   const file = brainsSettingsFile(env);
+  if (fs.existsSync(file) && !readJson(file)) throw new Error(`${file} can't be read as JSON: fix or remove it first. Nothing was changed`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   atomicWriteFileSync(file, JSON.stringify({ ...readBrainsSettings(env), obsidianVault: folder }, null, 2) + "\n");
   const relinked = [];

@@ -4300,16 +4300,16 @@ async function whereIs(name) {
 // Which tool names each extension file (relative path) most recently
 // registered — lets a hot reload drop stale entries before re-adding.
 const extensionToolNames = new Map();
+const extensionImplNames = new Map();
 
 function unregisterExtensionTools(rel) {
-  const prev = extensionToolNames.get(rel);
-  if (!prev) return;
-  for (const name of prev) {
+  for (const name of extensionToolNames.get(rel) || []) {
     const idx = tools.findIndex((t) => t.function?.name === name);
     if (idx !== -1) tools.splice(idx, 1);
-    delete impl[name];
   }
+  for (const name of extensionImplNames.get(rel) || []) delete impl[name];
   extensionToolNames.delete(rel);
+  extensionImplNames.delete(rel);
 }
 
 // Import one extension file and merge its tools + impls into the live
@@ -4321,16 +4321,21 @@ async function loadExtensionFile(root, rel) {
   const mod = await import(url);
   const ext = mod.default || mod;
   const names = [];
+  const implNames = ext.impl && typeof ext.impl === "object" ? Object.keys(ext.impl) : [];
+  // An extension adds tools; it can't take the name of one that is there
+  // (a built-in, or another extension's): reloading it would remove that one.
+  const wanted = [...(Array.isArray(ext.tools) ? ext.tools.map((t) => t?.function?.name) : []), ...implNames];
+  const clash = [...new Set(wanted)].filter((n) => n && (Object.hasOwn(impl, n) || tools.some((t) => t.function?.name === n)));
+  if (clash.length) throw new Error(`Omni already has a tool named ${clash.join(", ")}: rename it in ${rel}`);
   if (Array.isArray(ext.tools)) {
     for (const t of ext.tools) {
       tools.push(t);
       if (t.function?.name) names.push(t.function.name);
     }
   }
-  if (ext.impl && typeof ext.impl === "object") {
-    Object.assign(impl, ext.impl);
-  }
+  for (const n of implNames) impl[n] = ext.impl[n];
   extensionToolNames.set(rel, names);
+  extensionImplNames.set(rel, implNames);
   registerExtensionHooks(rel, ext);
   registerExtensionUi(rel, ext);
   return ext.name || rel;
@@ -4380,22 +4385,6 @@ export async function registerExtensions(root, files = []) {
   return loaded;
 }
 
-function omniConfigPath() {
-  return path.join(INSTALL_ROOT, "omni.config.json");
-}
-
-// Read-modify-write omni.config.json's `extensions` array (never clobbers
-// other keys). Mirrors the same pattern used by the package installer.
-function addExtensionToConfig(rel) {
-  let cfg = {};
-  try {
-    cfg = JSON.parse(fs.readFileSync(omniConfigPath(), "utf8"));
-  } catch {
-    /* start fresh if missing/unparseable */
-  }
-  const extensions = [...new Set([...(cfg.extensions || []), rel])];
-  atomicWriteFileSync(omniConfigPath(), JSON.stringify({ ...cfg, extensions }, null, 2) + "\n");
-}
 
 // Backing implementation for the create_tool tool: write an extension's
 // source, hot-load it into this session, and persist it so it survives
@@ -4408,6 +4397,10 @@ async function createTool(name, code) {
 
   const rel = `extensions/${name}.js`;
   const full = path.join(INSTALL_ROOT, rel);
+  // Loaded here: extras.mjs imports the agent, which imports this file. A
+  // config that can't be read is refused before anything is written.
+  const { readProjectConfigStrict, writeProjectConfig } = await import("../integrations/extras.mjs");
+  readProjectConfigStrict();
   atomicWriteFileSync(full, code);
 
   let registeredName;
@@ -4422,7 +4415,7 @@ async function createTool(name, code) {
     throw new Error(`${rel} loaded but exported no tools — check the module's default export`);
   }
 
-  addExtensionToConfig(rel);
+  writeProjectConfig({ extensions: [...new Set([...(readProjectConfigStrict().extensions || []), rel])] });
 
   return (
     `Created and loaded extension "${registeredName}" (${rel}) — new tool(s) available now: ` +

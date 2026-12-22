@@ -39,7 +39,17 @@ async function settingsNow() {
 }
 
 // Where a result goes: the path asked for (inside the workspace), else ~/.omni/media.
+// Never one that exists: the result is paid for, and so may be what is there.
 function outFile(wanted, prompt, ext, i, count) {
+  const file = wantedFile(wanted, prompt, ext, i, count);
+  const cur = path.extname(file);
+  const base = file.slice(0, file.length - cur.length);
+  let free = file;
+  for (let n = 2; fs.existsSync(free); n++) free = `${base}-${n}${cur}`;
+  return free;
+}
+
+function wantedFile(wanted, prompt, ext, i, count) {
   const suffix = count > 1 ? `-${i + 1}` : "";
   if (wanted) {
     let p = resolveContained(String(wanted), { roots: [process.cwd(), MEDIA_DIR] });

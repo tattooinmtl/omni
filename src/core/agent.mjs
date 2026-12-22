@@ -1,6 +1,7 @@
 // The agent loop: send conversation to the model, execute any tool calls,
 // feed results back, repeat until the model answers with plain text.
 
+import path from "node:path";
 import { chatStream, completionStream } from "./provider.mjs";
 import { activateAccount, resolveModel, redactForModel, saveSettings, SETTINGS_PATH } from "./config.mjs";
 import { renderTemplate } from "../integrations/router.mjs";
@@ -109,7 +110,11 @@ function publishLiveEdge(source, target, edgeKind) {
 function fileLockKey(name, args) {
   if (!args || typeof args !== "object") return null;
   if (name === "read_file" || name === "edit_file" || name === "write_file" || name === "edit_lines") {
-    return String(args.path || "").trim() || null;
+    const p = String(args.path || "").trim();
+    if (!p) return null;
+    // "a.js", "./a.js" and the full path are one file (any case on Windows).
+    const abs = path.resolve(p);
+    return process.platform === "win32" ? abs.toLowerCase() : abs;
   }
   if (name === "apply_patch") return `patch:${String(args.patch || "")}`;
   if (name === "find_replace") return `fr:${String(args.pattern || "")}|${String(args.replacement || "")}|${String(args.path || ".")}|${String(args.glob || "")}`;
@@ -1076,6 +1081,7 @@ export async function gateToolCall(name, args = {}, { permissions = null, confir
   }
   let hookNote;
   if (permission.allowed && hasHooks("PreToolUse")) {
+    const before = JSON.stringify(args);
     const hook = await runHooks("PreToolUse", { tool: name, args });
     for (const err of hook.errors) warnLine(`hook ${err}`);
     if (hook.denied) {
@@ -1084,6 +1090,18 @@ export async function gateToolCall(name, args = {}, { permissions = null, confir
     }
     if (hook.args) args = hook.args;
     if (hook.context) hookNote = hook.context;
+    // The gates above saw the arguments from before the hook: what it changed
+    // goes through the ones that read the arguments again.
+    if (JSON.stringify(args) !== before) {
+      if (getPermissionMode() === "plan") permission = await checkPermission(name, argSummary(name, args), permissions, confirmTool, args);
+      const old = JSON.parse(before);
+      const moved = SHELL_GATED_TOOLS.has(name) ? args?.command !== old?.command : true;
+      const riskGate = permission.allowed && moved ? await checkCommandRisk(name, args, confirmTool) : null;
+      if (riskGate) {
+        permission = riskGate;
+        if (riskGate.approvedUnsafe && SHELL_GATED_TOOLS.has(name)) args.allow_unsafe = true;
+      }
+    }
   }
   return { permission, args, hookNote };
 }
