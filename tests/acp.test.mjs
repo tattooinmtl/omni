@@ -70,7 +70,9 @@ const ctx = { settings, model: resolveModel(settings, "mock/m"), messages: [{ ro
 const input = new PassThrough();
 const out = [];
 let onEmit = null;
-acp.startAcp(ctx, { emit: (m) => { out.push(m); onEmit?.(m); }, input, onExit: () => {} });
+let exitNow;
+const exited = new Promise((r) => { exitNow = () => r("exited"); });
+const running = acp.startAcp(ctx, { emit: (m) => { out.push(m); onEmit?.(m); }, input, onExit: () => exitNow() });
 const send = (m) => input.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
 let rid = 0;
 function call(method, params) {
@@ -160,6 +162,35 @@ await ok("helpers: tool kinds, titles, prompt blocks", () => {
   assert.equal(acp.toolKind("mystery"), "other");
   assert.equal(acp.describeCall("run_shell", { command: "npm test" }).title, "run_shell: npm test");
   assert.equal(acp.promptText([{ type: "text", text: "hi" }, { type: "resource_link", uri: "file:///a.md", name: "a.md" }]), "hi\n\n(the editor refers to file:///a.md — a.md)");
+});
+
+await ok("a second session keeps the running turn in its own folder, and knows its own", async () => {
+  const other = path.join(home, "other");
+  fs.mkdirSync(other);
+  slow = true;
+  const turn = call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "slow again" }] });
+  await new Promise((r) => setTimeout(r, 400));
+  const id = ++rid;
+  send({ id, method: "session/new", params: { cwd: other, mcpServers: [] } });
+  await new Promise((r) => setTimeout(r, 200));
+  const made = out.find((m) => m.id === id)?.result;
+  assert.ok(made, "answered without waiting for the turn");
+  assert.equal(path.resolve(process.cwd()), path.resolve(work), "the running turn's folder didn't move");
+  slow = false;
+  await turn;
+  assert.match(updates(sid).filter((x) => x.sessionUpdate === "tool_call_update").at(-1).content[0].content.text, /hello from the notes/);
+  assert.equal((await call("session/new", { cwd: path.join(home, "missing") })).error.code, -32603);
+  assert.match(running.sessions.get(made.sessionId).messages[0].content, new RegExp(`Working directory: ${other.replace(/[\\.]/g, "\\$&")}`));
+});
+
+await ok("an editor that goes away during a permission request ends Omni", async () => {
+  settings.permissions = { read_file: "ask" };
+  const lost = new Promise((resolve) => { onEmit = (m) => { if (m.method === "session/request_permission") resolve(); }; });
+  send({ id: ++rid, method: "session/prompt", params: { sessionId: sid, prompt: [{ type: "text", text: "read it" }] } });
+  await lost;
+  input.end();   // the editor is gone
+  const r = await Promise.race([exited, new Promise((x) => setTimeout(() => x("still waiting"), 5000))]);
+  assert.equal(r, "exited");
 });
 
 input.end();

@@ -81,11 +81,15 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
   let nextId = 1;
   let queue = Promise.resolve();
   let current = null;             // the session whose turn is running
+  let busy = false;               // a turn is running (or about to)
+  let closed = false;             // the editor went away: nobody can answer
+  const startDir = process.cwd(); // the folder ctx's system prompt names
 
   const reply = (id, result) => emit({ jsonrpc: "2.0", id, result });
   const fail = (id, code, message) => emit({ jsonrpc: "2.0", id, error: { code, message } });
   const notify = (sessionId, update) => emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
   const request = (method, params) => new Promise((resolve) => {
+    if (closed) return resolve({});
     const id = `omni-${nextId++}`;
     waiting.set(id, resolve);
     emit({ jsonrpc: "2.0", id, method, params });
@@ -102,7 +106,9 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
     const toolCallId = `perm_${crypto.randomBytes(4).toString("hex")}`;
     const r = await request("session/request_permission", {
       sessionId: current.id,
-      toolCall: { toolCallId, title: `${tool}${summary ? `: ${clip(summary, 200)}` : ""}`, kind: toolKind(tool), status: "pending" },
+      toolCall: { toolCallId, title: `${tool}${summary ? `: ${clip(summary, 200)}` : ""}`, kind: toolKind(tool), status: "pending",
+        // What the title has no room for: the user approves all of it.
+        ...(String(summary || "").length > 200 ? { content: [{ type: "content", content: { type: "text", text: String(summary) } }] } : {}) },
       options: [
         { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
         { optionId: "allow-always", name: "Allow for this session", kind: "allow_always" },
@@ -182,14 +188,22 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
       const before = process.cwd();
       process.chdir(cwd);
       const system = { ...ctx.messages[0] };
-      if (typeof system.content === "string") system.content = system.content.split(`Working directory: ${before}`).join(`Working directory: ${cwd}`);
-      const s = { id: sessionId, cwd, messages: [system], session: new Session({ kind: "acp" }), abort: null };
+      if (typeof system.content === "string") system.content = system.content.split(`Working directory: ${startDir}`).join(`Working directory: ${cwd}`);
+      let session;
+      // The log goes under this folder, but a turn that is running keeps its
+      // own (runPrompt moves here when this session's turn comes).
+      try { session = new Session({ kind: "acp" }); } finally { if (busy) process.chdir(before); }
+      const s = { id: sessionId, cwd, messages: [system], session, abort: null };
       watch(s);
       sessions.set(sessionId, s);
       reply(id, { sessionId });
     },
     "session/prompt": (id, p) => {
-      const job = queue.then(() => runPrompt(id, p));
+      const job = queue.then(async () => {
+        if (closed) return;
+        busy = true;
+        try { await runPrompt(id, p); } finally { busy = false; }
+      });
       queue = job.catch((e) => fail(id, -32603, e.message || String(e)));
     },
     "session/cancel": (_id, p) => { sessions.get(p?.sessionId)?.abort?.abort(); },
@@ -211,6 +225,9 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
     Promise.resolve().then(() => fn(msg.id, msg.params || {})).catch((e) => { if (msg.id != null) fail(msg.id, -32603, e.message || String(e)); });
   });
   rl.on("close", () => {
+    closed = true;
+    for (const resolve of waiting.values()) resolve({});   // no answer is a no
+    waiting.clear();
     for (const s of sessions.values()) s.abort?.abort();
     queue.finally(onExit);
   });
