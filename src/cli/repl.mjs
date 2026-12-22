@@ -22,7 +22,7 @@ import {
   promptTop, promptBottom, statusBar, statusBarText, setPersonaIndicator, setStatusSink,
 } from "../ui.mjs";
 import { runTurn, steeringMessage, steeringText } from "../core/agent.mjs";
-import { Session, turnMaxIterations, resolveSessionCode, describeSession } from "../core/config.mjs";
+import { turnMaxIterations } from "../core/config.mjs";
 import { disconnectAll, setMcpConfirm, setMcpClientHandlers } from "../integrations/mcp.mjs";
 import { makeMcpClientHandlers } from "./mcp-client-ui.mjs";
 import { disconnectBridge } from "../integrations/bridge.mjs";
@@ -30,7 +30,7 @@ import { shutdownAll as shutdownLspServers } from "../integrations/lsp.mjs";
 import { classifyIntent, killSidecar } from "../integrations/router.mjs";
 import * as llama from "../local/llama.mjs";
 import { detectContextWindow } from "../core/context.mjs";
-import { applySkill, applySkills, resumeSessionInto, reportMissingKey, reportInsecureEndpoint, evictEphemeralSkillMessages } from "./helpers.mjs";
+import { applySkill, applySkills, resumeSessionInto, resumeTarget, reportMissingKey, reportInsecureEndpoint, evictEphemeralSkillMessages } from "./helpers.mjs";
 import { activeModelBlockedByHealth } from "./models.mjs";
 import { dispatchCommand, slashKind, parseSlashLine, recognizedSlashRanges, skillLoadedLine, slashTokenAt, slashMenuRows, acceptSlashRow } from "./commands.mjs";
 import { nextGoalStep } from "./goal.mjs";
@@ -47,6 +47,7 @@ import { withBrain, onBrainPulse } from "./brain-pulse.mjs";
 import { PromptQueue, extractMouse, MOUSE_ON, MOUSE_OFF } from "./queue.mjs";
 import { stopAllLoops } from "./loop-cmd.mjs";
 import { stopAllBackground } from "./bg-cmd.mjs";
+import { confirmQuestion } from "./oneshot-ask.mjs";
 
 // Rows of the live "/" menu visible at once (plus one hint line below them).
 export const MENU_MAX = 12;
@@ -247,15 +248,8 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
   // so it is excluded; otherwise --resume would restore itself (nothing).
   // `--resume <code>` picks that exact conversation, from any folder.
   if (resumeMode) {
-    let target = null;
-    if (typeof resumeMode === "string") {
-      const file = resolveSessionCode(resumeMode);
-      if (!file) warnLine(`--resume: no session with the code ${resumeMode}`);
-      else target = describeSession(file);
-    } else {
-      [target] = Session.list({ exclude: ctx.session.file, limit: 1 });
-      if (!target) warnLine("--resume: no previous session found for this directory");
-    }
+    const { target, error } = resumeTarget(resumeMode, ctx.session.file);
+    if (error) warnLine(error);
     if (target) {
       const n = await resumeSessionInto(ctx, target.file);
       infoLine(`resumed "${target.title || target.id}": ${n} message(s) · ${target.code}`);
@@ -511,7 +505,9 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
   // `info.autoOk`: turning auto mode on (/yolo) while this is asked answers
   // it yes. A delete or high-risk command never has it, so it is asked again.
   ctx.confirmToolUse = async function confirmToolUse(name, summary, info = {}) {
-    return ctx.askLine(c.yellow(`  allow ${name}${summary ? ` (${String(summary).slice(0, 80)})` : ""}? [y/N/a=always] `), {
+    const { detail, question } = confirmQuestion(name, summary);
+    if (detail) console.log(detail);
+    return ctx.askLine(question, {
       recheck: () => (info?.autoOk && getPermissionMode() === "auto" ? "y" : null),
     });
   };
@@ -820,7 +816,8 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
       return;
     }
     try {
-      await cp.snapshot({ ...turnStart, session: ctx.session.file, signal });
+      const entry = await cp.snapshot({ ...turnStart, session: ctx.session.file, signal });
+      if (entry?.id) (ctx.promptOf ??= new Map()).set(entry.id, turnStart.promptMsg);
     } catch (e) {
       if (!cp.disabled) { warnLine(`checkpoint skipped: ${e.message}`); return; }
       if (!checkpointOffSaid) { checkpointOffSaid = true; warnLine(e.message); }
@@ -853,6 +850,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
       let promptAt = ctx.messages.length - 1;
       while (promptAt > 0 && ctx.messages[promptAt].role !== "user") promptAt--;
       const turnStart = {
+        promptMsg: ctx.messages[promptAt], // finds it again after a compaction moved it
         messageIndex: promptAt,
         recordCount: Math.max(0, ctx.session.conversationLength - 1),
         label: typeof ctx.messages[promptAt]?.content === "string" ? ctx.messages[promptAt].content : "(prompt)",

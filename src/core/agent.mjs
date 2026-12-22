@@ -1010,10 +1010,10 @@ export async function checkCommandRisk(name, args, confirmTool) {
   if (!confirmTool) {
     return { allowed: false, message: `DENIED: this ${shell ? "command" : "call"} ${risk.reason}, which requires interactive confirmation, but this session is non-interactive.` };
   }
-  // A tool call names its target in the question (a shell command's text
-  // is the target itself).
-  const target = shell ? "" : `${argSummary(name, args || {}).slice(0, 40)}: `;
-  const answer = String((await confirmTool(name, `⚠ ${risk.level === "blocked" ? "HIGH RISK" : "DELETE"} — ${target}${risk.reason}`, { gate: "risk", autoOk: false })) || "").trim().toLowerCase();
+  // The question names what it is about: the whole command, or the tool's target.
+  const target = shell ? "" : `${argSummary(name, args || {})}: `;
+  const what = shell ? `: ${command}` : "";
+  const answer = String((await confirmTool(name, `⚠ ${risk.level === "blocked" ? "HIGH RISK" : "DELETE"} — ${target}${risk.reason}${what}`, { gate: "risk", autoOk: false })) || "").trim().toLowerCase();
   if (answer === "y" || answer === "yes" || answer === "a" || answer === "always") {
     return { allowed: true, approvedUnsafe: true };
   }

@@ -166,6 +166,27 @@ await ok("/rewind <#> both restores files and cuts the conversation back to that
   fs.rmSync(session.file);
 });
 
+await ok("/rewind chat after a compaction still goes back to that prompt", async () => {
+  const session = new Session();
+  const ctx = { session, canRaw: false, checkpointer: cp, rl: { line: "", cursor: 0 }, messages: [{ role: "system", content: "SYS" }] };
+  const say = async (role, content) => {
+    ctx.messages.push({ role, content });
+    await session.append(role === "user" ? { type: "user", content } : { type: "assistant", message: { role, content } });
+  };
+  await say("user", "first prompt"); await say("assistant", "first answer");
+  await say("user", "second prompt");
+  const entry = await cp.snapshot({ label: "second prompt", messageIndex: 3, recordCount: session.conversationLength - 1, session: session.file });
+  (ctx.promptOf = new Map()).set(entry.id, ctx.messages[3]);
+  write("src/app.js", "changed by the second turn");
+  await say("assistant", "second answer");
+  // Compacted, then the talk went on past the old position.
+  ctx.messages.splice(1, 4, { role: "user", content: "[summary]" });
+  for (let i = 0; i < 3; i++) { await say("user", `later ${i}`); await say("assistant", `answer ${i}`); }
+  await quiet(() => findCommand("rewind").handler(ctx, `${entry.id} chat`));
+  assert.deepEqual(ctx.messages.map((m) => m.content), ["SYS", "first prompt", "first answer"]);
+  fs.rmSync(session.file);
+});
+
 await ok("/rewind on another conversation's checkpoint restores files only", async () => {
   write("src/app.js", "changed again");
   const session = new Session();

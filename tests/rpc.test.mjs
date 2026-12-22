@@ -147,6 +147,24 @@ await ok("exit ends the process", async () => {
   assert.equal(await code, 0);
 });
 
+await ok("a client that goes away during a permission question ends the process", async () => {
+  const gone = spawn(process.execPath, [path.join(root, "bin", "omni.mjs"), "--rpc"], { cwd: work, env: { ...process.env, OMNI_HOME: home, OMNI_NO_HOOKS: "1" } });
+  const closed = new Promise((resolve) => gone.on("close", resolve));
+  const events = [];
+  const asked = new Promise((resolve) => readline.createInterface({ input: gone.stdout }).on("line", (l) => { const m = JSON.parse(l); events.push(m); if (m.type === "confirm") resolve(m); }));
+  gone.stderr.resume();
+
+  mock.push({ tool: "write_file", args: { path: "never.txt", content: "x" } }, "Stopped.");
+  gone.stdin.write(JSON.stringify({ id: 1, method: "prompt", params: { text: "write it" } }) + "\n");
+  await asked;
+  gone.stdin.end();
+  const code = await Promise.race([closed, new Promise((r) => setTimeout(() => r("still running"), 15000))]);
+  if (code === "still running") gone.kill();
+  assert.equal(code, 0);
+  assert.equal(events.find((m) => m.id === 1)?.result?.stop, "done", "the turn ended, told no");
+  assert.ok(!fs.existsSync(path.join(work, "never.txt")), "no answer is a no");
+});
+
 await mock.close();
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

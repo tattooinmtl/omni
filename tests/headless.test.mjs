@@ -123,6 +123,26 @@ await ok("the prompt can come from stdin", async () => {
   assert.equal(JSON.parse(r.stdout).result, "you said: summarize the repo");
 });
 
+await ok("--resume <code> continues that conversation in a one-shot run; a wrong code is an error", async () => {
+  mock.push("The word is pineapple.");
+  const first = JSON.parse((await omni(["-p", "remember pineapple", "--output", "json"])).stdout);
+  mock.push("You said pineapple.");
+  const r = await omni(["-p", "what was the word?", "--output", "stream-json", "--resume", first.session]);
+  assert.equal(r.code, 0, r.stderr);
+  const sent = JSON.stringify(mock.requests.at(-1));
+  assert.ok(sent.includes("remember pineapple") && sent.includes("The word is pineapple."), "the earlier conversation is sent");
+  const events = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(events.filter((e) => e.type === "user").length, 1, "old messages are not replayed as events");
+  mock.push("Latest works too.");
+  assert.equal((await omni(["-p", "and again?", "--output", "json", "--resume"])).code, 0);
+  assert.ok(JSON.stringify(mock.requests.at(-1)).includes("remember pineapple"));
+  const before = mock.requests.length;
+  const bad = await omni(["-p", "hi", "--output", "json", "--resume", "omni-session-20200101-0000000"]);
+  assert.equal(bad.code, 1, bad.stdout);
+  assert.match(JSON.parse(bad.stdout).error, /no session with the code/);
+  assert.equal(mock.requests.length, before, "nothing was sent");
+});
+
 await ok("--max-turns stops the run and exits 3", async () => {
   mock.push({ tool: "read_file", args: { path: "a.txt" } }, { tool: "read_file", args: { path: "a.txt" } }, { tool: "read_file", args: { path: "a.txt" } });
   const r = await omni(["-p", "loop", "--output", "json", "--max-turns", "2"]);

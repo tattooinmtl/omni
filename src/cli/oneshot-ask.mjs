@@ -8,10 +8,25 @@
 
 import readline from "node:readline";
 import { c, stopStatus } from "../ui.mjs";
+import { stripAnsi } from "./footer.mjs";
 
 // Whether this run has a person at the terminal to answer.
 export function canAskInTerminal({ print = false, jsonOut = false, stdin = process.stdin, stdout = process.stdout } = {}) {
   return !print && !jsonOut && Boolean(stdin?.isTTY && stdout?.isTTY);
+}
+
+// The y/N/a question for a tool call. What doesn't fit in `max` characters
+// (or takes several lines) comes back as `detail`, to print above it: nobody
+// should approve a command whose end they can't see. Control characters are
+// shown as "?", so a command can't draw over itself.
+const DETAIL_MAX = 6000;
+export function confirmQuestion(name, summary, max = 80) {
+  const text = stripAnsi(String(summary || "")).replace(/\r\n/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "?").trim();
+  const ask = (what) => c.yellow(`  allow ${name}${what ? ` (${what})` : ""}? [y/N/a=always] `);
+  if (text.length <= max && !text.includes("\n")) return { detail: "", question: ask(text) };
+  const over = text.length - DETAIL_MAX;
+  const shown = over > 0 ? `${text.slice(0, DETAIL_MAX)}\n… ${over} more characters NOT shown` : text;
+  return { detail: c.yellow(`  ${name}:`) + "\n" + shown.split("\n").map((l) => `    ${l}`).join("\n"), question: ask("shown above") };
 }
 
 // { askLine, confirmTool, askUser } reading answers from `input`.
@@ -25,8 +40,11 @@ export function oneShotAsker({ input = process.stdin, output = process.stdout } 
     // Ctrl-D or a closed stdin is a no.
     rl.on("close", () => { if (!answered) resolve(""); });
   });
-  const confirmTool = (name, summary) =>
-    askLine(c.yellow(`  allow ${name}${summary ? ` (${String(summary).slice(0, 160)})` : ""}? [y/N/a=always] `));
+  const confirmTool = (name, summary) => {
+    const { detail, question } = confirmQuestion(name, summary, 160);
+    if (detail) { stopStatus(); output.write(detail + "\n"); }
+    return askLine(question);
+  };
   const askUser = async ({ question, options = [] }) => {
     output.write("\n" + c.bold("  " + String(question).trim().split("\n").join("\n  ")) + "\n");
     options.forEach((o, i) => output.write(`    ${c.cyan(String(i + 1))}. ${o}\n`));
