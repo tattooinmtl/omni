@@ -14,8 +14,7 @@
 
 import { sseEvents } from "./provider-anthropic.mjs";
 import { effortFor } from "./effort.mjs";
-
-const stripThinkText = (s) => String(s || "").replace(/<think>[\s\S]*?<\/think>\s*/g, "").replace(/<think>[\s\S]*$/, "");
+import { stripThink } from "./toolcalls.mjs";
 
 function textOf(content) {
   if (typeof content === "string") return content;
@@ -45,7 +44,7 @@ export function toResponsesInput(messages = []) {
       continue;
     }
     if (m.role === "assistant") {
-      const text = stripThinkText(textOf(m.content)).trim();
+      const text = stripThink(textOf(m.content)).trim();
       if (text) input.push({ role: "assistant", content: [{ type: "output_text", text }] });
       for (const c of m.tool_calls || []) {
         input.push({ type: "function_call", call_id: c.id, name: c.function?.name || "", arguments: c.function?.arguments || "{}" });

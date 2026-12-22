@@ -74,29 +74,27 @@ export function normalizeMinimaxCalls(content) {
 // unclosed trailing block (response truncated mid-reasoning) is dropped too,
 // rather than leaking the raw tag into the stored conversation history.
 export function stripThink(content) {
-  const rest = String(content || "").replace(/<think>[\s\S]*?<\/think>/g, "");
-  const openIdx = rest.indexOf("<think>");
-  return openIdx !== -1 ? rest.slice(0, openIdx) : rest;
+  return extractThink(content).rest;
 }
 
 // Like stripThink, but also returns the captured reasoning text — for the
 // non-streaming paths (a full response arrived with no live onToken), used to
 // report/display <think> content after the fact instead of just discarding it.
 export function extractThink(content) {
-  let think = "";
-  let rest = String(content || "").replace(/<think>([\s\S]*?)<\/think>/g, (_, inner) => {
-    think += inner;
-    return "";
-  });
-  // Unclosed trailing <think> (response truncated mid-reasoning) — treat
-  // everything from the tag onward as reasoning, same as the live splitter's
-  // flush() behavior, instead of leaking the raw tag into the visible answer.
-  const openIdx = rest.indexOf("<think>");
-  if (openIdx !== -1) {
-    think += rest.slice(openIdx + "<think>".length);
-    rest = rest.slice(0, openIdx);
-  }
-  return { think, rest };
+  // The live splitter's rules, so what is stored is what was shown.
+  const s = createThinkSplitter();
+  const body = s.feed(content);
+  const tail = s.flush();
+  const think = tail.notThink ? body.think.slice(0, -tail.notThink) : body.think;
+  return { think: think + tail.think, rest: body.answer + tail.answer };
+}
+
+// Is a <think> after this answer text only being written about? In a code
+// block, in inline code or in quotes it is.
+function inCodeOrQuotes(before) {
+  if (((before.match(/^[ \t]*(?:```|~~~)/gm) || []).length) % 2) return true;
+  const line = before.slice(before.lastIndexOf("\n") + 1);
+  return ((line.match(/`/g) || []).length) % 2 === 1 || /["'\u2018\u201c]$/.test(line);
 }
 
 // Incrementally splits a live token stream into "think" and "answer" segments
@@ -105,10 +103,18 @@ export function extractThink(content) {
 // chunk boundaries: holds back a short tail (shorter than the longer tag)
 // until enough text has arrived to know it isn't the start of a tag.
 // Usage: const s = createThinkSplitter(); const {think, answer} = s.feed(tok);
-// … at stream end: const {think, answer} = s.flush();
+// … at stream end: const {think, answer, notThink} = s.flush();
+//
+// A tag the answer only mentions is text: see inCodeOrQuotes, and one in the
+// middle of a sentence ("the <think> tag") that never closes. The second is
+// only known at the end, so flush() then returns that text as answer and, in
+// notThink, how many characters feed() had already handed out as reasoning.
 export function createThinkSplitter() {
   let buf = "";
   let inThink = false;
+  let seen = "";         // the answer so far
+  let midLine = false;   // did the open tag follow words and a space?
+  let since = "";        // the reasoning since the open tag
 
   function scan() {
     let think = "";
@@ -116,20 +122,26 @@ export function createThinkSplitter() {
     for (;;) {
       if (!inThink) {
         const open = buf.indexOf("<think>");
-        if (open === -1) {
-          const safe = Math.max(0, buf.length - "<think>".length + 1);
-          answer += buf.slice(0, safe);
-          buf = buf.slice(safe);
-          break;
-        }
-        answer += buf.slice(0, open);
-        buf = buf.slice(open + "<think>".length);
+        const mention = open !== -1 && inCodeOrQuotes(seen + buf.slice(0, open));
+        // Nothing yet: hold back only an ending that may become the tag.
+        const lt = buf.lastIndexOf("<");
+        const end = mention ? open + "<think>".length
+          : open !== -1 ? open : lt !== -1 && "<think>".startsWith(buf.slice(lt)) ? lt : buf.length;
+        answer += buf.slice(0, end);
+        seen += buf.slice(0, end);
+        buf = buf.slice(end);
+        if (mention) continue;
+        if (open === -1) break;
+        buf = buf.slice("<think>".length);
         inThink = true;
+        since = "";
+        midLine = /\S[ \t]+$/.test(seen.slice(seen.lastIndexOf("\n") + 1));
       } else {
         const close = buf.indexOf("</think>");
         if (close === -1) {
           const safe = Math.max(0, buf.length - "</think>".length + 1);
           think += buf.slice(0, safe);
+          since += buf.slice(0, safe);
           buf = buf.slice(safe);
           break;
         }
@@ -149,7 +161,9 @@ export function createThinkSplitter() {
     // Call once after the stream ends to release any text held back for
     // tag-boundary safety (or an unclosed trailing <think> block).
     flush() {
-      const out = inThink ? { think: buf, answer: "" } : { think: "", answer: buf };
+      const out = !inThink ? { think: "", answer: buf }
+        : midLine ? { think: "", answer: "<think>" + since + buf, notThink: since.length }
+        : { think: buf, answer: "" };
       buf = "";
       return out;
     },

@@ -151,6 +151,8 @@ function checkSplit(label, chunks, expected) {
     answer += r.answer;
   }
   const r = s.flush();
+  // A mention that never closed comes back whole in the answer.
+  if (r.notThink) think = think.slice(0, -r.notThink);
   think += r.think;
   answer += r.answer;
   const got = { think, answer };
@@ -200,6 +202,30 @@ checkBool("extractThink treats an unclosed trailing block as reasoning, not a le
 
 checkBool("stripThink drops an unclosed trailing block instead of leaking the tag",
   stripThink("intro<think>cut off mid-thought") === "intro");
+
+// An answer that only talks about the tag was cut at it, on screen and in the
+// history: everything after "the `<think>` tag" was taken for reasoning.
+const FENCE = "```";
+for (const [label, text] of [
+  ["inline code", "Models wrap reasoning in `<think>` and `</think>`. Strip both.\nDone."],
+  ["a code block", `Example:\n${FENCE}xml\n<think>plan</think>\n${FENCE}\nThat is all.`],
+  ["quotes", "The regex looks for \"<think>\" first, then stops."],
+  ["a sentence, never closed", "The <think> tag opens the reasoning.\n\nSecond paragraph."],
+]) {
+  checkSplit(`a tag mentioned in ${label} is part of the answer`, [text], { think: "", answer: text });
+  checkBool(`… and in the stored text (${label})`, stripThink(text) === text && extractThink(text).think === "", stripThink(text));
+}
+{
+  // The same, one character at a time, the way it streams.
+  const text = "Use `<think>` like this.\n<think>real</think>\nEnd: see <think> above.";
+  const s = createThinkSplitter();
+  let answer = "";
+  for (const ch of text) answer += s.feed(ch).answer;
+  answer += s.flush().answer;
+  checkBool("streamed in single characters: only the real block goes", answer === "Use `<think>` like this.\n\nEnd: see <think> above.", answer);
+}
+checkSplit("reasoning cut off at the start of the reply or of a line stays reasoning",
+  ["Hello.\n<think>never closes"], { think: "never closes", answer: "Hello.\n" });
 
 console.log(`\n  ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

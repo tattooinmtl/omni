@@ -2,7 +2,8 @@
 // api: "anthropic" — Anthropic itself, and hosts that speak the same wire
 // (Atria's /v1/messages, LiteLLM proxies, …).
 //
-// A leaf: no imports. provider.mjs does the HTTP (with its timeout, token-cap
+// A leaf (it imports only toolcalls.mjs, which imports nothing).
+// provider.mjs does the HTTP (with its timeout, token-cap
 // retry and error handling) and calls these to translate:
 //   buildAnthropicBody   Omni's OpenAI-shaped messages and tools → a Messages request
 //   readAnthropicStream  the SSE reply → { message, finishReason, usage }, the
@@ -18,9 +19,9 @@
 //   - thinking deltas in the reply stream as <think>…</think>, like other
 //     providers' reasoning
 
-export const ANTHROPIC_VERSION = "2023-06-01";
+import { stripThink } from "./toolcalls.mjs";
 
-const stripThinkText = (s) => String(s || "").replace(/<think>[\s\S]*?<\/think>\s*/g, "").replace(/<think>[\s\S]*$/, "");
+export const ANTHROPIC_VERSION = "2023-06-01";
 
 function textOf(content) {
   if (typeof content === "string") return content;
@@ -69,7 +70,7 @@ export function toAnthropicMessages(messages = []) {
     }
     if (m.role === "assistant") {
       const blocks = [];
-      const text = stripThinkText(textOf(m.content)).trim();
+      const text = stripThink(textOf(m.content)).trim();
       if (text) blocks.push({ type: "text", text });
       for (const c of m.tool_calls || []) {
         blocks.push({ type: "tool_use", id: c.id, name: c.function?.name || "", input: parseInput(c.function?.arguments) });

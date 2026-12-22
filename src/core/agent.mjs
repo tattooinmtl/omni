@@ -190,7 +190,12 @@ function createTurnStreamRouter(showThinking) {
     // Call once after the stream settles (success or error) to release any
     // buffered tail and report what actually happened this attempt.
     finish() {
-      const { think, answer } = splitter.flush();
+      const { think, answer, notThink } = splitter.flush();
+      if (notThink) {
+        // It was the answer all along: a sentence that mentions the tag.
+        fullThink = fullThink.slice(0, -notThink);
+        if (!fullThink) thinkReported = true;
+      }
       routeThink(think);
       routeAnswer(answer);
       if (thinkStarted && !thinkReported) { stopStatus(); reportThinkEnd(); }

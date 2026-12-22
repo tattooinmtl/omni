@@ -24,7 +24,7 @@ import crypto from "node:crypto";
 import { runTurn } from "../core/agent.mjs";
 import { Session, resolveModel, turnMaxIterations } from "../core/config.mjs";
 import { registerHook, clearHooks } from "../core/hooks.mjs";
-import { stripThink } from "../core/toolcalls.mjs";
+import { stripThink, createThinkSplitter } from "../core/toolcalls.mjs";
 
 const MAX_BODY = 5 * 1024 * 1024;
 
@@ -61,34 +61,10 @@ export function clientMessages(list = []) {
 
 // Streams words, leaving out <think>…</think>.
 export function thinkFilter(write) {
-  let inThink = false;
-  let buf = "";
-  const feed = (token) => {
-    buf += token;
-    for (;;) {
-      if (inThink) {
-        const end = buf.indexOf("</think>");
-        if (end === -1) { buf = buf.slice(-8); return; }
-        buf = buf.slice(end + 8);
-        inThink = false;
-      } else {
-        const start = buf.indexOf("<think>");
-        if (start === -1) {
-          // Keep a possible partial "<think" at the end for the next token.
-          const keep = buf.lastIndexOf("<");
-          const safe = keep !== -1 && "<think>".startsWith(buf.slice(keep)) ? keep : buf.length;
-          if (safe) write(buf.slice(0, safe));
-          buf = buf.slice(safe);
-          return;
-        }
-        if (start) write(buf.slice(0, start));
-        buf = buf.slice(start + 7);
-        inThink = true;
-      }
-    }
-  };
+  const splitter = createThinkSplitter();
+  const feed = (token) => { const { answer } = splitter.feed(token); if (answer) write(answer); };
   // The end of the reply: what was held back in case it started <think>.
-  feed.flush = () => { if (!inThink && buf) write(buf); buf = ""; };
+  feed.flush = () => { const { answer } = splitter.flush(); if (answer) write(answer); };
   return feed;
 }
 
