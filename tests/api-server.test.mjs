@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -172,6 +173,30 @@ await ok("the think filter drops think blocks split across tokens", () => {
   g(" <");
   g.flush();
   assert.equal(out2.join(""), "a <3 <", "flush sends what was held back at the end");
+});
+
+await ok("an address it can't read, or a token with odd characters, is refused without ending the server", async () => {
+  const raw = (head) => new Promise((resolve, reject) => {
+    const s = net.connect(server.address().port, "127.0.0.1", () => s.write(head + "\r\nHost: x\r\nConnection: close\r\n\r\n", "latin1"));
+    let got = "";
+    s.on("data", (d) => { got += d; }); s.on("end", () => resolve(got)); s.on("error", reject);
+  });
+  assert.match(await raw("GET // HTTP/1.1"), /^HTTP\/1\.1 400/);
+  assert.match(await raw(`GET /v1/models HTTP/1.1\r\nAuthorization: Bearer ${"\xe9".repeat(token.length)}`), /^HTTP\/1\.1 401/);
+  assert.equal((await fetch(`${base}/v1/models`, { headers: auth })).status, 200, "still serving");
+});
+
+await ok("a prompt whose accents are split between two network chunks arrives whole", async () => {
+  const body = Buffer.from(JSON.stringify({ messages: [{ role: "user", content: "d\u00e9j\u00e0 vu \u65e5\u672c" }] }));
+  const cut = body.indexOf(0xc3) + 1; // between the two bytes of the first é
+  bodies = [];
+  await new Promise((resolve, reject) => {
+    const r = http.request(`${base}/v1/chat/completions`, { method: "POST", headers: { ...auth, "content-type": "application/json", "content-length": body.length } }, (res) => { res.resume(); res.on("end", resolve); });
+    r.on("error", reject);
+    r.write(body.subarray(0, cut));
+    setTimeout(() => r.end(body.subarray(cut)), 80);
+  });
+  assert.match(JSON.stringify(bodies[0].messages), /d\u00e9j\u00e0 vu \u65e5\u672c/);
 });
 
 server.close();
