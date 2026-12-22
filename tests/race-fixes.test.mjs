@@ -164,7 +164,7 @@ await ok("#18 fileLockKey returns the same key for two same-path edit_file calls
   const a = fileLockKey("edit_file", { path: "src/foo.txt", old_string: "x", new_string: "y" });
   const b = fileLockKey("edit_file", { path: "src/foo.txt", old_string: "p", new_string: "q" });
   assert.equal(a, b, `expected same lock key, got '${a}' vs '${b}'`);
-  assert.equal(a, "src/foo.txt");
+  assert.equal(a, fileLockKey("edit_file", { path: "./src/foo.txt" }), "another spelling of the path is the same file");
 });
 
 await ok("#18 fileLockKey returns DIFFERENT keys for edit_file on different paths (so they parallelize)", async () => {

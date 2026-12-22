@@ -46,7 +46,7 @@ entries were rebuilt from git history).
   - Asking for a video with sound from a model that has none says so before you pay.
 - **Docs, skills and scripts:** the README's news and skill count, `xkiro` as default in the example settings and `.env.example`, dead links and files that don't ship in 4 skills, `eval_intent_model.py` measures the model that ships, and 10 unused imports removed.
 - One item was not an error: OC1. Omni already starts the real `opencode.exe`.
-- Tests: new `audit-low-commands`, `audit-low-extensions` and `audit-low-scripts`, and additions to other suites. Nearly all were run on the old code too and fail there. Not proven that way: the search usage message, SVG in the code index and the last output of a program, whose tests also pass on the old code, and the o3-mini vision flag and skill order, which have no test of their own.
+- Tests: new `audit-low-commands`, `audit-low-extensions` and `audit-low-scripts`, and additions to other suites. Nearly all were run on the old code too and fail there. Not proven that way: SVG in the code index and the last output of a program, whose tests also pass on the old code, and the o3-mini vision flag and skill order, which have no test of their own.
 - Still open:
   - Linux, macOS and Termux: the 10 items at the end of the plan.
   - A one-line paste can't be told from typing, so it counts as typed.
