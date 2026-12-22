@@ -913,7 +913,9 @@ function migrateMiniMax(settings) {
 }
 
 function mergeProviders(savedProviders = {}) {
-  const merged = { ...DEFAULT_SETTINGS.providers };
+  // A copy: loadSettings puts environment keys into these objects, and writing
+  // them into the shared defaults made the next load take them for saved keys.
+  const merged = structuredClone(DEFAULT_SETTINGS.providers);
   for (const [name, provider] of Object.entries(savedProviders || {})) {
     merged[name] = { ...(merged[name] || {}), ...(provider || {}) };
   }
@@ -973,7 +975,7 @@ export async function loadSettings() {
     // even when an existing settings.json pre-dates them.
     // User values win on collision (saved spreads after defaults).
     const settings = {
-      ...DEFAULT_SETTINGS,
+      ...structuredClone(DEFAULT_SETTINGS),
       ...saved,
       providers:   mergeProviders(saved.providers),
       models:      { ...DEFAULT_SETTINGS.models, ...(saved.models || {}) },
@@ -994,7 +996,7 @@ export async function loadSettings() {
     //
     // Now: say so loudly, keep a copy of whatever was there, and mark the
     // settings so saveSettings refuses to overwrite the original.
-    const settings = { ...DEFAULT_SETTINGS };
+    const settings = structuredClone(DEFAULT_SETTINGS);
     const missing = e?.code === "ENOENT";
     if (!missing) {
       let backup = null;

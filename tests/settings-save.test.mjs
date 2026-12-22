@@ -45,5 +45,30 @@ await ok("a failed save doesn't block the ones after it", async () => {
   assert.equal(JSON.parse(fs.readFileSync(SETTINGS_PATH, "utf8")).saveMarker, 4);
 });
 
+// The second load of a process used to see the environment's key as if it were
+// on disk: the first load had put it into the shared DEFAULT_SETTINGS object,
+// so the next save wrote it to settings.json in plain text.
+await ok("load, load, save never writes a key that only the environment holds", async () => {
+  const providerKey = "fakeprovider0000env0000only0001", accountKey = "fakeaccount0000env0000only0002";
+  // Only the marker on disk: every provider comes from the defaults.
+  fs.writeFileSync(SETTINGS_PATH, JSON.stringify({ saveMarker: 1 }));
+  process.env.OMNI_OPENAI_KEY = providerKey;
+  process.env.OMNI_NVIDIA1_KEY = accountKey;
+  try {
+    const first = await loadSettings();
+    assert.equal(first.providers.openai.apiKey, providerKey, "the environment key is in use");
+    assert.equal(first.providers.nvidia.accounts.nvidia1, accountKey, "the account key is in use");
+    await saveSettings(await loadSettings());
+    const raw = fs.readFileSync(SETTINGS_PATH, "utf8");
+    assert.ok(!raw.includes(providerKey), "provider key written to settings.json");
+    assert.ok(!raw.includes(accountKey), "account key written to settings.json");
+  } finally {
+    delete process.env.OMNI_OPENAI_KEY;
+    delete process.env.OMNI_NVIDIA1_KEY;
+  }
+  const after = await loadSettings();
+  assert.equal(after.providers.openai.apiKey, "", "a removed key must not stay in the defaults");
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
