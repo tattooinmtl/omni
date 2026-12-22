@@ -28,6 +28,7 @@ process.chdir(work);
 const seen = [];
 let mode = "ok";
 let polls = 0;
+let badFile = null;
 const srv = http.createServer((req, res) => {
   let raw = "";
   req.on("data", (d) => { raw += d; });
@@ -36,6 +37,7 @@ const srv = http.createServer((req, res) => {
     seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
     const json = (o, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
     const base = `http://127.0.0.1:${srv.address().port}`;
+    if (badFile?.test(req.url)) { res.writeHead(500); res.end(); return; }
     if (req.url.startsWith("/files/")) { res.writeHead(200); res.end(Buffer.from(req.url.endsWith(".mp4") ? "MP4DATA" : "JPEGDATA")); return; }
     if (mode === "broke") return json({ base_resp: { status_code: 1008, status_msg: "insufficient balance" } }, 402);
     if (req.url === "/v1/images/generations" || req.url === "/v1/images/edits") {
@@ -171,6 +173,33 @@ await ok("a video not ready in time stays recorded; video_status finishes it wit
   assert.equal(seen.filter((x) => x.url === "/v2/video_generation").length, 1, "one submit only");
   assert.match(await t.video_status({}, {}), /vid-1\s+MiniMax-H3\s+done/);
   assert.match(await t.video_status({ task_id: "nope" }, {}), /no recorded task nope/);
+});
+
+await ok("what was paid for is not lost when a download fails: saved ones stay, links are given", async () => {
+  badFile = /img1\.png|clip\.mp4/;
+  try {
+    const out = await t.image_generate({ prompt: "three parts", n: 3, path: "partial/" }, asker("y").ctx);
+    assert.match(out, /Made 2 image\(s\)/);
+    assert.ok(fs.existsSync(path.join(work, "partial", "three-parts-1.png")) && fs.existsSync(path.join(work, "partial", "three-parts-3.png")));
+    assert.match(out, /could not be downloaded[^\n]*\n[^\n]*http:\/\/127\.0\.0\.1:\d+\/files\/img1\.png/);
+    polls = 5;
+    const v = await t.video_generate({ prompt: "lost clip", path: "clips/lost.mp4" }, asker("y").ctx);
+    assert.match(v, /finished[^\n]*could not be downloaded/);
+    assert.match(v, /files\/clip\.mp4/);
+    badFile = null;
+    assert.match(await t.video_status({ task_id: "vid-1" }, {}), /Video ready/);
+  } finally { badFile = null; }
+});
+
+await ok("a damaged task record is kept aside, not written over", async () => {
+  const file = path.join(M.MEDIA_DIR, "tasks.json");
+  const broken = '{ "tasks": [ {"task_id": "paid-77", ';
+  fs.writeFileSync(file, broken);
+  M.saveTask({ task_id: "new-1", state: "pending" });
+  assert.deepEqual(M.loadTasks().map((x) => x.task_id), ["new-1"]);
+  const kept = fs.readdirSync(M.MEDIA_DIR).filter((f) => f.startsWith("tasks.json.damaged-"));
+  assert.equal(kept.length, 1);
+  assert.equal(fs.readFileSync(path.join(M.MEDIA_DIR, kept[0]), "utf8"), broken);
 });
 
 await ok("Hailuo 2.3 uses the v1 flow: task, file id, retrieve, download", async () => {

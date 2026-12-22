@@ -258,7 +258,17 @@ export function loadTasks() {
   try { return JSON.parse(fs.readFileSync(TASKS, "utf8")).tasks || []; } catch { return []; }
 }
 
+// A record that is there but can't be read holds the ids of paid videos: keep
+// it beside the new one rather than write over it.
+function keepDamagedTasks() {
+  let raw;
+  try { raw = fs.readFileSync(TASKS, "utf8"); } catch (e) { if (e.code === "ENOENT") return; throw e; }
+  try { if (Array.isArray(JSON.parse(raw)?.tasks)) return; } catch { /* damaged */ }
+  if (raw.trim()) fs.renameSync(TASKS, `${TASKS}.damaged-${stamp()}`);
+}
+
 export function saveTask(task) {
+  keepDamagedTasks();
   const tasks = loadTasks().filter((t) => t.task_id !== task.task_id);
   tasks.push(task);
   fs.mkdirSync(MEDIA_DIR, { recursive: true });

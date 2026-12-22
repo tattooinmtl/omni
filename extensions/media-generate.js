@@ -106,17 +106,24 @@ async function imageGenerate(args = {}, ctx = {}) {
   } catch (e) {
     return `image_generate error (${model.id}): ${explainError(e, account)}`;
   }
-  const saved = [];
+  // Paid for already: one that can't be fetched must not lose the others,
+  // and its link still works for a while.
+  const saved = [], lost = [];
   for (const [i, it] of items.entries()) {
-    const file = outFile(args.path, prompt, it.ext || "jpg", i, items.length);
-    if (it.b64) atomicWriteFileSync(file, Buffer.from(it.b64, "base64"));
-    else await download(it.url, file, { signal: ctx.signal });
-    saved.push(file);
+    try {
+      const file = outFile(args.path, prompt, it.ext || "jpg", i, items.length);
+      if (it.b64) atomicWriteFileSync(file, Buffer.from(it.b64, "base64"));
+      else await download(it.url, file, { signal: ctx.signal });
+      saved.push(file);
+    } catch (e) {
+      lost.push(`  ${it.url || `image ${i + 1}`} (${e.message})`);
+    }
   }
   return [
-    `Made ${saved.length} image(s) with ${model.id} (${account.name}, about ${money(model.cost({ area }) * saved.length)}):`,
+    `Made ${saved.length} image(s) with ${model.id} (${account.name}, about ${money(model.cost({ area }) * items.length)}):`,
     ...saved.map((f) => `  ${f}`),
-    saved.length < n ? `${n - saved.length} of the ${n} asked for did not come back (the provider filtered or failed them).` : "",
+    ...(lost.length ? [`${lost.length} more made and paid for, but could not be downloaded or saved. Don't generate again: give the user the link(s), which expire:`, ...lost] : []),
+    items.length < n ? `${n - items.length} of the ${n} asked for did not come back (the provider filtered or failed them).` : "",
     "Give the user these files as they are; don't open them to check or redo them unless the user asks.",
   ].filter(Boolean).join("\n");
 }
@@ -134,7 +141,8 @@ async function waitForVideo(task, account, { minutes, signal }) {
     if (q.state === "done") {
       if (!q.url) return { state: "failed", error: "the provider says it finished but gave no download link" };
       const file = task.file || outFile(task.path, task.prompt, "mp4", 0, 1);
-      await download(q.url, file, { signal });
+      try { await download(q.url, file, { signal }); }
+      catch (e) { saveTask(task); return { state: "undelivered", url: q.url, error: e.message }; }
       task.file = file;
       task.state = "done";
       saveTask(task);
@@ -149,6 +157,10 @@ async function waitForVideo(task, account, { minutes, signal }) {
 
 function videoReport(task, r) {
   if (r.state === "done") return `Video ready (${task.model}, ${task.resolution}, ${task.duration} s): ${r.file}\nGive the user this file as it is.`;
+  if (r.state === "undelivered") {
+    return `The video is finished (${task.model}, task ${task.task_id}) but could not be downloaded: ${r.error}. Its link, which expires: ${r.url}\n` +
+      `It is paid for: try again with video_status({task_id:"${task.task_id}"}); don't submit it again.`;
+  }
   if (r.state === "failed") return `The video failed at the provider (${task.model}, task ${task.task_id}): ${r.error}. Nothing more was submitted.`;
   return `The video is still being made (${task.model}, task ${task.task_id}, status ${task.status || "queued"}${r.error ? `; last check: ${r.error}` : ""}). ` +
     `It is paid for and recorded: check it with video_status({task_id:"${task.task_id}"}); don't submit it again.`;
