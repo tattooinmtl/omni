@@ -1464,22 +1464,23 @@ function knownKeyValues() {
 // Redact a tool result before the model sees it. A key the agent read from
 // .env or settings.json, or one a web page printed, never reaches the model,
 // so a prompt injection can't talk it into sending the key anywhere.
-export function redactForModel(text) {
+export function redactForModel(text, keys = knownKeyValues()) {
   if (typeof text !== "string" || !text) return text;
   let out = redactSecrets(text);
-  for (const key of knownKeyValues()) if (out.includes(key)) out = out.split(key).join("[redacted]");
+  for (const key of keys) if (out.includes(key)) out = out.split(key).join("[redacted]");
   return out;
 }
 
 // Walk a JSON-shaped value and redact string leaves only, so structure
-// (message roles, tool-call shapes, etc.) is never disturbed.
-function deepRedact(value, depth = 0) {
+// (message roles, tool-call shapes, etc.) is never disturbed. The configured
+// keys are looked up once per record, not once per string.
+function deepRedact(value, depth = 0, keys = knownKeyValues()) {
   if (depth > 8) return value;
-  if (typeof value === "string") return redactSecrets(value);
-  if (Array.isArray(value)) return value.map((v) => deepRedact(v, depth + 1));
+  if (typeof value === "string") return redactForModel(value, keys);
+  if (Array.isArray(value)) return value.map((v) => deepRedact(v, depth + 1, keys));
   if (value && typeof value === "object") {
     const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = deepRedact(v, depth + 1);
+    for (const [k, v] of Object.entries(value)) out[k] = deepRedact(v, depth + 1, keys);
     return out;
   }
   return value;

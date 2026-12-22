@@ -141,6 +141,18 @@ await ok("the nvidia-glm-5.2 model name is still NOT mistaken for an nvapi- key"
   assert.ok(got.includes("nvidia-glm-5.2"), `model name was over-redacted:\n${got}`);
 });
 
+// ---- a configured key no pattern knows (C4) ----
+
+await ok("a configured key that no pattern matches never reaches the log", async () => {
+  const odd = "plainkeywithnoknownprefix-forthislog";
+  process.env.OMNI_FAKEPROVIDER_KEY = odd;
+  try {
+    const got = await appendAndRead(`here is my key ${odd} thanks`);
+    assert.ok(!got.includes(odd), `the key is in the session log:\n${got}`);
+    assert.ok(got.includes("here is my key") && got.includes("thanks"), `the rest of the message is gone:\n${got}`);
+  } finally { delete process.env.OMNI_FAKEPROVIDER_KEY; }
+});
+
 fs.rmSync(tmpHome, { recursive: true, force: true });
 
 console.log(`\n${pass} passed, ${fail} failed`);
