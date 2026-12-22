@@ -21,7 +21,7 @@ async function test(label, fn) {
 
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([a-zA-Z]:)/, "$1"));
 const u = (p) => pathToFileURL(path.join(here, "..", "src", p)).href;
-const { chatStream, buildChatBody } = await import(u("core/provider.mjs"));
+const { chatStream, buildChatBody, probeModel } = await import(u("core/provider.mjs"));
 const { extractThink } = await import(u("core/toolcalls.mjs"));
 
 // Serve `deltas` as an SSE body from a stubbed fetch.
@@ -269,6 +269,62 @@ await test("a MiniMax reply without reasoning is sent as it is, never refused", 
   assert.equal(body.messages[1].reasoning_content, undefined);
   assert.equal(body.messages[2].reasoning_content, undefined, "blank reasoning is dropped, not sent");
   assert.equal(body.messages[2].content, "x");
+});
+
+const piece = (args, extra = {}, name) => ({ ...extra, function: { ...(name ? { name } : {}), arguments: args } });
+const callsOf = async (...chunks) => (await stream([...chunks.map((tool_calls) => ({ delta: { tool_calls } })), { finish: "tool_calls" }])).message.tool_calls;
+
+await test("tool calls with no id get one each, so their results are sent back", async () => {
+  const calls = await callsOf([piece("{\"a\":1}", { index: 0 }, "x"), piece("{\"b\":2}", { index: 1, id: "" }, "y")]);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].id && calls[1].id && calls[0].id !== calls[1].id, JSON.stringify(calls));
+  const body = buildChatBody({
+    model: { id: "m", maxTokens: 64, provider: { baseUrl: "https://example.test/v1" } },
+    messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "", tool_calls: calls }, ...calls.map((c, i) => ({ role: "tool", tool_call_id: c.id, content: `r${i}` }))],
+  });
+  assert.deepEqual(body.messages.filter((m) => m.role === "tool").map((m) => m.content), ["r0", "r1"]);
+});
+
+await test("parallel tool calls streamed without an index stay apart", async () => {
+  // By id, the pieces after the first naming it or not.
+  let calls = await callsOf([piece("{\"a\"", { id: "c1" }, "x")], [piece(":1}")], [piece("{\"b\"", { id: "c2" }, "y")], [piece(":2}", { id: "c2" })]);
+  assert.deepEqual(calls.map((c) => [c.id, c.function.name, c.function.arguments]), [["c1", "x", "{\"a\":1}"], ["c2", "y", "{\"b\":2}"]]);
+  // No id either: whole calls, in one chunk or one after the other.
+  calls = await callsOf([piece("{}", {}, "x"), piece("{\"b\":2}", {}, "y")], [piece("{\"c\":3}", {}, "z")]);
+  assert.deepEqual(calls.map((c) => [c.function.name, c.function.arguments]), [["x", "{}"], ["y", "{\"b\":2}"], ["z", "{\"c\":3}"]]);
+});
+
+await test("OpenAI's reasoning models get max_completion_tokens and no temperature; others are unchanged", async () => {
+  const body = (id, baseUrl) => buildChatBody({ model: { id, maxTokens: 900, provider: { baseUrl } }, messages: [{ role: "user", content: "hi" }] });
+  for (const id of ["o4-mini", "o3", "gpt-5-mini"]) {
+    const b = body(id, "https://api.openai.com/v1");
+    assert.equal(b.max_completion_tokens, 900, id);
+    assert.equal("max_tokens" in b || "temperature" in b, false, id);
+  }
+  for (const [id, url] of [["gpt-4o", "https://api.openai.com/v1"], ["gpt-5-chat-latest", "https://api.openai.com/v1"], ["openai/o4-mini", "https://openrouter.ai/api/v1"], ["o4-mini", "http://127.0.0.1:1/v1"]]) {
+    const b = body(id, url);
+    assert.equal(b.max_tokens, 900, id);
+    assert.equal(b.temperature, 0.2, id);
+    assert.equal("max_completion_tokens" in b, false, id);
+  }
+});
+
+await test("a refused max_completion_tokens is lowered to the cap the provider names; the health probe uses it too", async () => {
+  const model = { key: "openai/o4-mini", id: "o4-mini", maxTokens: 900000, provider: { baseUrl: "https://api.openai.com/v1", apiKey: "k" } };
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const b = JSON.parse(init.body); sent.push(b);
+    if (b.max_completion_tokens > 100000) return new Response(JSON.stringify({ error: { message: "max_completion_tokens is too large: 900000. This model supports at most 100000 completion tokens" } }), { status: 400 });
+    return new Response("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n", { status: 200 });
+  };
+  try {
+    const out = await chatStream({ model, messages: [{ role: "user", content: "hi" }] });
+    assert.equal(out.message.content, "ok");
+    assert.equal(sent[1].max_completion_tokens, 100000);
+    await probeModel(model);
+    assert.ok(sent[2].max_completion_tokens > 0 && !("max_tokens" in sent[2]) && !("temperature" in sent[2]), JSON.stringify(sent[2]));
+  } finally { globalThis.fetch = realFetch; }
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

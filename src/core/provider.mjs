@@ -8,6 +8,7 @@
 //
 // Sends stream:true, parses the SSE response, calls onToken for each text delta,
 // and returns { message, finishReason, usage } once the stream ends.
+import crypto from "node:crypto";
 import { providerKeyEnvVar } from "./env-keys.mjs";
 import { applyRequestExtras, normalizeBaseUrl, isThinkingFixed, templateReasoningLevels, loadTemplateReasoningLevels } from "../local/request-extras.mjs";
 import { recordRateLimits, noteRefusal } from "./rate-limits.mjs";
@@ -283,6 +284,14 @@ export function hoistSystemMessages(messages = []) {
   return [{ role: "system", content: systemParts.join("\n\n") }, ...rest];
 }
 
+// OpenAI's reasoning models (o-series, gpt-5 on) refuse max_tokens and any
+// temperature but the default. Only on OpenAI's own endpoints: a router that
+// serves the same models translates the usual fields itself.
+function usesCompletionTokens(model) {
+  return /^https:\/\/(?:[\w.-]+\.)?(?:openai\.com|openai\.azure\.com)(?:[:/]|$)/i.test(model.provider?.baseUrl || "")
+    && /^(?:o\d|gpt-(?:[5-9]|\d\d))/i.test(model.id || "") && !/-chat/i.test(model.id);
+}
+
 export function buildChatBody({ model, messages, tools }) {
   const nativeTools = providerUsesNativeTools(model);
   const wire = hoistSystemMessages(messages);
@@ -292,8 +301,7 @@ export function buildChatBody({ model, messages, tools }) {
       nativeTools ? sanitizeForNativeTools(repairToolPairing(wire)) : flattenToolMessages(wire),
       model.provider,
     ), model.provider),
-    max_tokens: model.maxTokens,
-    temperature: 0.2,
+    ...(usesCompletionTokens(model) ? { max_completion_tokens: model.maxTokens } : { max_tokens: model.maxTokens, temperature: 0.2 }),
     stream: true,
     // Ask the provider to emit a final usage chunk (OpenAI spec). Without this,
     // streaming responses report no token usage, so /cost and the status bar
@@ -346,8 +354,9 @@ async function postWithTokenCap(url, model, body, { signal, onTokenCap, timeoutM
     const text = await res.text().catch(() => "");
     noteRefusal(model.provider, res.status, extractProviderMessage(text) || text);
     const cap = res.status === 400 && attempt === 0 ? maxTokensCapFrom(extractProviderMessage(text) || text) : null;
-    if (cap && body.max_tokens && cap < body.max_tokens) {
-      body.max_tokens = cap;
+    const field = body.max_completion_tokens ? "max_completion_tokens" : "max_tokens";
+    if (cap && body[field] && cap < body[field]) {
+      body[field] = cap;
       model.maxTokens = cap;
       try { onTokenCap?.(cap); } catch { /* saving is best effort */ }
       continue;
@@ -591,7 +600,7 @@ export async function probeModel(model, { signal, timeoutMs = 12000 } = {}) {
     ? { model: model.id, messages: [{ role: "user", content: ask }], max_tokens: 8 }
     : kind === "responses"
       ? { model: model.id, input: ask, max_output_tokens: 16, store: false }
-      : { model: model.id, messages: [{ role: "user", content: ask }], max_tokens: 8, temperature: 0, stream: false };
+      : { model: model.id, messages: [{ role: "user", content: ask }], ...(usesCompletionTokens(model) ? { max_completion_tokens: 64 } : { max_tokens: 8, temperature: 0 }), stream: false };
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -726,6 +735,20 @@ async function consumeStream(res, onToken) {
   // echoes reasoning back needs (see applyReasoningEcho).
   let reasoning = "";
   const toolCallsMap = new Map(); // index -> { id, name, arguments }
+  let lastCall = null; // the call the previous piece belonged to
+  // Which call a piece belongs to. Its index says so; a server that sends none
+  // is read by id, then by a new name once the call before it is complete.
+  const callKey = (tc, fresh) => {
+    if (Number.isInteger(tc.index)) return tc.index;
+    if (tc.id) {
+      for (const [k, e] of toolCallsMap) if (e.id === tc.id) return k;
+      return `id:${tc.id}`;
+    }
+    const last = toolCallsMap.get(lastCall);
+    if (!last) return 0;
+    const whole = () => { try { JSON.parse(last.function.arguments); return true; } catch { return false; } };
+    return tc.function?.name && last.function.name && (!fresh || whole()) ? `n:${toolCallsMap.size}` : lastCall;
+  };
   // OpenRouter's reasoning_details, merged by index: a streamed entry arrives
   // in pieces (text deltas, then its signature), and two entries must not be
   // run together.
@@ -790,8 +813,9 @@ async function consumeStream(res, onToken) {
       // Tool call deltas — accumulate by index
       if (delta && delta.tool_calls) {
         closeReasoning();
-        for (const tc of delta.tool_calls) {
-          const idx = tc.index ?? 0;
+        for (const [n, tc] of delta.tool_calls.entries()) {
+          const idx = callKey(tc, n === 0);
+          lastCall = idx;
           if (!toolCallsMap.has(idx)) {
             toolCallsMap.set(idx, {
               id: tc.id || "",
@@ -831,6 +855,9 @@ async function consumeStream(res, onToken) {
   const message = { role: "assistant", content };
   if (toolCallsMap.size > 0) {
     message.tool_calls = [...toolCallsMap.values()];
+    // A result is matched to its call by id: a server that sent none would
+    // have the result dropped from the next request (repairToolPairing).
+    for (const call of message.tool_calls) if (!call.id) call.id = `call_${crypto.randomUUID().replace(/-/g, "")}`;
   }
   // The reasoning that produced this message, kept raw. Reflection's Beam
   // refuses a request whose earlier assistant messages lost their reasoning
