@@ -545,10 +545,17 @@ function globalBrainDef(env) {
 }
 
 function readOmniOneMcp(env) {
+  const j = readJson(omnioneMcpFile(env));
+  if (!j || typeof j !== "object") return { mcpServers: {} };
+  return j.mcpServers && typeof j.mcpServers === "object" ? j : { ...j, mcpServers: {} };
+}
+
+// The same, before changing it. A file that is there but can't be read holds
+// servers of the user's own: writing over it would lose them.
+function editOmniOneMcp(env) {
   const file = omnioneMcpFile(env);
-  const j = readJson(file);
-  if (j && typeof j === "object" && j.mcpServers && typeof j.mcpServers === "object") return j;
-  return { mcpServers: {} };
+  if (exists(file) && !readJson(file)) throw new Error(`${file} is not valid JSON, so nothing was changed: fix it (or remove it) and try again`);
+  return readOmniOneMcp(env);
 }
 
 function writeOmniOneMcp(env, cfg) {
@@ -608,13 +615,13 @@ function omnioneStdioLink(to, service, { label, match, def, need }) {
     async link(env) {
       if (!exists(omnioneExe(env))) throw new Error("install OmniOne first");
       need(env);
-      const cfg = readOmniOneMcp(env);
+      const cfg = editOmniOneMcp(env);
       cfg.mcpServers[service] = def(env);
       writeOmniOneMcp(env, cfg);
       return `OmniOne is linked to ${label} — restart OmniOne to load it`;
     },
     async unlink(env) {
-      const cfg = readOmniOneMcp(env);
+      const cfg = editOmniOneMcp(env);
       for (const [name, d] of Object.entries(cfg.mcpServers)) if (match(d)) delete cfg.mcpServers[name];
       writeOmniOneMcp(env, cfg);
       return `OmniOne is no longer linked to ${label}`;
