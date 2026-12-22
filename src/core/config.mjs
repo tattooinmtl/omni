@@ -1600,8 +1600,10 @@ export class Session {
       // wait, and a tool result must not land before its call.
       const file = this.file;
       const line = JSON.stringify(stamped) + "\n";
-      const write = (this._lastWrite || Promise.resolve()).then(() => fs.promises.appendFile(file, line));
-      this._lastWrite = write.catch(() => {}); // a failed write doesn't stop the next
+      const put = () => fs.promises.appendFile(file, line);
+      const write = this._lastWrite ? this._lastWrite.then(put) : put(); // nothing waiting: write at once
+      const settled = write.catch(() => {}).then(() => { if (this._lastWrite === settled) this._lastWrite = null; });
+      this._lastWrite = settled; // a failed write doesn't stop the next
       await write;
       // "session events -> L0 immutable conversation log" (NewPlanConversion.md)
       // — every captured record pulses the L0 node in the /neuralview map.
