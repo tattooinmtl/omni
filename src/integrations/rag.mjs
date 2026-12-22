@@ -142,28 +142,32 @@ function staleFileCount(idx) {
     seen.add(rel);
     let mtime = 0;
     try { mtime = fs.statSync(full).mtimeMs; } catch { continue; }
-    if (idx.files[rel] === undefined || Math.abs(idx.files[rel] - mtime) > 1) stale++;
+    const known = idx.files[rel] ?? idx.passed?.[rel];
+    if (known === undefined || Math.abs(known - mtime) > 1) stale++;
   }
-  for (const rel of Object.keys(idx.files)) if (!seen.has(rel)) stale++;
+  for (const rel of Object.keys({ ...idx.files, ...idx.passed })) if (!seen.has(rel)) stale++;
   return stale;
 }
 
 export function buildIndex() {
   const root = process.cwd();
   const files = {};
+  const passed = {}; // looked at and left out (too big, binary, over a limit): rel -> mtime
   const chunks = [];
   let fileCount = 0;
   let skipped = 0;
 
   for (const full of walkFiles(root)) {
-    if (fileCount >= MAX_FILES || chunks.length >= MAX_CHUNKS) { skipped++; continue; }
     let stat;
     try { stat = fs.statSync(full); } catch { continue; }
+    const rel = path.relative(root, full).replace(/\\/g, "/");
+    passed[rel] = stat.mtimeMs;
+    if (fileCount >= MAX_FILES || chunks.length >= MAX_CHUNKS) { skipped++; continue; }
     if (stat.size > MAX_FILE_BYTES) { skipped++; continue; }
     let content;
     try { content = fs.readFileSync(full, "utf8"); } catch { continue; }
     if (content.includes("\u0000")) continue; // binary masquerading as text
-    const rel = path.relative(root, full).replace(/\\/g, "/");
+    delete passed[rel];
     files[rel] = stat.mtimeMs;
     fileCount++;
     chunks.push(...chunkFile(rel, content));
@@ -190,6 +194,7 @@ export function buildIndex() {
     root,
     builtAt: new Date().toISOString(),
     files,
+    passed,
     chunks,
     postings,
     lens,
