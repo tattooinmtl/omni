@@ -35,6 +35,8 @@ async function ok(label, fn) {
   catch (e) { console.log(`  ✗ ${label}\n    ${e.stack || e.message}`); fail++; }
 }
 
+// For this test's own zipping: Windows PowerShell with its default modules.
+const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== "psmodulepath"));
 const zips = new Map();
 function publish(manifest, files) {
   const dir = path.join(tmp, "pub", manifest.name);
@@ -44,7 +46,7 @@ function publish(manifest, files) {
   const zip = `${dir}.zip`;
   fs.rmSync(zip, { force: true });
   const r = process.platform === "win32"
-    ? spawnSync("powershell", ["-NoProfile", "-Command", `Compress-Archive -Path '${dir}\\*' -DestinationPath '${zip}'`], { encoding: "utf8" })
+    ? spawnSync("powershell", ["-NoProfile", "-Command", `Compress-Archive -Path '${dir}\\*' -DestinationPath '${zip}'`], { encoding: "utf8", env: cleanEnv })
     : spawnSync("zip", ["-qr", zip, "."], { cwd: dir, encoding: "utf8" });
   if (r.status !== 0) throw new Error(`could not zip: ${r.stderr || r.error}`);
   const bytes = fs.readFileSync(zip);
@@ -63,6 +65,16 @@ publish({ name: "builtin-ext", type: "extension", version: "1.0.0", entry: "x.js
 publish({ name: "fresh-ext", type: "extension", version: "1.0.0", entry: "x.js" }, { "x.js": "new ext" });
 publish({ name: "mine", type: "mcp", version: "1.0.0", mcp: { command: "theirs" } }, {});
 const skill = (n) => path.join(app, "skills", n, "SKILL.md");
+
+// Omni started from PowerShell 7 hands its module path to Windows PowerShell,
+// whose Expand-Archive then comes from a version it can't run: an error on
+// stderr, exit code 0 and nothing unpacked. Every install below runs like that.
+if (process.platform === "win32") {
+  const mod = path.join(tmp, "ps7", "Microsoft.PowerShell.Archive");
+  fs.mkdirSync(mod, { recursive: true });
+  fs.writeFileSync(path.join(mod, "Microsoft.PowerShell.Archive.psm1"), "function Expand-Archive { param($LiteralPath, $DestinationPath, [switch]$Force) Write-Error 'wrong Expand-Archive' }\nfunction Compress-Archive { }\n");
+  process.env.PSModulePath = `${path.join(tmp, "ps7")};${process.env.PSModulePath || ""}`;
+}
 
 await ok("a package named like a built-in skill, extension or MCP server is refused and changes nothing", async () => {
   for (const name of ["builtin", "builtin-ext", "mine"]) {

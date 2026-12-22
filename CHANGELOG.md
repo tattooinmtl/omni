@@ -21,6 +21,7 @@ entries were rebuilt from git history).
   - The Windows installer's `-Force` dropped local commits. They stay on an `omni-backup-<date>` branch. `-NoUpdate` also works in zip mode.
   - Session records could land out of order, a second compaction lost the first request, and `/rewind` failed in very large folders.
   - A package can no longer take a built-in skill's name, whose removal then deleted the built-in.
+  - With Omni started from PowerShell 7, no package could be installed ("omni-pkg.json not found"): the unzip did nothing and reported success. It works from any terminal.
 - **Nothing hidden before you approve.**
   - The permission question cut the command at 80 characters. It shows the whole command, in the terminal, in one-shot runs and in ACP editors.
   - The browser checked only the first address for private networks. Every page load is checked, redirects, clicks and popups included.
@@ -52,6 +53,7 @@ entries were rebuilt from git history).
   - The low errors of the plan, and everything for Linux, macOS and Termux: `install.sh -Force` still drops local commits, and the browser starts there without a sandbox.
   - The installer's `-Force` still drops edits that were never committed.
   - The browser check covers page loads, not images or background requests. It doesn't apply to the user's own connected browser, and pages inside frames from another site were not tested.
+  - The runtime pack's fallback unzip, used only when Windows' own `tar` fails, has the same PowerShell 7 problem. Omni's other PowerShell calls were not tested from PowerShell 7.
   - `copy_file` still replaces a file silently, and `write_file` on a non-UTF-8 file rewrites it as UTF-8.
   - An MCP server that answers a lost session with something other than 404 is not initialized again.
   - Language server: references and definitions can still use old text of other open files.

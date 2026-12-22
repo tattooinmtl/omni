@@ -173,7 +173,11 @@ function extractZip(zip, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
   if (process.platform === "win32") {
     const cmd = `Expand-Archive -LiteralPath '${zip.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
-    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8", timeout: EXTRACT_TIMEOUT_MS, windowsHide: true });
+    // Not PowerShell 7's PSModulePath, inherited when Omni runs in pwsh: Windows
+    // PowerShell would load an Expand-Archive that fails with exit code 0.
+    const env = { ...process.env };
+    for (const k of Object.keys(env)) if (k.toLowerCase() === "psmodulepath") delete env[k];
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8", timeout: EXTRACT_TIMEOUT_MS, windowsHide: true, env });
     if (r.status !== 0) throw new Error(`unzip failed: ${r.stderr || r.error?.message || "Expand-Archive error"}`);
     return;
   }
