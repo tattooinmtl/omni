@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createReadStream } from "node:fs";
+import { isUtf8 } from "node:buffer";
 import { createInterface } from "node:readline";
 import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -223,6 +224,25 @@ function detectEol(text) {
   if (!crlf) return "\n";
   const bareLf = (s.match(/\n/g) || []).length - crlf;
   return crlf >= bareLf ? "\r\n" : "\n";
+}
+
+// A file's text for editing, and how to write the edited text back. Bytes that
+// aren't valid UTF-8 (a Windows-1252 file) would each be read as "\uFFFD" and
+// saved like that, so such a file is read one character per byte: whatever the
+// edit doesn't touch keeps its bytes.
+function readForEdit(file, name) {
+  const bytes = fs.readFileSync(file);
+  if (isUtf8(bytes)) return { bytes, text: bytes.toString("utf8"), encode: (t) => t, note: "" };
+  return {
+    bytes,
+    text: bytes.toString("latin1"),
+    encode: (t) => {
+      const odd = /[^\x00-\xff]/.exec(t);
+      if (odd) throw new Error(`${name} is not UTF-8 (one byte per character) and can't hold "${odd[0]}"; nothing was changed`);
+      return Buffer.from(t, "latin1");
+    },
+    note: " (the file is not UTF-8, so read_file shows its accented characters as \uFFFD; leave them out of the text to match, or use edit_lines)",
+  };
 }
 
 const toLf = (t) => String(t).replace(/\r\n/g, "\n");
@@ -2032,10 +2052,14 @@ export const impl = {
   async read_many_files({ paths = [], limit_per_file = 400 }) {
     if (!Array.isArray(paths) || paths.length === 0) throw new Error("paths must be a non-empty array");
     const parts = [];
+    if (paths.length > 25) parts.push(`(only the first 25 of ${paths.length} files are read; ask for the rest in another call)`);
     for (const p of paths.slice(0, 25)) {
       try {
-        const content = await impl.read_file({ path: p, offset: 1, limit: limit_per_file });
-        parts.push(`--- ${p} ---\n${content}`);
+        // One line more than asked, to know whether the file goes on.
+        const lines = (await impl.read_file({ path: p, offset: 1, limit: limit_per_file + 1 })).split("\n");
+        const more = lines.length > limit_per_file;
+        const content = (more ? lines.slice(0, limit_per_file) : lines).join("\n");
+        parts.push(`--- ${p} ---\n${content}${more ? `\n(stopped at line ${limit_per_file}, the file goes on: read_file with offset ${limit_per_file + 1})` : ""}`);
       } catch (e) {
         parts.push(`--- ${p} ---\nERROR: ${e.message}`);
       }
@@ -2067,18 +2091,18 @@ export const impl = {
     if (new_string === undefined) throw new Error("new_string is required");
     const full = resolve(p);
     if (!fs.existsSync(full)) throw new Error(`File not found: ${p}`);
-    const raw = fs.readFileSync(full, "utf8");
+    const { text: raw, encode, note } = readForEdit(full, p);
     // Match on LF-normalized text so a model's "\n" finds a file's "\r\n".
     const eol = detectEol(raw);
     const text = toLf(raw);
     const needle = toLf(old_string);
     const count = text.split(needle).length - 1;
-    if (count === 0) throw new Error("old_string not found in file");
+    if (count === 0) throw new Error("old_string not found in file" + note);
     if (count > 1) throw new Error(`old_string matched ${count} times; make it unique`);
     // Use a function replacer so `$&`, `$\``, `$'`, `$1`, `$$` in new_string are
     // inserted literally instead of being interpreted as replacement patterns.
     const newText = text.replace(needle, () => toLf(new_string));
-    atomicWriteFileSync(full, fromLf(newText, eol));
+    atomicWriteFileSync(full, encode(fromLf(newText, eol)));
     const diff = new_string.length - old_string.length;
     const sign = diff >= 0 ? "+" : "";
     return `Edited ${p} (${sign}${diff} chars)`;
@@ -2090,7 +2114,7 @@ export const impl = {
     if (!Number.isInteger(end_line)) throw new Error("end_line must be an integer (pass end_line < start_line to insert before start_line)");
     const full = resolve(p);
     if (!fs.existsSync(full)) throw new Error(`File not found: ${p}`);
-    const raw = fs.readFileSync(full, "utf8");
+    const { text: raw, encode } = readForEdit(full, p);
     // Normalize to LF for the line math, then write back in the file's own
     // convention. Letting the "\r" ride along on each line (the previous
     // approach) kept untouched lines byte-identical but spliced the model's
@@ -2134,7 +2158,7 @@ export const impl = {
     lines.splice(start_line - 1, removed, ...newLines);
     let out = lines.join("\n");
     if (hadFinalNewline && out !== "") out += "\n"; // preserve trailing-newline state
-    atomicWriteFileSync(full, fromLf(out, eol));
+    atomicWriteFileSync(full, encode(fromLf(out, eol)));
     if (appending) return `Edited ${p}: appended ${newLines.length} line(s) (${total} → ${lines.length} lines)`;
     if (inserting) return `Edited ${p}: inserted ${newLines.length} line(s) before line ${start_line} (${total} → ${lines.length} lines)`;
     if (!newLines.length) return `Edited ${p}: deleted lines ${start_line}-${end_line} (${total} → ${lines.length} lines)`;
@@ -2244,7 +2268,7 @@ export const impl = {
     // not per-line matches.
     const args = ["--files-with-matches", "--color", "never"];
     if (case_insensitive) args.push("-i");
-    if (!regex) args.push("--fixed-strings");
+    args.push(regex ? "--crlf" : "--fixed-strings"); // --crlf: $ matches before \r\n too
     if (glob) args.push("--glob", glob);
     args.push("-e", pattern, root);
     let r = spawnSync(rgPath(), args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 16, timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true });
@@ -2268,16 +2292,23 @@ export const impl = {
 
     let re;
     try {
-      const source = regex ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      re = new RegExp(source, case_insensitive ? "gi" : "g");
+      // m: ^ and $ match at every line, as in the search that picked the files.
+      // A match may not end between \r and \n (JS sees two line ends there), or
+      // a CRLF file would lose or double some; a pattern that names \r may.
+      if (regex) new RegExp(pattern); // its own error message, before it is wrapped
+      const source = !regex ? pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        : /\\r/.test(pattern) ? pattern : `(?:${pattern})(?<!\\r(?=\\n))`;
+      re = new RegExp(source, case_insensitive ? "gim" : "gm");
     } catch (e) {
       throw new Error(`invalid pattern: ${e.message}`);
     }
 
     const results = [];
     for (const file of files) {
-      let content;
-      try { content = fs.readFileSync(file, "utf8"); } catch { continue; }
+      const rel = path.relative(process.cwd(), file).replace(/\\/g, "/");
+      let source;
+      try { source = readForEdit(file, rel); } catch { continue; }
+      const content = source.text;
       if (content.includes("\0")) continue; // binary file — skip
 
       let updated;
@@ -2297,9 +2328,9 @@ export const impl = {
         updated = content.replace(re, () => { count++; return replacement; });
       }
       if (!count) continue;
-      // Keep `content` on the result so the rollback journal below can put
+      // Keep the original bytes on the result so the rollback journal below can put
       // the file back exactly as it was if a later write in the batch fails.
-      results.push({ file, rel: path.relative(process.cwd(), file).replace(/\\/g, "/"), content, updated, count });
+      results.push({ file, rel, original: source.bytes, updated: source.encode(updated), count });
     }
     if (!results.length) return "(no matches)";
 
@@ -2316,9 +2347,9 @@ export const impl = {
 
     // Rollback journal: for every file we touch, keep the original content so
     // a mid-write failure can put the workspace back exactly as it was. The
-    // `original` is the text we read above to compute `updated` — already in
+    // `original` is the bytes we read above to compute `updated` — already in
     // memory, so rollback is cheap.
-    const journal = results.map((r2) => ({ path: r2.file, original: r2.content, updated: r2.updated, rel: r2.rel }));
+    const journal = results.map((r2) => ({ path: r2.file, original: r2.original, updated: r2.updated, rel: r2.rel }));
     const written = [];
     try {
       for (const r2 of journal) {
@@ -2450,7 +2481,7 @@ export const impl = {
     const journal = [];
     for (const f of files) {
       let original = "";
-      try { original = fs.readFileSync(f.absPath, "utf8"); } catch { /* new file */ }
+      try { original = fs.readFileSync(f.absPath); } catch { /* new file */ }
       journal.push({ absPath: f.absPath, relPath: f.relPath, original, newContent: f.newContent });
     }
 
@@ -3152,20 +3183,20 @@ function applyPatchText(patch) {
         journal.push({ kind: "add", full: op.full, rel: op.rel });
         changed.push(`added ${op.rel}`);
       } else if (op.kind === "update") {
-        const original = fs.readFileSync(op.full, "utf8");
+        const { bytes: original, text: raw, encode } = readForEdit(op.full, op.rel);
         // The patch body was normalized to LF when it was parsed, so the file
         // has to be too or the context never matches on a CRLF checkout.
         // `original` stays raw — rollback must restore the exact bytes.
-        const eol = detectEol(original);
-        let text = toLf(original);
+        const eol = detectEol(raw);
+        let text = toLf(raw);
         for (const chunk of patchChunks(op.body)) {
           text = applyUpdateChunk(text, op.full, chunk);
         }
-        atomicWriteFileSync(op.full, fromLf(text, eol));
+        atomicWriteFileSync(op.full, encode(fromLf(text, eol)));
         journal.push({ kind: "update", full: op.full, rel: op.rel, original });
         changed.push(`updated ${op.rel}`);
       } else if (op.kind === "delete") {
-        const original = fs.readFileSync(op.full, "utf8");
+        const original = fs.readFileSync(op.full);
         fs.unlinkSync(op.full);
         journal.push({ kind: "delete", full: op.full, rel: op.rel, original });
         changed.push(`deleted ${op.rel}`);
@@ -3705,6 +3736,12 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
     controller: new AbortController(),
   };
   let worktree = null;
+  // What the agent left in its worktree goes on its branch, however it ended.
+  let saved = false;
+  const saveWork = () => {
+    saved = true;
+    rec.changes = commitAgentWork({ path: worktree.path, message: `omni sub-agent ${id}${rec.agent ? ` (${rec.agent})` : ""}: ${String(prompt).split(/\r?\n/)[0].slice(0, 60)}` }).changes;
+  };
   if (mode === "worktree") {
     // Made here, not in the background, so a folder that isn't a repo fails
     // the call itself instead of a later status check.
@@ -3749,8 +3786,7 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
           }
         }
         if (out.result?.model) rec.model = out.result.model;
-        const committed = commitAgentWork({ path: worktree.path, message: `omni sub-agent ${id}${rec.agent ? ` (${rec.agent})` : ""}: ${String(prompt).split(/\r?\n/)[0].slice(0, 60)}` });
-        rec.changes = committed.changes;
+        saveWork();
         if (!out.result) throw new Error(`the sub-agent process exited (code ${out.code}) without a result: ${String(out.stderr || "").trim().split(/\r?\n/).slice(-3).join(" ")}`);
         if (!out.result.ok && out.result.error) rec.error = out.result.error;
         rec.result = out.result.result || "(sub-agent finished with no final text)";
@@ -3821,8 +3857,12 @@ async function spawnSubAgent({ prompt, model, name, agent: agentName, isolation,
       if (lastStop === "max_turns") rec.result = `(stopped after ${maxSteps} steps before it finished; this is its last message, which may be partial. Raise subagents.maxSteps or give it a smaller task.)\n\n${rec.result}`;
       await finishRun();
     } catch (e) {
+      let error = e?.message || String(e);
+      if (worktree && !saved) {
+        try { saveWork(); } catch (ce) { error += `; its work is still uncommitted in ${worktree.path} (${ce.message})`; }
+      }
       rec.status = rec.status === "stopping" ? "stopped" : "error";
-      rec.error = e?.message || String(e);
+      rec.error = error;
     }
   })();
 
@@ -3851,7 +3891,8 @@ function summarizeAgent(rec) {
   ];
   if (rec.worktree) {
     base.push(`branch: ${rec.worktree.branch}${rec.merged ? ` (${rec.merged})` : ""}`);
-    if (rec.status === "done" && !rec.merged) {
+    // A stopped or failed agent's work is on its branch too.
+    if ((rec.status === "done" || (rec.changes.length && /^(stopped|error)$/.test(rec.status))) && !rec.merged) {
       base.push(rec.changes.length
         ? `changed ${rec.changes.length} file(s): ${rec.changes.slice(0, 15).map((c) => `${c.status} ${c.path}`).join(", ")}${rec.changes.length > 15 ? ", …" : ""}\nnext: merge_agent({id:"${rec.id}"}) to review and merge, or action:"discard" to drop it`
         : `changed no files (merge_agent with action:"discard" cleans up the worktree)`);
@@ -3908,6 +3949,11 @@ async function mergeAgent({ id, action = "merge", force = false, model } = {}) {
     return `discarded ${id}: removed its worktree and branch ${wt.branch}`;
   }
   if (action !== "merge") throw new Error('action must be "merge" or "discard"');
+  // Work that never reached the branch must not go with the worktree.
+  if (fs.existsSync(wt.path)) {
+    try { commitAgentWork({ path: wt.path, message: `omni sub-agent ${id}: work left uncommitted` }); }
+    catch (e) { throw new Error(`${id} left work in ${wt.path} that could not be committed (${e.message}); nothing was merged or removed. Commit it there and run merge_agent again, or drop it with action:"discard"`); }
+  }
   const diff = branchDiff({ root: wt.root, branch: wt.branch });
   if (!diff.trim()) {
     removeAgentWorktree(wt);

@@ -8,6 +8,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { isUtf8 } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
@@ -419,7 +420,9 @@ export async function lspRenamePlan({ path: p, line, character, newName }) {
     let filePath;
     try { filePath = fileURLToPath(fileUri); } catch { continue; }
     if (!fs.existsSync(filePath)) throw new Error(`rename touches a file that doesn't exist on disk: ${filePath}`);
-    const oldContent = fs.readFileSync(filePath, "utf8");
+    const bytes = fs.readFileSync(filePath);
+    if (!isUtf8(bytes)) throw new Error(`rename touches ${filePath}, which is not UTF-8: writing it back would destroy its accented characters. Nothing was changed`);
+    const oldContent = bytes.toString("utf8");
     const newContent = applyTextEdits(oldContent, edits);
     files.push({
       absPath: filePath,

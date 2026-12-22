@@ -142,6 +142,55 @@ await ok("a CRLF file edited to identical content is byte-identical", () => {
   assert.equal(read("l.txt"), before, "a no-op edit must not rewrite the file's bytes");
 });
 
+// ── files that aren't UTF-8 (Windows-1252) ────────────────────────────────
+await ok("editing a file that isn't UTF-8 keeps every byte the edit doesn't touch", async () => {
+  const before = Buffer.from("caf\xe9 = 1\r\nna\xefve = 2\r\nplain = 3\r\n", "latin1");
+  const expect = (s) => Buffer.from(s, "latin1");
+  const bytes = () => fs.readFileSync(path.join(dir, "ansi.txt"));
+  const fresh = () => fs.writeFileSync(path.join(dir, "ansi.txt"), before);
+  fresh();
+  await impl.edit_file({ path: "ansi.txt", old_string: "plain = 3", new_string: "pl\xe8ne = 4" });
+  assert.deepEqual(bytes(), expect("caf\xe9 = 1\r\nna\xefve = 2\r\npl\xe8ne = 4\r\n"));
+  fresh();
+  await impl.edit_lines({ path: "ansi.txt", start_line: 3, end_line: 3, new_string: "x" });
+  assert.deepEqual(bytes(), expect("caf\xe9 = 1\r\nna\xefve = 2\r\nx\r\n"));
+  fresh();
+  await impl.find_replace({ pattern: "plain", replacement: "x", path: "ansi.txt" });
+  assert.deepEqual(bytes(), expect("caf\xe9 = 1\r\nna\xefve = 2\r\nx = 3\r\n"));
+  fresh();
+  await impl.apply_patch({ patch: "*** Begin Patch\n*** Update File: ansi.txt\n@@\n-plain = 3\n+x\n*** End Patch" });
+  assert.deepEqual(bytes(), expect("caf\xe9 = 1\r\nna\xefve = 2\r\nx\r\n"));
+  // A patch that fails later puts the exact bytes back, deleted files too.
+  fresh();
+  assert.throws(() => impl.apply_patch({ patch: "*** Begin Patch\n*** Delete File: ansi.txt\n*** Update File: x.txt\n@@\n-nope\n+x\n*** End Patch" }));
+  write("x.txt", ["a"], LF);
+  assert.throws(() => impl.apply_patch({ patch: "*** Begin Patch\n*** Delete File: ansi.txt\n*** Update File: x.txt\n@@\n-nope\n+x\n*** End Patch" }));
+  assert.deepEqual(bytes(), before);
+  // A character that encoding can't hold is refused, and nothing is written.
+  assert.throws(() => impl.edit_file({ path: "ansi.txt", old_string: "plain", new_string: "\u65e5" }), /not UTF-8/);
+  assert.deepEqual(bytes(), before);
+});
+
+await ok("find_replace: ^ and $ match at every line, and CRLF stays CRLF", async () => {
+  for (const eol of [LF, CRLF]) {
+    const run = async (lines, args) => { write("re.txt", lines, eol); await impl.find_replace({ path: "re.txt", regex: true, ...args }); return read("re.txt"); };
+    assert.equal(await run(["a 1", "a 2", "b a", "a 3"], { pattern: "^a", replacement: "z" }), ["z 1", "z 2", "b a", "z 3"].join(eol) + eol);
+    assert.equal(await run(["x;", "y;", "z"], { pattern: ";$", replacement: "" }), ["x", "y", "z"].join(eol) + eol);
+    assert.equal(await run(["x  ", "y", "z "], { pattern: "[ \\t]+$", replacement: "" }), ["x", "y", "z"].join(eol) + eol);
+    assert.equal(await run(["k=1", "k=2"], { pattern: "^(\\w)=(.*)$", replacement: "$2=$1" }), ["1=k", "2=k"].join(eol) + eol);
+  }
+});
+
+await ok("read_many_files says when it stopped before the end of a file or the list", async () => {
+  write("long.txt", Array.from({ length: 500 }, (_, i) => `line ${i + 1}`), LF);
+  write("exact.txt", Array.from({ length: 400 }, (_, i) => `row ${i + 1}`), LF);
+  const out = await impl.read_many_files({ paths: ["long.txt"] });
+  assert.match(out, /line 400\n/); assert.doesNotMatch(out, /line 401/);
+  assert.match(out, /stopped at line 400.*offset 401/);
+  assert.doesNotMatch(await impl.read_many_files({ paths: ["exact.txt"] }), /stopped at/);
+  assert.match(await impl.read_many_files({ paths: Array(27).fill("x.txt") }), /first 25 of 27/);
+});
+
 process.chdir(origCwd);
 fs.rmSync(dir, { recursive: true, force: true });
 

@@ -2,7 +2,7 @@
 //
 // A sub-agent spawned with isolation "worktree" gets its own git worktree
 // (a second checkout of the repo) on a new branch, under
-// <HOME>/worktrees/<project>/<agent id>. It works there, so it can never
+// <HOME>/worktrees/<project>/<agent id>-<time>. It works there, so it can never
 // collide with your files or with another agent's, and nothing lands in your
 // checkout until merge_agent merges the branch, after self_review has looked
 // at the diff.
@@ -57,10 +57,15 @@ export function createAgentWorktree({ id, cwd = process.cwd(), home = HOME } = {
   if (!git(root, ["rev-parse", "--verify", "HEAD"], { allowFail: true }).ok) {
     throw new Error("worktree isolation needs at least one commit to branch from");
   }
-  const dir = path.join(home, "worktrees", slug(root), String(id).toLowerCase());
-  fs.mkdirSync(path.dirname(dir), { recursive: true });
-  if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
-  const branch = `omni/agent-${String(id).toLowerCase()}-${Date.now().toString(36)}`;
+  // Every session counts its agents from A001, so the id alone could name
+  // another session's worktree, with work in it: the time makes it its own.
+  const base = path.join(home, "worktrees", slug(root));
+  fs.mkdirSync(base, { recursive: true });
+  let ms = Date.now();
+  const name = () => `${String(id).toLowerCase()}-${ms.toString(36)}`;
+  while (fs.existsSync(path.join(base, name()))) ms++;
+  const dir = path.join(base, name());
+  const branch = `omni/agent-${name()}`;
   git(root, ["worktree", "add", "-b", branch, dir, "HEAD"]);
   const rel = path.relative(root, path.resolve(cwd));
   const dirty = git(root, ["status", "--porcelain", "--untracked-files=no"], { allowFail: true }).out.trim().length > 0;

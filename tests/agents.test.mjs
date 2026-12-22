@@ -226,6 +226,41 @@ await ok("a BLOCKERS review stops the merge; discard then cleans up", async () =
   assert.equal(git("branch", "--list", branch).stdout.trim(), "");
 });
 
+await ok("stopping a worktree agent keeps what it had written; a later agent never deletes it", async () => {
+  if (!hasGit) return console.log("    (skipped: git not installed)");
+  mock.clear();
+  mock.push({ tool: "write_file", args: { path: "half.txt", content: "half done\n" } }, { stallAfterFirstChunk: true });
+  const before = mock.requests.length;
+  const out = await runTool("spawn_agent", { prompt: "Write half.txt", isolation: "worktree" });
+  const id = /spawned (A\d+)/.exec(out)[1];
+  for (let i = 0; mock.requests.length < before + 2 && i < 600; i++) await sleep(50);
+  await runTool("stop_agent", { id });
+  const status = await waitDone(id);
+  assert.match(status, /\[stopped\]/);
+  assert.match(status, /changed 1 file\(s\): A half\.txt/);
+  mock.clear();
+  mock.push("VERDICT: BLOCKERS");
+  assert.match(await runTool("merge_agent", { id }), /^NOT merged/, "there is work to review, not 'changed nothing'");
+  // Another session starts counting at A001 again: its folder must be its own.
+  const { createAgentWorktree, removeAgentWorktree } = await import(u("src/core/worktree-agent.mjs"));
+  const a = createAgentWorktree({ id: "A001", cwd: repo, home });
+  fs.writeFileSync(path.join(a.path, "unsaved.txt"), "work");
+  const b = createAgentWorktree({ id: "A001", cwd: repo, home });
+  assert.notEqual(a.path, b.path);
+  assert.equal(fs.readFileSync(path.join(a.path, "unsaved.txt"), "utf8"), "work");
+  removeAgentWorktree(a); removeAgentWorktree(b);
+  // Work that couldn't be committed is not thrown away either.
+  mock.clear();
+  mock.push("Nothing to do.");
+  const id2 = /spawned (A\d+)/.exec(await runTool("spawn_agent", { prompt: "noop", isolation: "worktree" }))[1];
+  const wt = /worktree: (.+)/.exec(await waitDone(id2))?.[1] || git("worktree", "list", "--porcelain").stdout.split("\n").find((l) => l.startsWith("worktree ") && l.includes(id2.toLowerCase())).slice(9);
+  fs.writeFileSync(path.join(wt.trim(), "late.txt"), "late\n");
+  mock.clear();
+  mock.push("VERDICT: BLOCKERS");
+  assert.match(await runTool("merge_agent", { id: id2 }), /^NOT merged/);
+  assert.match(git("show", `${/branch (omni\/agent-\S+)/.exec(await runTool("merge_agent", { id: id2, action: "discard" }))[1]}:late.txt`).stderr, /./, "discard still discards");
+});
+
 await ok("merge_agent refuses a shared (non-worktree) agent", async () => {
   process.chdir(proj);
   mock.clear();
