@@ -207,6 +207,27 @@ async function main() {
     assert.deepEqual(llama.SUPPORTED_BACKENDS, ["cpu", "vulkan", "cuda"]);
   });
 
+  await ok("a port another program answers on is an error, not a started server", async () => {
+    const http = await import("node:http");
+    const other = http.createServer((q, r) => r.end("ok"));
+    await new Promise((r) => other.listen(0, "127.0.0.1", r));
+    try {
+      const port = other.address().port;
+      assert.equal(await llama.portInUse("127.0.0.1", port), true);
+      assert.equal(await llama.portInUse("0.0.0.0", port), true);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omni-port-"));
+      fs.mkdirSync(path.join(dir, "bin")); fs.mkdirSync(path.join(dir, "models"));
+      const exe = path.join(dir, "bin", process.platform === "win32" ? "llama-server.exe" : "llama-server");
+      fs.copyFileSync(process.execPath, exe); fs.chmodSync(exe, 0o755);
+      fs.writeFileSync(path.join(dir, "models", "tiny.gguf"), "GGUF");
+      const settings = { llama: { binDir: path.join(dir, "bin"), modelsDir: path.join(dir, "models"), host: "127.0.0.1", port, languageGuard: false, contextSize: 512 } };
+      await assert.rejects(llama.startServer(settings, "tiny.gguf"), new RegExp(`port ${port} is already used by another program`));
+      assert.ok(!llama.serverStatus || !llama.serverStatus()?.running);
+      fs.rmSync(dir, { recursive: true, force: true });
+    } finally { other.close(); }
+    assert.equal(await llama.portInUse("127.0.0.1", 1), false);
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }

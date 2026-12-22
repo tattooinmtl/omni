@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import net from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readGgufMetadata, isThinkingModel } from "./gguf.mjs";
@@ -321,6 +322,13 @@ export async function startServer(settings, modelName, { onLog, backend, threads
     }
   }
 
+  // The readiness check below asks the port, so another program answering there
+  // would pass for this server (whose own start then fails unseen).
+  if (await portInUse(cfg.host, cfg.port, 3000)) {
+    throw new Error(`port ${cfg.port} is already used by another program (maybe a llama-server left running): stop it, or set another llama.port`);
+  }
+  if (child) throw new Error("a llama server is already starting");
+
   const proc = spawn(bin.path, args, spawnOptionsFor(bin.path));
   child = proc;
   current = {
@@ -366,7 +374,7 @@ export async function startServer(settings, modelName, { onLog, backend, threads
   });
 
   const ready = await waitForReady(cfg.host, cfg.port, 180000, () => child === proc);
-  if (!ready) {
+  if (!ready || child !== proc) {
     if (child !== proc) {
       // Process died during load — include the last stderr lines for context.
       const tail = stderrTail.trim().split("\n").slice(-3).join(" | ");
@@ -380,6 +388,24 @@ export async function startServer(settings, modelName, { onLog, backend, threads
   // Started with its profile's thinking level: /effort leaves it alone.
   if (thinkLevel) setThinkingFixed(url);
   return { ...current };
+}
+
+// Whether something accepts connections on the port. A server that was just
+// stopped may hold it a moment longer: graceMs is how long to let it go.
+export async function portInUse(host, port, graceMs = 0) {
+  const target = !host || host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "::1" : host;
+  const until = Date.now() + graceMs;
+  for (;;) {
+    const open = await new Promise((resolve) => {
+      const s = net.connect({ host: target, port });
+      const done = (v) => { s.destroy(); resolve(v); };
+      s.setTimeout(1000, () => done(false));
+      s.once("connect", () => done(true));
+      s.once("error", () => done(false));
+    });
+    if (!open || Date.now() >= until) return open;
+    await new Promise((r) => setTimeout(r, 250));
+  }
 }
 
 // Poll /health until it returns 200 (model loaded), the process dies, or timeout.
