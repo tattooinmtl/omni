@@ -33,7 +33,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-import { HOME, SETTINGS_PATH } from "./config.mjs";
+import { HOME, SETTINGS_PATH, redactForModel } from "./config.mjs";
 import { atomicWriteFileSync } from "./atomic-write.mjs";
 import { publishActivity } from "../local/activity-bus.mjs";
 import { projectSlug } from "./context-mode.mjs";
@@ -577,7 +577,8 @@ export function extractAtomsFromMessages(messages, { source = "session" } = {}) 
   let catchAllUsed = 0;
   for (const msg of messages || []) {
     if (msg.role !== "user" && msg.role !== "assistant") continue;
-    const text = memorableText(msg);
+    // Keys out first: memory goes into later prompts, to any provider.
+    const text = redactForModel(memorableText(msg));
     for (const sentence of sentencesOf(text)) {
       if (sentence.length < 8 || sentence.length > 300) continue;
       const norm = sentence.toLowerCase().trim();
@@ -617,14 +618,15 @@ const TEST_LIKE_TOOLS = new Set(["run_test", "test_coverage"]);
 
 export function captureToolActivity({ tool, args = {}, result }) {
   const resultText = typeof result === "string" ? result : "";
+  const command = redactForModel(String(args.command || "")); // before the cut: half a key matches nothing
   const failed = /^(ERROR|DENIED|BLOCKED)/.test(resultText);
   let type, text;
   if (TEST_LIKE_TOOLS.has(tool)) {
     type = failed ? "failed_technique" : "successful_technique";
-    text = `${tool}${args.command ? " (" + String(args.command).slice(0, 80) + ")" : ""}: ${failed ? "failed" : "passed"}`;
+    text = `${tool}${command ? " (" + command.slice(0, 80) + ")" : ""}: ${failed ? "failed" : "passed"}`;
   } else if (failed) {
     type = "failed_technique";
-    text = `${tool} failed: ${resultText.replace(/^(ERROR|DENIED|BLOCKED)[:\s]*/i, "").slice(0, 120)}`;
+    text = `${tool} failed: ${redactForModel(resultText).replace(/^(ERROR|DENIED|BLOCKED)[:\s]*/i, "").slice(0, 120)}`;
   } else {
     return null;
   }

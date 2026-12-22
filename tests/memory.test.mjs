@@ -119,6 +119,26 @@ assert("questions are never captured by the catch-all tier",
 assert("assistant text is scanned for cue phrases but not the catch-all tier (avoids restating the same fact twice)",
   catchAll, (list) => list.filter((a) => /staging database/.test(a.text)).length === 1);
 
+// ---- Keys never reach memory ------------------------------------------------
+// Memory is put into later prompts, to any provider. A key typed in a sentence
+// or shown by a failing tool was stored as it was.
+
+const patternKey = "sk-fake0000abcdef1111ghijkl2222mnop", oddKey = "plainkeywithnoprefix-formemory";
+process.env.OMNI_FAKEPROVIDER_KEY = oddKey;
+const withKeys = extractAtomsFromMessages([
+  { role: "user", content: `I always use the key ${patternKey} for staging.` },
+  { role: "user", content: `I prefer the key ${oddKey} for production.` },
+], { source: "test" });
+assert("sentences around a key are still remembered", withKeys, (list) => list.length === 2);
+assert("the keys in them are not", JSON.stringify(withKeys), (t) => !t.includes(patternKey) && !t.includes(oddKey));
+const toolAtoms = [
+  captureToolActivity({ tool: "web_fetch", result: `ERROR: refused, sent token ${oddKey}` }),
+  captureToolActivity({ tool: "run_test", args: { command: `KEY=${oddKey} npm test` }, result: "ok" }),
+];
+delete process.env.OMNI_FAKEPROVIDER_KEY;
+assert("a tool's error and command are remembered without the key",
+  JSON.stringify(toolAtoms), (t) => t.includes("web_fetch failed") && t.includes("npm test") && !t.includes(oddKey));
+
 // ---- Only the user's own words reach memory -------------------------------
 // Omni writes user-role messages of its own. Each says where it came from
 // (core/synthetic.mjs): the notes are built here by the code that writes
