@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -40,7 +41,7 @@ if (typeof WebSocket === "undefined") {
 }
 
 delete process.env.OMNI_BROWSER_GPU; // default launch: software rendering
-const marked = (await import(pathToFileURL(path.join(root, "extensions/browser-use.js")).href)).default.impl;
+const { default: { impl: marked }, endProfile, readDevToolsPort } = await import(pathToFileURL(path.join(root, "extensions/browser-use.js")).href);
 const ext = plainPage(marked);
 
 await ok("a session survives the launcher process exiting and runs page JS", async () => {
@@ -70,10 +71,25 @@ await ok("text from the page is marked as outside content", async () => {
 });
 
 await ok("close() deletes the browser's profile folder", async () => {
-  const mine = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith(`omni-browser-${process.pid}-`));
+  // The one in use: on a busy PC an earlier launch may have been given up on.
+  const { port } = await ext.browser_status();
+  const mine = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith(`omni-browser-${process.pid}-`) && readDevToolsPort(path.join(os.tmpdir(), n))?.port === port);
   assert.equal(mine().length, 1);
   await ext.browser_close();
   assert.equal(mine().length, 0);
+});
+
+await ok("a browser that came up after Omni gave up on it is closed, folder and all", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omni-late-browser-"));
+  spawn(exe, ["--headless=new", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "about:blank"], { stdio: "ignore", windowsHide: true });
+  let at;
+  const end = endProfile(dir, { waitMs: 40000 });
+  while (!(at = readDevToolsPort(dir) || at) && fs.existsSync(dir)) await new Promise((r) => setTimeout(r, 20));
+  await end;
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(at, "the browser never started");
+  await assert.rejects(fetch(`http://127.0.0.1:${at.port}/json/version`), "it is still running");
+  assert.equal(fs.existsSync(dir), false);
 });
 
 await ok("close() shuts the real browser down, not just the launcher", async () => {

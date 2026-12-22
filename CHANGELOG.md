@@ -38,7 +38,7 @@ entries were rebuilt from git history).
   - `C:\a\b` and `C:\a-b` no longer share a session folder. Memory is kept per project, and accented words are searched whole.
   - `git_checkout` with a path restores the committed version. `git_push` and `git_pull` use the remote the branch is set up for.
   - A knowledge card whose file was renamed is updated in place, and a one-word card no longer blocks other titles.
-  - Browser profile folders are deleted on close, and those of an Omni that is gone at the next launch.
+  - Browser profile folders are deleted on close, and those of an Omni that is gone at the next launch. A browser that starts too slowly for Omni is closed when it does come up; it used to stay open.
 - **Commands that said or did the wrong thing.**
   - A one-shot prompt that starts with "list" or "install" is a prompt again. Unknown flags are reported.
   - `/doctor <provider>`, `/logout` with a short name, `/search` without words, `/image` file types, `/loop` seconds, an edited `/goal`, and `/llama setup` with another model running.

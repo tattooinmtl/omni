@@ -327,6 +327,28 @@ async function assertPublicUrl(urlStr, { allowInternal = false } = {}) {
 const PROFILE_NAME = /^omni-browser-(\d+)-\d+-[0-9a-f]{8}$/;
 const removeProfile = (dir) => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
 
+// The same for a browser nobody holds a connection to: one that finished
+// starting after Omni had given up on it, or whose Omni is gone. It is closed
+// first, over the address in its own profile folder; the id in that address
+// means no other browser can be closed by mistake.
+export async function endProfile(dir, { waitMs = 0 } = {}) {
+  const until = Date.now() + waitMs;
+  let at = readDevToolsPort(dir);
+  while (!at && Date.now() < until) {
+    await new Promise((r) => { setTimeout(r, 500).unref?.(); });
+    at = readDevToolsPort(dir);
+  }
+  if (at?.path.startsWith("/devtools/browser/") && typeof WebSocket !== "undefined") {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 3000).unref?.();
+      const ws = new WebSocket(`ws://127.0.0.1:${at.port}${at.path}`);
+      ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+      ws.onclose = ws.onerror = resolve;
+    });
+  }
+  await removeProfile(dir);
+}
+
 // Profile folders whose Omni is gone (it was killed, or crashed). Once per run.
 let _swept = null;
 export function sweepOldProfiles(root = os.tmpdir()) {
@@ -335,7 +357,7 @@ export function sweepOldProfiles(root = os.tmpdir()) {
       const pid = Number(PROFILE_NAME.exec(name)?.[1]);
       if (!pid || pid === process.pid) continue;
       try { process.kill(pid, 0); continue; } catch (e) { if (e.code !== "ESRCH") continue; }
-      await removeProfile(path.join(root, name));
+      await endProfile(path.join(root, name));
     }
   })());
 }
@@ -537,6 +559,7 @@ class BrowserSession {
   // already-exited launcher and leaked the browser.
   async _killBrowser() {
     const ws = this.ws;
+    const reached = !!(ws || this.browserPid || this.browserWsUrl);
     this.ws = null;
     if (this.connected) {
       // Never Browser.close the user's own browser: just let go of it.
@@ -557,7 +580,9 @@ class BrowserSession {
     this.proc = null; this.browserPid = null; this.browserWsUrl = null;
     const profile = this.userDataDir;
     this.userDataDir = null;
-    if (profile) await removeProfile(profile);
+    // Never reached: it may still be starting. Not waited for.
+    if (profile && !reached) endProfile(profile, { waitMs: 60_000 }).catch(() => {});
+    else if (profile) await removeProfile(profile);
   }
 
   async _reset() {
