@@ -202,6 +202,19 @@ await test("a failed write is kept for /brain sync status and sent again next ru
   assert.equal(sync.syncStatus().pending, 0);
 });
 
+await test("turning sync off while a run is going keeps it off", async () => {
+  sync.setSyncEnabled(true);
+  store.putNode({ id: "memory-midrun", category: "memory", label: "Mid run", body: "x" });
+  const r = await sync.runSync({ healthy: async () => true, tool: async (name, a) => {
+    sync.setSyncEnabled(false);
+    return { json: name === "put_pages" ? { terminal: true, pages: a.pages.map((p) => ({ slug: p.slug, state: "committed" })) } : { status: "ok" } };
+  } });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(sync.syncStatus().enabled, false);
+  assert.equal(sync.syncStatus().pending, 0, "what was sent is still remembered");
+  sync.setSyncEnabled(true); // as it was, for the tests below
+});
+
 await test("a page omni.brains didn't commit stays waiting", async () => {
   store.putNode({ id: "memory-stuck", category: "memory", label: "stuck", body: "x" });
   sync.resetSyncForTests();
