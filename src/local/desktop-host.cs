@@ -823,6 +823,26 @@ namespace OmniDesktop {
       return Done("mouse", win, "x", pt.X, "y", pt.Y);
     }
 
+    // Where keys without a ref go: the window the user was asked about
+    // (`expect`). Answering that question brings Omni's own window forward, so
+    // it is put back in front first; else the window in front now.
+    static Win KeysTarget(Dictionary<string, object> req, HashSet<string> deny) {
+      var win = TargetWin(req, deny);
+      long expect;
+      if (long.TryParse(Str(req, "expect") ?? "", out expect) && expect != win.Hwnd.ToInt64()) win = ByHandle(expect, deny);
+      Refuse(win);
+      if (!Foreground(win)) throw new Exception("could not bring \"" + win.Title + "\" back to the front: nothing was typed");
+      return win;
+    }
+
+    // Keys go to whatever is in front: stop when that is another program.
+    static void StillInFront(Win win) {
+      var fg = GetForegroundWindow();
+      uint pid; GetWindowThreadProcessId(fg, out pid);
+      if (fg != win.Hwnd && pid != win.Pid)
+        throw new Exception("another window came in front of \"" + win.Title + "\": nothing was typed. Look again before typing");
+    }
+
     static object TypeText(Dictionary<string, object> req, HashSet<string> deny) {
       string refId = Str(req, "ref"), text = Str(req, "text") ?? "";
       bool clear = Bool(req, "clear"), submit = Bool(req, "submit");
@@ -842,8 +862,9 @@ namespace OmniDesktop {
         try { el.SetFocus(); } catch { MouseOn(win, Center(el), "left", 1); }
         Thread.Sleep(60);
       } else {
-        win = TargetWin(req, deny); Refuse(win);
+        win = KeysTarget(req, deny);
       }
+      StillInFront(win);
       NoSecretFocus();
       // Select everything without Control+A, which classic edit boxes ignore.
       if (clear) foreach (var c in ParseKeys("Control+Home Control+Shift+End Delete")) PressChord(c);
@@ -866,8 +887,9 @@ namespace OmniDesktop {
         try { node.El.SetFocus(); } catch { }
         Thread.Sleep(60);
       } else {
-        win = TargetWin(req, deny); Refuse(win);
+        win = KeysTarget(req, deny);
       }
+      StillInFront(win);
       if (chords.Exists(c => c.Types)) NoSecretFocus();
       for (int i = 0; i < times; i++) foreach (var c in chords) PressChord(c);
       return Done("keyboard", win, "pressed", Str(req, "keys"), "times", times);
@@ -982,8 +1004,9 @@ namespace OmniDesktop {
         if (!File.Exists(app)) throw new Exception("no such file: " + app);
         string ext = Path.GetExtension(app).ToLowerInvariant();
         if (ext != ".exe" && ext != ".lnk" && ext != ".appref-ms") throw new Exception("only an .exe or a shortcut (.lnk) can be launched");
-        Process.Start(new ProcessStartInfo(app) { UseShellExecute = true });
-        return new Dictionary<string, object> { { "launched", Path.GetFileNameWithoutExtension(app) }, { "how", "path" } };
+        int started = 0;
+        try { using (var p = Process.Start(new ProcessStartInfo(app) { UseShellExecute = true })) if (p != null) started = p.Id; } catch (InvalidOperationException) { }
+        return new Dictionary<string, object> { { "launched", Path.GetFileNameWithoutExtension(app) }, { "how", "path" }, { "pid", started } };
       }
       var apps = StartApps();
       KeyValuePair<string, string>? pick = null;

@@ -30,7 +30,7 @@ let settingsCache = { at: 0, web: {} };
 export function webSettings() {
   if (Date.now() - settingsCache.at < 5000) return settingsCache.web;
   let web = {};
-  try { web = JSON.parse(fs.readFileSync(SETTINGS_PATH, "utf8"))?.web || {}; } catch { /* defaults */ }
+  try { web = JSON.parse(fs.readFileSync(SETTINGS_PATH, "utf8").replace(/^\s*\/\/.*$/gm, ""))?.web || {}; } catch { /* defaults */ }
   settingsCache = { at: Date.now(), web };
   return web;
 }

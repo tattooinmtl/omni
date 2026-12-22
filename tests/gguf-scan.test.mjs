@@ -115,6 +115,30 @@ await ok("Esc (abort) stops a scan, and the result says so", async () => {
   useReal();
 });
 
+await ok("a folder scan says what it left out, and settings.json may hold comments", async () => {
+  const dir = path.join(work, "folder");
+  fs.mkdirSync(dir);
+  for (const n of ["a", "b", "c"]) fs.writeFileSync(path.join(dir, `${n}.gguf`), tinyGguf());
+  const memFile = path.join(work, "mem.txt");
+  useFake(fakeRunner("list", `fs.writeFileSync(${JSON.stringify(memFile)}, String(job.maxMemoryMB));
+if (job.mode === "list") console.log(JSON.stringify({ ok: true, templatesLeftOut: 4, files: ["a", "b", "c"].map((n) => job.target + "/" + n + ".gguf") }));
+else console.log(JSON.stringify({ ok: true, verdict: "CLEAN", files: [] }));`));
+  const all = await g.scan(dir, { settings, memoryMB: 512 });
+  assert.equal(all.results.length, 3);
+  assert.equal(all.notes.length, 1);
+  assert.match(all.notes[0], /4 chat template file\(s\) in this folder were NOT scanned/);
+  const ac = new AbortController();
+  const part = await g.scan(dir, { settings, memoryMB: 512, signal: ac.signal, onProgress: (f) => { if (/b\.gguf$/.test(f)) ac.abort(); } });
+  assert.ok(part.results.length < 3);
+  assert.match(part.notes.at(-1), /of the 3 files were NOT scanned \(stopped\)/);
+  fs.writeFileSync(path.join(home, "settings.json"), '// my settings\n{\n  // memory\n  "ggufScan": { "maxMemoryMB": 700 }\n}\n');
+  const text = await g.default.impl.gguf_scan({ target: dir }, {});
+  assert.match(text, /4 chat template file\(s\)/);
+  assert.equal(fs.readFileSync(memFile, "utf8"), "700");
+  fs.rmSync(path.join(home, "settings.json"));
+  useReal();
+});
+
 await ok("sanitize: a failed or stopped run deletes its .partial; success renames it", async () => {
   const src = path.join(work, "in.gguf");
   fs.writeFileSync(src, tinyGguf());

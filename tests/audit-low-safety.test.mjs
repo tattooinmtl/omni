@@ -219,6 +219,25 @@ await ok("a pull request isn't opened while the branch has commits GitHub doesn'
   } finally { process.chdir(was); gh._setGh(null); }
 });
 
+await ok("setup writes settings.json as plain JSON, with every setting of the example", async () => {
+  const dir = path.join(tmp, "fresh");
+  for (const f of ["scripts/setup.mjs", "scripts/router-deps.mjs", "settings.example.json", "package.json"]) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.copyFileSync(path.join(root, f), path.join(dir, f));
+  }
+  const r = spawnSync(process.execPath, ["scripts/setup.mjs"], { cwd: dir, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const got = JSON.parse(fs.readFileSync(path.join(dir, "agent", "settings.json"), "utf8"));
+  assert.deepEqual(got, JSON.parse(fs.readFileSync(path.join(root, "settings.example.json"), "utf8").replace(/^\s*\/\/.*$/gm, "")));
+});
+
+await ok("the web settings are read from a settings.json with comments", async () => {
+  fs.writeFileSync(path.join(home, "settings.json"), '// mine\n{\n  // engines\n  "web": { "searxngUrl": "http://127.0.0.1:1" }\n}\n');
+  const { webSettings } = await load("src/integrations/web-backends.mjs");
+  assert.equal(webSettings().searxngUrl, "http://127.0.0.1:1");
+  fs.rmSync(path.join(home, "settings.json"));
+});
+
 try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* in use */ }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
