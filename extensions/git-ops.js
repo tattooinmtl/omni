@@ -32,6 +32,9 @@ function runGit(args, cwd = process.cwd(), timeout = 120000) {
       // immediately instead.
       GIT_TERMINAL_PROMPT: "0",
       GIT_ASKPASS: "echo",
+      // Nobody can use an editor here: take the message git proposes
+      // (rebase --continue, a merge without -m).
+      GIT_EDITOR: "true",
     },
   });
   if (r.error) throw new Error(`git unavailable: ${r.error.message}`);

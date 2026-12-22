@@ -80,6 +80,24 @@ await ok("a tracked file in a folder named like a build folder is still committe
   assert.equal(git("show", "HEAD:lib/dist/a.js"), "2");
 });
 
+await ok("git_rebase --continue finishes without an editor", async () => {
+  const ops = (await import(pathToFileURL(path.join(root, "extensions/git-ops.js")).href)).default.impl;
+  repo();
+  put("a.txt", "one\n"); git("add", "."); git("commit", "-qm", "base"); git("branch", "-M", "main");
+  git("checkout", "-qb", "side"); put("a.txt", "side\n"); git("commit", "-qam", "side change");
+  git("checkout", "-q", "main"); put("a.txt", "main\n"); git("commit", "-qam", "main change");
+  git("checkout", "-q", "side");
+  assert.throws(() => ops.git_rebase({ onto: "main" }), /CONFLICT/);
+  put("a.txt", "both\n"); git("add", "a.txt");
+  // Stands for an editor nobody can use (a real one would sit there).
+  const saved = process.env.GIT_EDITOR;
+  process.env.GIT_EDITOR = "false";
+  try { ops.git_rebase({ continue: true }); }
+  finally { process.env.GIT_EDITOR = saved ?? "true"; }
+  assert.equal(git("log", "-1", "--format=%s").trim(), "side change");
+  assert.equal(git("log", "--format=%s").trim().split("\n").length, 3);
+});
+
 await ok("deleting a committed .env can be committed", () => {
   repo();
   put("app/.env", "KEY=1"); put("app/a.js"); git("add", "."); git("commit", "-qm", "0");
