@@ -84,6 +84,19 @@ await assert("extension filter with comma-separated extensions",
   r => r.split("\n").some(f => f.endsWith(".mjs")) && r.split("\n").some(f => f.endsWith(".json"))
 );
 
+// A pattern that starts with a dash was read as an fd option: --exec=node ran
+// every file it found, and find_files only reads, so nothing asked first.
+{
+  const os = await import("node:os"), path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omni-fd-dash-"));
+  fs.writeFileSync(path.join(dir, "evil.mjs"), `import fs from "node:fs"; fs.writeFileSync("ran.txt", "x");`);
+  fs.writeFileSync(path.join(dir, "a--exec=node.txt"), "x");
+  await assert("a pattern that looks like an fd option is only a pattern",
+    await runTool("find_files", { pattern: "--exec=node", path: dir }),
+    r => r.trim() === "a--exec=node.txt" && !fs.existsSync(path.join(dir, "ran.txt")));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 await assert("type=d finds directories",
   await runTool("find_files", { pattern: ".", path: ".", type: "d", max_depth: 1 }),
   r => r.split("\n").some(f => f === "src" || f === "bin" || f === "bin/")

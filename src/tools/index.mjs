@@ -2367,7 +2367,7 @@ export const impl = {
     const isGlob = /[*?\[\]{}]/.test(pattern);
     if (isGlob) args.push("--glob");
 
-    args.push(pattern, ".");
+    args.push("--", pattern, "."); // "--": a pattern like --exec=node is not an option
 
     const r = spawnSync(fdPath(), args, {
         timeout: SYNC_TOOL_TIMEOUT_MS, windowsHide: true,
