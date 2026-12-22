@@ -378,8 +378,16 @@ function Update-FromGit([string]$Root) {
       Write-Warning "$Root is on '$currentBranch' with $($ahead.Count) commit(s) not on ${remoteRef}:"
       $ahead | ForEach-Object { Write-Warning "  $_" }
       Write-Warning "NOT updating - those commits would be left behind on '$currentBranch'."
-      Write-Warning "Merge or push them first, then re-run. (-Force switches to $Branch anyway; the commits stay on '$currentBranch'.)"
+      Write-Warning "Merge or push them first, then re-run. (-Force updates anyway and keeps the commits on a backup branch.)"
       return
+    }
+
+    # -Force from here on with commits of your own: moving the branch (or
+    # leaving a detached HEAD) would drop them, so a branch keeps them.
+    if ($ahead.Count -gt 0) {
+      $backup = "omni-backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+      if ((Invoke-Git @("branch", $backup, "HEAD")) -ne 0) { throw "could not make a backup branch for your $($ahead.Count) commit(s) - NOT updating" }
+      Info "Your $($ahead.Count) commit(s) not on $remoteRef are kept on branch '$backup'"
     }
 
     # Files being merged go back to HEAD for the move (the fast-forward
