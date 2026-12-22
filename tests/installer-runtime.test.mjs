@@ -70,6 +70,57 @@ if (!ps) {
     fs.rmSync(fake, { recursive: true, force: true });
   });
 
+  // A zip update copied the shipped omni.config.json over the user's, so every
+  // package they had installed stopped loading. The real Update-FromZip runs
+  // here against a made-up release: only the download and unzip are stand-ins.
+  const zipUpdate = (mine) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "omni-zip-"));
+    const put = (rel, text) => { const f = path.join(tmp, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof text === "string" ? text : JSON.stringify(text)); };
+    put("inst/package.json", { version: "1.0.0" });
+    for (const f of ["kept", "removed", "mine"]) put(`inst/extensions/${f}.js`, "old");
+    if (mine !== null) put("inst/omni.config.json", mine);
+    put("rel/omni-main/package.json", { version: "1.1.0" });
+    for (const f of ["kept", "removed", "brandnew"]) put(`rel/omni-main/extensions/${f}.js`, "new");
+    put("rel/omni-main/omni.config.json", { theme: "shipped", newSetting: 1, extensions: ["extensions/kept.js", "extensions/removed.js", "extensions/brandnew.js"], mcpServers: { okf: {} } });
+    fs.mkdirSync(path.join(tmp, "rel/omni-main/install"));
+    fs.copyFileSync(path.join(root, "install/merge-config.mjs"), path.join(tmp, "rel/omni-main/install/merge-config.mjs"));
+    const q = (s) => `'${s.replace(/'/g, "''")}'`;
+    const r = spawnSync(ps, ["-NoProfile", "-NonInteractive", "-Command", [
+      "Set-StrictMode -Version Latest", "$ErrorActionPreference = 'Stop'", "$Force = $false; $RepoOwner = 'x'; $RepoName = 'x'; $Branch = 'main'",
+      `$ast = [System.Management.Automation.Language.Parser]::ParseFile(${q(script)}, [ref]$null, [ref]$null)`,
+      `$fns = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Info','Get-LocalVersion','Update-FromZip','Invoke-External') }, $true)`,
+      `foreach ($f in $fns) { . ([ScriptBlock]::Create($f.Extent.Text)) }`,
+      "function Get-LatestVersion { '1.1.0' }", "function Invoke-WebRequest { }",
+      `function Expand-Archive($Path, $DestinationPath, [switch]$Force) { Copy-Item -Recurse ${q(path.join(tmp, "rel", "omni-main"))} $DestinationPath }`,
+      `Update-FromZip ${q(path.join(tmp, "inst"))} 3>&1`,
+    ].join("; ")], { encoding: "utf8" });
+    const text = fs.readFileSync(path.join(tmp, "inst/omni.config.json"), "utf8");
+    const version = JSON.parse(fs.readFileSync(path.join(tmp, "inst/package.json"), "utf8")).version;
+    const code = fs.readFileSync(path.join(tmp, "inst/extensions/kept.js"), "utf8");
+    fs.rmSync(tmp, { recursive: true, force: true });
+    return { out: r.stdout + r.stderr, text, version, code };
+  };
+
+  if (process.platform === "win32") {
+    await ok("a zip update keeps the user's omni.config.json and adds only what is new", () => {
+      const r = zipUpdate({ theme: "mine", extensions: ["extensions/kept.js", "extensions/mine.js"], mcpServers: { okf: {}, installed: { command: "x" } } });
+      assert.equal(r.version, "1.1.0", r.out);
+      assert.equal(r.code, "new", "the program itself is updated");
+      assert.deepEqual(JSON.parse(r.text), {
+        theme: "mine", newSetting: 1,
+        extensions: ["extensions/kept.js", "extensions/mine.js", "extensions/brandnew.js"], // removed.js stays removed
+        mcpServers: { okf: {}, installed: { command: "x" } },
+      }, r.out);
+    });
+    await ok("a zip update leaves a broken omni.config.json alone and says so; a first install gets the shipped one", () => {
+      const r = zipUpdate("{ my edit, half done");
+      assert.equal(r.text, "{ my edit, half done", r.out);
+      assert.equal(r.version, "1.1.0", r.out);
+      assert.match(r.out, /omni\.config\.json could not be merged/);
+      assert.equal(JSON.parse(zipUpdate(null).text).theme, "shipped");
+    });
+  }
+
   await ok("an Omni with the runtime command runs `omni runtime install`", () => {
     const fake = fs.mkdtempSync(path.join(os.tmpdir(), "omni-new-"));
     fs.mkdirSync(path.join(fake, "src", "cli"), { recursive: true });
