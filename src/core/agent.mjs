@@ -300,6 +300,7 @@ function applyResolvedModel(target, resolved) {
   target.chatTemplate = resolved.chatTemplate;
   target.reasoning = resolved.reasoning;
   target.reasoningParam = resolved.reasoningParam;
+  target.reasoningLevels = resolved.reasoningLevels;
   target.nativeTools = resolved.nativeTools;
   target.vision = resolved.vision;
   target.maxToolIterations = resolved.maxToolIterations;
@@ -456,7 +457,8 @@ async function chatStreamWithRetry({ model, settings, session, messages, tools, 
     try {
       const out = _templatePrompt != null
         ? await completionStream({ model, prompt: _templatePrompt, signal, onToken, onTokenCap, timeoutMs })
-        : await chatStream({ model, messages, tools, signal, onToken, onTokenCap, timeoutMs });
+        // A hop may not see the images the model before it could.
+        : await chatStream({ model, messages: model.vision === true ? messages : stripImageParts(messages, model.key), tools, signal, onToken, onTokenCap, timeoutMs });
       clearCooldown(model.providerName, accountOf(model));
       if (checkpointOpened && session) {
         await session.append({

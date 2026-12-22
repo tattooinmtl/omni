@@ -232,5 +232,20 @@ await test("probe never overwrites a user-set contextWindow", async () => {
   }
 });
 
+await test("the probe signs its request the way the provider wants (api type, extra headers)", async () => {
+  const mod = await import("../src/core/context.mjs");
+  const settings = {
+    providers: { c: { baseUrl: "https://c.example/v1", apiKey: "k", api: "anthropic", extraHeaders: { "x-team": "t1" } } },
+    models: { "c/m1": { provider: "c", id: "m1" } },
+  };
+  const origFetch = globalThis.fetch;
+  let headers = null;
+  globalThis.fetch = async (url, o) => { headers = o.headers; return new Response(JSON.stringify({ data: [{ id: "m1", context_length: 50000 }] }), { status: 200 }); };
+  try { await mod.probeAllContextWindows(settings, {}); } finally { globalThis.fetch = origFetch; }
+  assert.equal(headers["x-api-key"], "k");
+  assert.equal(headers["x-team"], "t1");
+  assert.equal(settings.models["c/m1"].contextWindowDetected, 50000);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

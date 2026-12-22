@@ -104,7 +104,8 @@ export function classifyFailure(err) {
     if (status === 429) return QUOTA_SPENT.test(msg) ? "quota" : "rate-limit";
     if (status === 402) return "quota";
     if (status === 401 || status === 403) return "auth";
-    if (status === 500 || (status >= 502 && status <= 504) || status === 529) return "server";
+    if (status === 408) return "timeout";
+    if (status >= 500 && status <= 599) return "server"; // 520-524: Cloudflare in front of a provider that is down
     return null;
   }
   const code = String(err.cause?.code || err.code || "");
