@@ -175,5 +175,26 @@ await ok("/compact takes 'now' and a focus", async () => {
   assert.match(msgs[1].content, new RegExp(COMPACTED_MARKER.replace(/[[\]]/g, "\\$&")));
 });
 
+await ok("a second mechanical compaction keeps the first request and the earlier digest", () => {
+  const msgs = history();
+  assert.equal(compactMessages(msgs, { keepTail: 2 }), true);
+  for (let round = 0; round < 6; round++) {
+    msgs.push({ role: "user", content: `follow-up ${round}` });
+    for (let i = 0; i < 5; i++) {
+      const id = `r${round}_${i}`;
+      msgs.push({ role: "assistant", content: "", tool_calls: [{ id, type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: `later/${id}.js` }) } }] });
+      msgs.push({ role: "tool", tool_call_id: id, name: "read_file", content: "x".repeat(200) });
+    }
+    msgs.push({ role: "assistant", content: "done" });
+    assert.equal(compactMessages(msgs, { keepTail: 2 }), true);
+    if (round === 0) assert.match(msgs[1].content, /src\/file0\.js/, "the first digest's trail");
+  }
+  const digest = msgs[1].content;
+  assert.match(digest, /Original request: migrate the fetch\(\) calls to apiClient/);
+  assert.match(digest, /follow-up 5/);
+  assert.equal(digest.split(COMPACTED_MARKER).length, 2, "one marker, not one per round");
+  assert.ok(digest.length < 14000, `stays bounded: ${digest.length}`);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

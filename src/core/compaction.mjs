@@ -77,13 +77,25 @@ function firstRequest(dropped) {
   return dropped.find((m) => m.role === "user" && typeof m.content === "string" && !m.content.startsWith(COMPACTED_MARKER));
 }
 
+// What an earlier compaction left, without its marker line. It holds the
+// original request, so the head stays when it has to be cut.
+function earlierDigest(dropped, goalLine) {
+  const m = dropped.find((d) => d.role === "user" && typeof d.content === "string" && d.content.startsWith(COMPACTED_MARKER));
+  if (!m) return "";
+  const body = m.content.split("\n").slice(1).join("\n").replace(goalLine, "").trim();
+  return body.length <= 6000 ? body : `${body.slice(0, 1800)}\n[… middle of the earlier digest omitted …]\n${body.slice(-4000)}`;
+}
+
 export function mechanicalDigest(dropped, { sessionGoal = null } = {}) {
+  const goalLine = sessionGoal ? `Session goal: ${String(sessionGoal).slice(0, 400)}` : "";
+  const earlier = earlierDigest(dropped, goalLine);
   const firstUser = firstRequest(dropped);
   const trail = toolTrail(dropped);
   return [
     `${COMPACTED_MARKER} Earlier conversation was condensed to fit the model's context window. Continue the task from the recent messages below.`,
-    sessionGoal ? `Session goal: ${String(sessionGoal).slice(0, 400)}` : "",
-    firstUser ? `Original request: ${firstUser.content.slice(0, 600)}` : "",
+    goalLine,
+    earlier,
+    firstUser ? `${earlier ? "Later request" : "Original request"}: ${firstUser.content.slice(0, 600)}` : "",
     trail.length ? `Tools already used (${trail.length}):\n  - ${trail.slice(-40).join("\n  - ")}` : "",
   ].filter(Boolean).join("\n");
 }
