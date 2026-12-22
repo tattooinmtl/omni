@@ -8,6 +8,58 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.89 — 2026-12-21
+
+- **Shipped:** this PR · — · TattooAI/omni-errors-audit-fixes-5d6746 · 3edeba10-155a-4a30-9cb9-1749ceadbbd1
+- 64 of the 65 medium errors of the same audit (`docs/fix_plan.md`, local); two of them were already fixed with 3.6.88. The last one, R1, waits for a decision.
+- **Your work and paid results are kept.**
+  - Editing a file that isn't UTF-8 destroyed its accents. Its bytes are kept.
+  - `move_file` replaced an existing file without a word. It refuses unless `overwrite` is asked, and it works between drives.
+  - A stopped worktree agent's edits were lost at `merge_agent`. They are committed, and an older worktree is never reused.
+  - A typo in `omni.config.json`, or an unreadable `.gwn-mcp.json`, made the next save replace the whole file. The save is refused. A damaged media `tasks.json` is set aside first.
+  - One failed download lost the links of every image already paid for. Each is saved on its own, and links that could not be fetched are listed.
+  - The Windows installer's `-Force` dropped local commits. They stay on an `omni-backup-<date>` branch. `-NoUpdate` also works in zip mode.
+  - Session records could land out of order, a second compaction lost the first request, and `/rewind` failed in very large folders.
+  - A package can no longer take a built-in skill's name, whose removal then deleted the built-in.
+- **Nothing hidden before you approve.**
+  - The permission question cut the command at 80 characters. It shows the whole command, in the terminal, in one-shot runs and in ACP editors.
+  - The browser checked only the first address for private networks. Every page load is checked, redirects, clicks and popups included.
+  - On Windows the browser starts with Chrome's sandbox, and says so if it can't.
+  - A restarted desktop helper came back without its banner and Ctrl+Alt+Esc stop key. It gets them back before it acts.
+  - Sign-ins are no longer sent to another site after a redirect, or to an address an MCP SSE server names.
+- **Models and providers.**
+  - Failover also covers 408 and every 5xx. The next model gets its own effort levels, and no images if it can't see.
+  - Tool calls without an id or an index keep their results. OpenAI reasoning models get the fields they accept.
+  - The context probe signs in the way the provider's requests do.
+- **Tools that said the wrong thing.**
+  - `find_replace` anchors match each line, `read_many_files` says where it stopped, `json_query` sorts numbers as numbers.
+  - Several JavaScript pages fetched together all returned the last one's text. Dev pages are read fresh, and results that mention a CAPTCHA count as results.
+  - Diagnostics said "looks clean" when the language server had not answered. Rename works on the current text.
+  - Reference images only go to a model that uses them.
+  - `/llama start` refuses a port another program answers on. A slow llama.cpp download goes on as long as data arrives.
+  - The code index was rebuilt at every search when it had skipped a file.
+- **Commands and servers.**
+  - `--resume` works in one-shot and headless runs, and a mistyped code is an error.
+  - `/goal resume` gets a new allowance, `/addprovider minimax` works, a removed built-in provider stays removed, and `/rewind chat` works after a compaction.
+  - `omni --serve` survives `GET //` and a token with accents, and keeps accents split between two network packets.
+  - RPC and ACP end when their client goes away during a question. A new ACP session no longer moves a running turn to another folder.
+  - MCP arguments with `&`, `%` or `|` arrive as written on Windows, and a restarted HTTP server is initialized again.
+  - `git rebase --continue` no longer waits for an editor. Turning brain sync off during a sync stays off.
+  - Also: `$&` in instructions, code blocks inside lists, Omni's own sentences saved as the user's rules, shared images `read_media_file` refused, a disk error during the runtime pack download, scrolling pages that moved under a click, the router scripts' scikit-learn import, and the README's Zed path.
+- Tests: new `lsp-client`, `packages`, `rag-index`; additions to about 38 suites. The command question was also read in the real terminal chat, rename and diagnostics tried with a real TypeScript server, the browser on a real page, and the router scripts run.
+- Still open:
+  - R1: a `/command` anywhere in a prompt runs, pasted text included. Waits for a decision, like C7 (step caps) and A6 on the low list.
+  - The low errors of the plan, and everything for Linux, macOS and Termux: `install.sh -Force` still drops local commits, and the browser starts there without a sandbox.
+  - The installer's `-Force` still drops edits that were never committed.
+  - The browser check covers page loads, not images or background requests. It doesn't apply to the user's own connected browser, and pages inside frames from another site were not tested.
+  - `copy_file` still replaces a file silently, and `write_file` on a non-UTF-8 file rewrites it as UTF-8.
+  - An MCP server that answers a lost session with something other than 404 is not initialized again.
+  - Language server: references and definitions can still use old text of other open files.
+  - `omni --rpc --resume` is still ignored. A command longer than 6000 characters is cut in the one-shot question.
+  - Folders of worktree agents that were never merged pile up under `~/.omni/worktrees`.
+  - `browser-connect` failed once with 12 other suites running at the same time, and passes alone and in later runs. `computer-use` reads real screen pixels and can fail if the screen changes.
+  - The `/logout` menu, paid image and video services, a real Zed editor and a real CUDA download were not run.
+
 ## 3.6.88 — 2026-12-21
 
 - **Shipped:** this PR · — · TattooAI/omni-errors-audit-fixes-5d6746 · 3edeba10-155a-4a30-9cb9-1749ceadbbd1
