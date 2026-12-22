@@ -8,9 +8,21 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.91 — 2026-12-22
+
+- **Shipped:** this PR · — · TattooAI/omni-tab-sidebar-missing-8733ad · fcdfe049-07b2-415d-9ace-30d80cca5fc2
+- The two test files that failed on `main` after 3.6.90 (Node 24).
+- **Closing Omni's tabs in your own browser.** On a busy PC, `browser_close` said "closed" while a tab was still open for a moment, up to 136 ms when measured. It now waits until the tabs are gone, 2 seconds at most.
+- **Tests.**
+  - `browser-connect` makes the browser answer 300 ms before the tab closes, so it fails every time without the wait. Before, it failed only on a busy PC. Its second failure, on disconnect, came from the first.
+  - `installer-runtime` gives the installed files an older date than the release's, as in a real update. Written in the same clock tick they had the same date and size, and `robocopy` skipped them. The installer itself did not change.
+- Still open:
+  - `subagent` failed once on `main` (3.6.89, Node 20) and passed on the next run. The cause was not looked for.
+  - `browser-connect` needs Node 21 or newer, so CI runs its browser part on Node 24 only.
+
 ## 3.6.90 — 2026-12-22
 
-- **Shipped:** this PR · — · TattooAI/audit-low-fixes · 3edeba10-155a-4a30-9cb9-1749ceadbbd1
+- **Shipped:** [#152](https://github.com/tattooinmtl/omni/pull/152) · 3cd21fe · TattooAI/audit-low-fixes · 3edeba10-155a-4a30-9cb9-1749ceadbbd1
 - The low errors of the same audit, and the three that waited for a decision (R1, C7, A6). That is everything on the list (`docs/fix_plan.md`, local) except the Linux, macOS and Termux items.
 - **The three decisions.**
   - A command that changes something runs only when it starts a prompt you typed, never from pasted text or from the middle of a sentence.
