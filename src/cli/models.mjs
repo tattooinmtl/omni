@@ -2,7 +2,7 @@
 // Every function takes the mutable CLI context `ctx` (see main.mjs).
 
 import { c, infoLine, warnLine, errorLine } from "../ui.mjs";
-import { saveSettings, removeProvider, resolveModel, providerKeyMissing, providerKeyEnvVar, setProviderKey, isRetiredMiniMaxId, MINIMAX_PROVIDER } from "../core/config.mjs";
+import { saveSettings, removeProvider, resolveModel, providerKeyMissing, setProviderKey, isRetiredMiniMaxId, MINIMAX_PROVIDER } from "../core/config.mjs";
 import { detectContextWindow, formatContextSize } from "../core/context.mjs";
 import { setLastProvider } from "../core/last-provider.mjs";
 import { listProviderModelDetails, probeModel, authHeaders } from "../core/provider.mjs";

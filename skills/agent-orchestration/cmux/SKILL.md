@@ -204,7 +204,7 @@ Native session-resume supported for: Claude Code, Codex, Grok, OpenCode, Pi, Amp
 echo '{"id":"1","method":"workspace.list","params":{}}' | nc -U /tmp/cmux.sock
 ```
 
-Method prefixes: `system.*`, `window.*`, `workspace.*`, `pane.*`, `surface.*`, `notification.*`, `browser.*`. Full list and Python client example in `references/socket-api.md`.
+Method prefixes: `system.*`, `window.*`, `workspace.*`, `pane.*`, `surface.*`, `notification.*`, `browser.*`.
 
 Access modes: `cmuxOnly` (default — only cmux-spawned processes), `automation` (any local process), `password`, `allowAll` (unsafe). If you hit `Failed to connect to socket`, you're likely an external process under `cmuxOnly` — switch mode in Settings > Automation or run from inside a cmux terminal.
 

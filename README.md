@@ -26,6 +26,30 @@ built-in `fetch`.
 The full record of every release is in [CHANGELOG.md](CHANGELOG.md).
 `omni --version` tells you which one you have.
 
+**3.6.88 – 3.6.90**
+- **A full audit, fixed:** every file was read, and the errors found were
+  repaired: work that could be lost, questions that hid part of what you
+  approve, text from web pages that could pass for instructions, and many
+  smaller ones.
+
+**3.6.72 – 3.6.87**
+- **Risky commands always ask:** auto mode (`/yolo`) asks before every
+  high-risk command, git commands that throw away work included.
+- **Replies that stop or come back empty are noticed:** they time out or are
+  retried instead of ending the turn in silence.
+- **Current MCP protocol**, and `/cost` counts sub-agents too.
+
+**3.6.62 – 3.6.71**
+- **Omni has its own brain:** `/brain` searches it, `/brain view` shows it live
+  in 3D on a local page, and `/brain sync` (off by default) shares it with
+  omni.brains.
+- **`/gguf-scan`** checks model files for hidden malware.
+
+**3.6.50 – 3.6.61**
+- **Termux, Linux and macOS installers** that install what they need.
+- **`/yolo`, `/feedback` and `/auto-compact`**, and /commands you can type
+  while Omi works.
+
 **3.6.49**
 - **Pick each app's brain:** the `/dashboard` Brains table has a picker per
   app: omni.brains, the Global Brain, an Obsidian vault, or none. Switch
@@ -1355,7 +1379,7 @@ each request, so providers that reject mid-conversation system messages
 
 ## Skills
 
-About 220 skills ship in `skills/`, covering languages, frameworks, creative
+188 skills ship in `skills/`, covering languages, frameworks, creative
 work, research and agent orchestration. Each is a `/slash-command`, and the
 agent can find and load them itself with `find_skill` / `invoke_skill`.
 Skills are discovered from:

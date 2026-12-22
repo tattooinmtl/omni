@@ -20,7 +20,7 @@ Review versions of short papers may have up to four (4) pages of content, plus u
 Final versions of short papers may have up to five (5) pages, plus unlimited pages for acknowledgements and references.
 For both long and short papers, all figures and tables that are part of the main text must fit within these page limits.
 
-The conference encourages submission of appendices and supplementary material, which are not required to fit within these page limits. However, review versions of papers must be self-contained: it is optional for reviewers to look at appendices or supplementary material. Please see [Appendices](#Appendices) and [Supplementary](#Supplementary Material) for more information.
+The conference encourages submission of appendices and supplementary material, which are not required to fit within these page limits. However, review versions of papers must be self-contained: it is optional for reviewers to look at appendices or supplementary material. Please see [Appendices](#appendices) and [Supplementary](#supplementary-material) for more information.
 
 Review versions should not refer, for further detail, to documents, code or data resources that are not available to the reviewers.
 
@@ -249,7 +249,7 @@ Gather the full set of references together under the unnumbered section heading 
 Place the References section before any Appendices.
 Arrange the references alphabetically by first author, rather than by order of occurrence in the text.
 
-Provide as complete a citation as possible, using a consistent format, such as the [one for Computational Linguistics](http://cljournal.org/style_guide_refs.html) or the one in the [Publication Manual of the American Psychological Association](https://apastyle.apa.org/products/publication-manual-7th-edition).
+Provide as complete a citation as possible, using a consistent format, such as the [one for Computational Linguistics](https://cljournal.org/index.php/cljournal/StyleGuide) or the one in the [Publication Manual of the American Psychological Association](https://apastyle.apa.org/products/publication-manual-7th-edition).
 Use full names for authors, not just initials.
 Authors should not rely on automated citation indices to provide accurate references for prior and related work.
 

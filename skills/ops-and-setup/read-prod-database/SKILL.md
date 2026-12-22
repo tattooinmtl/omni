@@ -79,4 +79,4 @@ psql "$URL" -X -c "select version from public.schema_migrations order by version
 
 - READ ONLY. No INSERT/UPDATE/DELETE/DDL, no `set default_transaction_read_only = off`, no write workarounds. Prod writes go through the user (migration + `schema_migrations` recording).
 - Query results contain real user data (emails, names, usage). Use them for analysis in chat, but NEVER paste PII or bulk data dumps into commits, PRs, docs, or code.
-- Setup, maintenance, and rotation details: `docs/external/supabase-readonly-agent-db-access.md`. Role SQL: `docs/database/create-agents-readonly-role.sql`.
+- Setup, maintenance and rotation: the `create-readonly-db-role` skill. If the repo keeps the role's SQL, it is usually `docs/database/create-agents-readonly-role.sql`.

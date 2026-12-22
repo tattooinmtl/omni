@@ -34,11 +34,8 @@ function zipDir(srcDir, outZip) {
     if (r.status !== 0) throw new Error(`zip failed: ${r.stderr || r.error?.message}`);
     return;
   }
-  let r = spawnSync("sh", ["-c", `cd '${srcDir}' && zip -r -q '${outZip}' .`], { encoding: "utf8" });
-  if (!r.error && r.status === 0) return;
-  r = spawnSync("sh", ["-c", `cd '${srcDir}' && tar -acf '${outZip}' *`], { encoding: "utf8" });
-  if (!r.error && r.status === 0) return;
-  throw new Error("zip failed: need `zip` or `tar`");
+  const r = spawnSync("zip", ["-r", "-q", outZip, "."], { cwd: srcDir, encoding: "utf8" });
+  if (r.error || r.status !== 0) throw new Error(`zip failed (is \`zip\` installed?): ${r.stderr || r.error?.message}`);
 }
 
 function sha256(file) {

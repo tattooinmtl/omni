@@ -10,8 +10,8 @@
 // environment variables (OMNI_<PROVIDER>_KEY): they fill in keys left "" here,
 // a key saved in the file wins.
 {
-  "defaultProvider": "nvidia",
-  "defaultModel": "nvidia/nemotron-3-ultra-550b-a55b",
+  "defaultProvider": "xkiro",
+  "defaultModel": "xkiro/mistral-medium-3.5",
   "reasoning": "medium",
   "maxToolIterations": 30,
   "diffPreview": true,

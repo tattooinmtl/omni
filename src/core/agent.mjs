@@ -19,7 +19,7 @@ import { publishActivity } from "../local/activity-bus.mjs";
 import { recordSummary } from "./brain/store.mjs";
 import {
   CHAT_MEMORY_ID, CODEGRAPH_ID, OKF_ROOT_ID,
-  TOOLS_HUB_ID, FILES_HUB_ID, SESSIONS_HUB_ID, COORDINATOR_ID,
+  TOOLS_HUB_ID, FILES_HUB_ID,
 } from "../local/graph-ids.mjs";
 import crypto from "node:crypto";
 import { extractAtomsFromMessages, captureToolActivity } from "./memory-provider.mjs";
@@ -30,7 +30,7 @@ import { UNTRUSTED_RULE } from "./untrusted.mjs";
 import { syncBackendGuidance } from "./shell-backend.mjs";
 import { classifyFailure, isContextOverflow, triggerOf, fallbackConfig, buildChain, nextHop, mayLeave, hopLabel, hopMatchesModel, accountOf, rotateReadyAccount, coolDown, cooldownOf, clearCooldown, fmtWait } from "./failover.mjs";
 import {
-  appendMetrics, writeState, toolBodyPath, hashToolBody, sessionStateDir,
+  appendMetrics, writeState, toolBodyPath, hashToolBody,
 } from "./context-mode.mjs";
 import fs from "node:fs";
 import { runHooks, hasHooks, emitStreamToken } from "./hooks.mjs";

@@ -5,7 +5,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteFileSync } from "../core/atomic-write.mjs";
-import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { fdPath, INSTALL_ROOT } from "../paths.mjs";
 import { findEntries } from "../tools/node-search.mjs";

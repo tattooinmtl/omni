@@ -16,14 +16,14 @@ import sys
 from pathlib import Path
 
 try:
-    from sklearn.feature_extraction.text import HashingVectorizer
-    from sklearn.linear_model import LogisticRegression
     from sklearn.model_selection import train_test_split
     from sklearn.metrics import classification_report, accuracy_score
-    from sklearn.pipeline import Pipeline
 except ImportError:
     print("ERROR: sklearn not installed. Run: pip install scikit-learn>=1.3", file=sys.stderr)
     sys.exit(1)
+
+# The model train.py ships, so what is measured here is what runs.
+from train import build_pipeline
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -56,26 +56,6 @@ def load_seed(path: Path) -> tuple[list[str], list[str]]:
 
 
 # ---------------------------------------------------------------------------
-# Build pipeline (mirrors train_intent_model.py)
-# ---------------------------------------------------------------------------
-def make_pipeline() -> Pipeline:
-    return Pipeline([
-        ("hasher", HashingVectorizer(
-            n_features=2**16,
-            alternate_sign=False,
-            ngram_range=(1, 2),
-            stop_words="english",
-        )),
-        ("clf", LogisticRegression(
-            max_iter=1000,
-            C=1.0,
-            class_weight="balanced",
-            random_state=42,
-        )),
-    ])
-
-
-# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 def main() -> None:
@@ -93,7 +73,7 @@ def main() -> None:
     print(f"  Train: {len(X_train)}  Test: {len(X_test)}")
 
     print("Training ...")
-    pipeline = make_pipeline()
+    pipeline = build_pipeline()
     pipeline.fit(X_train, y_train)
 
     y_pred = pipeline.predict(X_test)
