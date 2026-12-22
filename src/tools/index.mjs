@@ -87,6 +87,16 @@ function clip(s) {
   return s.length > MAX_OUTPUT ? s.slice(0, MAX_OUTPUT) + "\n…[truncated]" : s;
 }
 
+// For a command's output: the end says how it went (the last error, the exit
+// code), so what is too long is cut in the middle.
+const OUTPUT_HEAD = 10000;
+function clipMiddle(s) {
+  s = String(s);
+  if (s.length <= MAX_OUTPUT) return s;
+  const cut = s.length - MAX_OUTPUT;
+  return s.slice(0, OUTPUT_HEAD) + `\n…[truncated: ${cut} characters left out here]\n` + s.slice(OUTPUT_HEAD + cut);
+}
+
 // Atomic file write — see core/atomic-write.mjs. Re-exported here because
 // the memory store in core/ needs the same helper and cannot import this
 // module (tools/index.mjs imports core/, not the other way round).
@@ -649,7 +659,7 @@ async function runShellCommand({ command, timeout_ms = 120000, allow_unsafe = fa
         if (inv.kind === "docker" && /No such container/i.test(out)) forgetContainer(inv.container);
         out = `[ran in ${inv.where}${inv.created ? "; container just created" : ""}]\n` + out.trim();
       }
-      resolveRun(clip(out.trim()));
+      resolveRun(clipMiddle(out.trim()));
     };
 
     child.on("error", (e) => { spawnError = e; finish(); });
@@ -3410,7 +3420,8 @@ function stopManagedProcess(id) {
   const rec = managedProcesses.get(id);
   if (!rec) throw new Error(`process not found: ${id}`);
   if (rec.status === "running") {
-    rec.child.kill();
+    // The whole tree: the shell is only the parent of the server it started.
+    killTree(rec.child, { signal: "SIGTERM" });
     rec.remoteKill?.().catch?.(() => {});
     rec.status = "stopping";
     return `stopping ${id}`;
