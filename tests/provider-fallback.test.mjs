@@ -24,6 +24,7 @@ const imp = (p) => import(pathToFileURL(path.join(root, p)).href);
 const { runTurn } = await imp("src/core/agent.mjs");
 const { resolveModel, loadSettings } = await imp("src/core/config.mjs");
 const fo = await imp("src/core/failover.mjs");
+const { setPermissionMode } = await imp("src/core/permission-mode.mjs");
 const { runFallbackCommand } = await imp("src/cli/fallback-cmd.mjs");
 
 let pass = 0, fail = 0;
@@ -370,6 +371,44 @@ await ok("a failover hop brings its own effort levels, and gets no image it can'
   assert.doesNotMatch(bodies[1], /image_url/, "the blind one did not");
   assert.match(bodies[1], /image omitted/);
   assert.deepEqual(model.reasoningLevels, ["high", "xhigh"]);
+});
+
+await ok("the built-in chain asks before another provider gets the conversation", async () => {
+  const run = async (answer, { fallback, mode: permMode = "default" } = {}) => {
+    reset();
+    fo.setLeaveAnswer(null);
+    mode["k-alpha"] = 401;
+    const settings = makeSettings();
+    settings.fallback = fallback;
+    settings.providers.nvidia = { baseUrl: `${base}/nv/v1`, apiKey: "k-nv", accounts: { nvidia1: "k-nv" }, activeAccount: "nvidia1", label: "NV" };
+    settings.models["nvidia/nemotron-3-ultra-550b-a55b"] = { provider: "nvidia", id: "n", maxTokens: 256 };
+    const asked = [];
+    const confirmTool = answer === undefined ? null : async (name, summary) => { asked.push(`${name}: ${summary}`); return answer; };
+    const session = new MockSession();
+    hits = [];
+    setPermissionMode(permMode);
+    const go = () => runTurn({ model: resolveModel(settings, "alpha/m1"), settings, messages: [{ role: "user", content: "hello" }], session, maxIterations: 1, diffPreview: false, confirmTool });
+    try { await go(); const first = [...hits]; hits = []; fo.clearCooldowns(); await go(); return { asked, first, second: hits, settings, session }; }
+    finally { setPermissionMode("default"); }
+  };
+  const no = await run("n");
+  assert.deepEqual([no.first, no.second], [["k-alpha"], ["k-alpha"]], "refused: nvidia never sees it");
+  assert.equal(no.asked.length, 1, "asked once for the session");
+  assert.match(no.asked[0], /^failover: alpha is failing: send this conversation to nvidia/);
+  const yes = await run("y");
+  assert.deepEqual(yes.first, ["k-alpha", "k-nv"]);
+  assert.equal(yes.asked.length, 1);
+  assert.equal(yes.settings.fallback, undefined, "y is not saved");
+  const always = await run("a");
+  assert.deepEqual(always.settings.fallback, { ask: false });
+  assert.equal(fo.fallbackConfig(always.settings).askFirst, false);
+  // Nobody to ask, auto mode, or a chain of the user's own: it goes.
+  assert.deepEqual((await run(undefined)).first, ["k-alpha", "k-nv"]);
+  const auto = await run("n", { mode: "auto" });
+  assert.deepEqual([auto.first, auto.asked], [["k-alpha", "k-nv"], []]);
+  const own = await run("n", { fallback: { chain: ["gamma/m3"] } });
+  assert.deepEqual([own.first, own.asked], [["k-alpha", "k-gamma"], []]);
+  fo.setLeaveAnswer(null);
 });
 
 server.close();

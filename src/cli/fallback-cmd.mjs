@@ -34,7 +34,7 @@ function show(ctx) {
   const cfg = fallbackConfig(settings);
   const now = Date.now();
   infoLine(`fallback: ${cfg.enabled ? "on" : "off (requests stay on the chosen model; accounts still rotate on a rate limit)"}` +
-    `${cfg.custom ? "" : " · built-in chain"}`);
+    `${cfg.custom ? "" : ` · built-in chain${cfg.askFirst ? " (asks before another provider gets the chat)" : ""}`}`);
   infoLine(`moves on after: ${[...cfg.on].join(", ") || "nothing"} · timeout ${cfg.timeoutMs ? `${Math.round(cfg.timeoutMs / 1000)}s` : "off"}` +
     ` · back to your model when it cools down: ${cfg.returnToPrimary ? "yes" : "no"}`);
   const model = ctx.model;

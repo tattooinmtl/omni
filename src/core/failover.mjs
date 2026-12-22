@@ -13,6 +13,7 @@
 //     on: ["rate-limit", "server", "timeout", "auth"],   // what makes it move on
 //     timeoutMs: 45000,                    // no reply headers in this long = timeout
 //     returnToPrimary: true,               // go back to the chosen model once it cools down
+//     ask: true,                           // built-in chain only: ask before another provider gets the chat
 //   }
 // A hop is a model key from settings.models, optionally "@account" to pin one
 // of the provider's accounts. Without settings.fallback, DEFAULT_CHAIN is used
@@ -129,7 +130,28 @@ export function fallbackConfig(settings) {
     on: new Set(on),
     timeoutMs: Number.isFinite(t) && t >= 0 ? t : DEFAULT_TIMEOUT_MS,
     returnToPrimary: f.returnToPrimary !== false,
+    // The built-in chain can lead to a provider the user never chose for this
+    // chat, just because its key is there: ask before the first such switch.
+    askFirst: !Array.isArray(f.chain) && f.ask !== false,
   };
+}
+
+// The user's answer, for this Omni process: null until asked.
+let leaveAnswer = null;
+export function setLeaveAnswer(v) { leaveAnswer = v; }
+
+// May the conversation go to `hop`, away from the provider the user chose?
+// ask() → "y" (this session), "a" (always: remember() saves it) or no. With
+// nobody to ask (ask null: a script, a sub-agent) it goes, and says so.
+export async function mayLeave(cfg, fromProvider, hop, { ask = null, remember = null } = {}) {
+  if (!cfg.askFirst || hop.providerName === fromProvider) return true;
+  if (leaveAnswer === null) {
+    if (!ask) return true;
+    const a = String((await ask()) || "").trim().toLowerCase();
+    leaveAnswer = /^(y|yes|a|always)$/.test(a);
+    if (/^a/.test(a)) await remember?.();
+  }
+  return leaveAnswer;
 }
 
 // "model/key@account" → { spec, modelKey, providerName, account }

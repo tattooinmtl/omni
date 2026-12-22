@@ -272,12 +272,17 @@ the failure:
 - **Server error (5xx), no reply, or dropped connection:** tried once more on
   the same hop, then on a hop with a different endpoint.
 
+With the built-in chain, Omni asks before the first switch to another
+provider, because that provider then gets the conversation. `y` allows it for
+this session, `a` always. A chain you set yourself, auto mode, and runs with
+nobody to ask switch without asking, and say so.
+
 A key that failed is left alone for a while: as long as the provider's
 `retry-after` says, or 1 minute after a 429, 1 hour after a spent quota, and
 6 hours after a rejected key. Later steps and sub-agents skip it too. Once
 your own model's wait is over, the next request goes back to it.
 
-A provider that sends no reply within 120 s counts as down. Local servers
+A provider that sends no reply within 45 s counts as down. Local servers
 (`localhost`) are exempt, unless that provider sets its own `timeoutMs`.
 
 ```powershell
@@ -667,9 +672,12 @@ box stays usable while the agent works:
   queued; Shift+drag still selects text, `OMNI_MOUSE=0` turns clicks off.
 - **Several /commands and /skills in one prompt:** `/brainstorming /python
   make a game`, `/python /auto-compact 80 /compact make a game`, and `make a
-  game with /brainstorming and /compact` all run every `/command` in order,
-  load every `/skill`, and send the remaining prompt text for one turn. Each
-  recognised name shows in blue.
+  game with /brainstorming` run every `/command` in order, load every
+  `/skill`, and send the remaining prompt text for one turn. Skills and
+  commands that only show something (`/status`, `/diff`…) work anywhere. A
+  command that changes something runs only at the start, before any text, so
+  `explain what /clear does` clears nothing. Names inside a multi-line paste
+  never run. Each name that will run shows in blue.
 - **`/btw <note>` while the agent works** goes straight into the running turn.
   The agent reads it at its next step and adjusts without stopping.
 - **Esc** interrupts the turn, including a running shell command. Arrow keys

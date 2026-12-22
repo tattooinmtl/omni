@@ -27,7 +27,7 @@ import { syntheticUser, recordFor } from "./synthetic.mjs";
 import { evictOldImages, imageLabel, toolResultContent } from "./image-context.mjs";
 import { UNTRUSTED_RULE } from "./untrusted.mjs";
 import { syncBackendGuidance } from "./shell-backend.mjs";
-import { classifyFailure, isContextOverflow, triggerOf, fallbackConfig, buildChain, nextHop, hopLabel, hopMatchesModel, accountOf, rotateReadyAccount, coolDown, cooldownOf, clearCooldown, fmtWait } from "./failover.mjs";
+import { classifyFailure, isContextOverflow, triggerOf, fallbackConfig, buildChain, nextHop, mayLeave, hopLabel, hopMatchesModel, accountOf, rotateReadyAccount, coolDown, cooldownOf, clearCooldown, fmtWait } from "./failover.mjs";
 import {
   appendMetrics, writeState, toolBodyPath, hashToolBody, sessionStateDir,
 } from "./context-mode.mjs";
@@ -375,7 +375,7 @@ const KIND_TEXT = {
 // rateLimitFailFast: a 429 that account rotation and the failover chain can't
 // absorb is thrown at once instead of backed off — for a caller with a better
 // place to go (self_review falls back to the session's own model).
-async function chatStreamWithRetry({ model, settings, session, messages, tools, signal, onToken, _templatePrompt, allowFailover = true, rateLimitFailFast = false }) {
+async function chatStreamWithRetry({ model, settings, session, messages, tools, signal, onToken, _templatePrompt, allowFailover = true, rateLimitFailFast = false, confirmTool = null }) {
   let attempt = 0;
   let rotations = 0;
   let sameHopTries = 0;
@@ -401,6 +401,16 @@ async function chatStreamWithRetry({ model, settings, session, messages, tools, 
   }
 
   let chain = failover ? buildChain(settings, model) : { hops: [], index: -1 };
+  // Another provider would get this conversation: the user's call (mayLeave).
+  const allowed = (hop) => {
+    const from = model._failoverPrimary?.providerName || model.providerName;
+    return mayLeave(cfg, from, hop, {
+      ask: confirmTool && getPermissionMode() !== "auto"
+        ? () => confirmTool("failover", `${from} is failing: send this conversation to ${hop.providerName} (${hop.modelKey}) instead?`, { gate: "failover", autoOk: true })
+        : null,
+      remember: () => { settings.fallback = { ...(settings.fallback || {}), ask: false }; return Promise.resolve(saveSettings(settings)).catch(() => {}); },
+    });
+  };
   const markTried = () => { tried.add(`${where()} ${model.key}`); tried.add(`${model.providerName} ${model.key}`); };
   const goTo = async (hop, kind, msg) => {
     if (!model._failoverPrimary) {
@@ -432,7 +442,7 @@ async function chatStreamWithRetry({ model, settings, session, messages, tools, 
     const cd = cooldownOf(model.providerName, accountOf(model));
     if (cd) {
       const { hop } = nextHop(chain, settings, { tried });
-      if (hop) {
+      if (hop && await allowed(hop)) {
         markTried();
         warnLine(`${where()} is cooling down for ${fmtWait(cd.until - Date.now())} (${cd.kind}) — using ${hopLabel(hop)} (${hop.modelKey})`);
         await goTo(hop, cd.kind, cd.message || cd.kind);
@@ -512,9 +522,19 @@ async function chatStreamWithRetry({ model, settings, session, messages, tools, 
         }
       }
 
+      let dest = null;
       if (moving && chain.hops.length > 1) {
         markTried();
-        const { hop, skipped } = nextHop(chain, settings, { tried, avoidBaseUrl: outage ? failedBaseUrl : null });
+        dest = nextHop(chain, settings, { tried, avoidBaseUrl: outage ? failedBaseUrl : null });
+        if (dest.hop && !(await allowed(dest.hop))) {
+          // Staying: this model is all there is, so only waiting is left.
+          chain = { ...chain, hops: [chain.hops[chain.index]], index: 0 };
+          warnLine(`staying on ${where()} (/fallback shows the chain)`);
+          dest = null;
+        }
+      }
+      if (dest) {
+        const { hop, skipped } = dest;
         if (hop) {
           warnLine(`${KIND_TEXT[kind]} (${head.slice(0, 60)})`);
           warnLine(`switching to ${hopLabel(hop)} (${hop.modelKey}) and retrying…`);
@@ -1372,6 +1392,7 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
           signal,
           _templatePrompt: prompt,
           rateLimitFailFast,
+          confirmTool,
           onToken(token) {
             tokenCount++;
             router.onToken(token);
@@ -1412,6 +1433,7 @@ export async function runTurn({ model, settings = null, messages, session, maxIt
           tools: hopTextTools ? null : hopTools,
           allowFailover: hopModel === model,
           rateLimitFailFast,
+          confirmTool,
           signal,
           // Always count real deltas so the generation panel's token/TPS
           // readout is accurate. In text-tools mode we still skip routing

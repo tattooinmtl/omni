@@ -1204,7 +1204,7 @@ export function resolveModel(settings, modelKey) {
     // The known-provider check sits ABOVE the settings-level value because
     // a user's saved settings.json typically has `maxToolIterations: 30`
     // seeded by loadSettings from DEFAULT_SETTINGS — that's a default, not
-    // a deliberate override, so the name-based cap (500 for minimax) has
+    // a deliberate override, so the name-based cap (200 for minimax) has
     // to take precedence. A user who actually wants a different cap for
     // a specific model sets it on that model's entry (top of the chain).
     maxToolIterations: m.maxToolIterations
@@ -1223,7 +1223,7 @@ export function resolveModel(settings, modelKey) {
 //
 // Per-provider rate limits (as confirmed against the live APIs/docs):
 //   minimax      200 per prompt (then toolLimitPause waits and resumes)
-//   xai          no binding request limit even at Tier 0 (≥37 RPS, no daily
+//   xai, grok    no binding request limit even at Tier 0 (≥37 RPS, no daily
 //                cap — docs.x.ai/docs/rate-limits); 200 is a runaway-cost
 //                guard, not 429 avoidance
 //   kimi/moonshot 100 RPM at Tier1 ($10 recharge, the realistic agent floor),
@@ -1242,7 +1242,7 @@ function knownProviderMaxIterations(providerName) {
   if (!providerName) return null;
   const n = String(providerName).toLowerCase();
   if (n.includes("minimax")) return MINIMAX_MAX_TOOL_ITERATIONS;
-  if (n.includes("xai")) return 200;
+  if (n.includes("xai") || n.includes("grok")) return 200;
   if (n.includes("kimi") || n.includes("moonshot")) return 100;
   if (n.includes("nvidia")) return 40;
   if (n.includes("agnes")) return 30;
