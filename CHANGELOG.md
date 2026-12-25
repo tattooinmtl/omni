@@ -12,7 +12,7 @@ entries were rebuilt from git history).
 
 - **Shipped:** this PR · — · TattooAI/checkpoint-snapshot-perf-171530 · a8c72978-715b-428a-a1fb-40bec76b63b9
 - **Omni never copies a repository onto your disk without your yes.** Asked whether `C:\models` held the right llama.cpp, it ran a full-history `git clone` (1.2 GB) with no question.
-  - It asks and waits in every mode, `/yolo` included. No permission setting, no `allow_unsafe` and no `/yolo` typed at the question answers it. A yes, or "always", covers that one clone. With no one to ask (`omni -p`, a scheduled job) it is refused.
+  - It asks and waits in every mode, `/yolo` included. No permission setting, no `allow_unsafe` and no `/yolo` typed at the question answers it. A yes covers that one clone, and the question offers no "always" (`[y/N, this time only]`). With no one to ask (`omni -p`, a scheduled job) it is refused.
   - Covered: `git clone`, the `git_clone` tool, `gh`/`glab repo clone`, `gh repo fork --clone`, submodules, a repository's zip or tarball, `degit`, and a clone inside `execute_code`, `run_test`, `start_process` or `process_input`.
   - The question says when the full history comes along (no `--depth 1`). After a no, the model is told not to get the repository another way.
   - The system prompt says to look for a copy on the PC first, fetch single files instead, clone with `--depth 1`, and delete temporary folders it made.
@@ -21,7 +21,7 @@ entries were rebuilt from git history).
 - **Model files stay out of checkpoints even when a `.gitignore` takes them back in**, as every llama.cpp does for `ggml-vocab-*.gguf` (213 MB in `C:\models`). The same goes for archives, disk images and media.
 - A folder that was only slow to checkpoint is tried again after a day, not a week (`settings.checkpoints.slowRetryDays`). Too big stays a week.
 - Dropped checkpoints free their space when it is in a pack too; `git prune` alone never touched packs.
-- Tests: `clone-gate` (9, one drives the real program), `checkpoints` (+4), `permission-mode` (+1).
+- Tests: `clone-gate` (10, one drives the real program), `checkpoints` (+4), `permission-mode` (+1).
 - Still open:
   - A clone hidden inside a script file, a build step (CMake FetchContent, npm git dependencies), `git fetch` of a URL into an empty repository, or another agent that Omni starts (`opencode`) is not seen by the check.
   - A first checkpoint of 10,000 files or more can still pass the 20 s limit: `C:\models` did, at 20.4 s, so it stays without checkpoints. Nothing is left behind when that happens.

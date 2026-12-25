@@ -505,7 +505,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
   // `info.autoOk`: turning auto mode on (/yolo) while this is asked answers
   // it yes. A delete or high-risk command never has it, so it is asked again.
   ctx.confirmToolUse = async function confirmToolUse(name, summary, info = {}) {
-    const { detail, question } = confirmQuestion(name, summary);
+    const { detail, question } = confirmQuestion(name, summary, 80, { once: info?.once });
     if (detail) console.log(detail);
     return ctx.askLine(question, {
       recheck: () => (info?.autoOk && getPermissionMode() === "auto" ? "y" : null),

@@ -1025,7 +1025,8 @@ export async function checkPermission(name, summary, permissions, confirmTool, a
 // silently through a tool.
 //
 // Copying a whole repository (copiesRepo in tools/index.mjs) is one of these:
-// it asks in every mode, each time, and a yes covers that one call only.
+// it asks in every mode, each time, a yes covers that one call only, and
+// there is no "always" to answer.
 export const SHELL_GATED_TOOLS = new Set(["run_shell", "run_test", "start_process"]);
 export async function checkCommandRisk(name, args, confirmTool) {
   const shell = SHELL_GATED_TOOLS.has(name);
@@ -1042,8 +1043,9 @@ export async function checkCommandRisk(name, args, confirmTool) {
   // The question names what it is about: the whole command, or the tool's target.
   const target = shell ? "" : `${argSummary(name, args || {})}: `;
   const what = shell ? `: ${command}` : "";
-  const answer = String((await confirmTool(name, `⚠ ${risk.copiesRepo ? "COPIES A REPO" : risk.level === "blocked" ? "HIGH RISK" : "DELETE"} — ${target}${risk.reason}${what}`, { gate: "risk", autoOk: false })) || "").trim().toLowerCase();
-  if (answer === "y" || answer === "yes" || answer === "a" || answer === "always") {
+  const answer = String((await confirmTool(name, `⚠ ${risk.copiesRepo ? "COPIES A REPO" : risk.level === "blocked" ? "HIGH RISK" : "DELETE"} — ${target}${risk.reason}${what}`, { gate: "risk", autoOk: false, once: Boolean(risk.copiesRepo) })) || "").trim().toLowerCase();
+  // once: the question offers no "always" (a clone), so it isn't a yes either.
+  if (answer === "y" || answer === "yes" || (!risk.copiesRepo && (answer === "a" || answer === "always"))) {
     return { allowed: true, approvedUnsafe: true };
   }
   return { allowed: false, message: `DENIED: the user declined this high-risk command (${risk.reason}).${risk.copiesRepo ? ` ${NO_OTHER_WAY}` : ""}` };

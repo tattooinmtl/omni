@@ -102,7 +102,7 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
   registerHook({ event: "StreamToken", name: "omni-acp", source: "omni-acp", fn: ({ token }) => { write?.(token); } });
 
   // The editor's permission dialog stands in for the terminal's y/N/a.
-  ctx.confirmToolUse = async (tool, summary) => {
+  ctx.confirmToolUse = async (tool, summary, info = {}) => {
     if (!current) return "n";
     const toolCallId = `perm_${crypto.randomBytes(4).toString("hex")}`;
     const r = await request("session/request_permission", {
@@ -112,7 +112,7 @@ export function startAcp(ctx, { emit, input = process.stdin, onExit = () => proc
         ...(String(summary || "").length > 200 ? { content: [{ type: "content", content: { type: "text", text: String(summary) } }] } : {}) },
       options: [
         { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
-        { optionId: "allow-always", name: "Allow for this session", kind: "allow_always" },
+        ...(info?.once ? [] : [{ optionId: "allow-always", name: "Allow for this session", kind: "allow_always" }]),
         { optionId: "reject-once", name: "Reject", kind: "reject_once" },
       ],
     });

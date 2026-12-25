@@ -81,10 +81,22 @@ await test("it waits for the answer, and only a yes lets it through", async () =
   }
 });
 
-await test("a yes, even 'always', covers that one clone: the next one asks again", async () => {
+await test("a yes covers that one clone: the next one asks again", async () => {
   let n = 0;
-  for (let i = 0; i < 3; i++) await gateToolCall("run_shell", { command: `git clone ${URL_}` }, { confirmTool: async () => { n++; return "a"; } });
+  for (let i = 0; i < 3; i++) await gateToolCall("run_shell", { command: `git clone ${URL_}` }, { confirmTool: async () => { n++; return "y"; } });
   assert.equal(n, 3);
+});
+
+await test("there is no 'always': the question doesn't offer it, and it isn't a yes", async () => {
+  const { confirmQuestion } = await load("src/cli/oneshot-ask.mjs");
+  for (const answer of ["a", "always"]) {
+    let info;
+    const g = await gateToolCall("git_clone", { url: URL_ }, { confirmTool: async (n, s, i) => { info = i; return answer; } });
+    assert.equal(g.permission.allowed, false, answer);
+    assert.equal(info.once, true);
+  }
+  assert.match(confirmQuestion("git_clone", "x", 80, { once: true }).question, /\[y\/N, this time only\]/);
+  assert.match(confirmQuestion("write_file", "x").question, /a=always/, "other questions keep it");
 });
 
 await test("no one to ask: refused, in every mode", async () => {
@@ -176,6 +188,7 @@ await test("omni itself: auto mode waits; no answer and a no clone nothing, a ye
     let turn = send("prompt", { text: "do I have the right version?" });
     let q = await question(0);
     assert.match(q.summary, /COPIES A REPO.*full history/);
+    assert.equal(q.once, true);
     await new Promise((r) => setTimeout(r, 1500));
     assert.ok(!has("no"), "cloned before the answer");
     await send("confirm", { requestId: q.requestId, answer: "n" });
