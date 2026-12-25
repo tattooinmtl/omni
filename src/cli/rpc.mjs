@@ -30,6 +30,8 @@ import { turnMaxIterations, resolveModel } from "../core/config.mjs";
 import { submitPromptHooks } from "../core/hooks.mjs";
 import { getPermissionMode, setPermissionMode, modeLabel } from "../core/permission-mode.mjs";
 import { Checkpointer, sweepCheckpoints } from "../core/checkpoints.mjs";
+import { sweepSessionTemps } from "../core/session-temp.mjs";
+import { startArchive } from "../core/session-archive.mjs";
 import { streamSessionEvents } from "./headless.mjs";
 import { dispatchCommand, slashKind, findCommand, parseSlashLine } from "./commands.mjs";
 import { applySkill, applySkills, evictEphemeralSkillMessages } from "./helpers.mjs";
@@ -53,11 +55,12 @@ export async function startRpc(ctx, { emit, input = process.stdin, onExit = () =
     emit({ ...event, requestId });
   });
   // The REPL asks in the prompt box; here the client answers by request id.
-  ctx.confirmToolUse = (tool, summary) => ask({ type: "confirm", tool, summary: String(summary || "") }, "n");
+  // once: "a" is not an answer here (copying a repository).
+  ctx.confirmToolUse = (tool, summary, info = {}) => ask({ type: "confirm", tool, summary: String(summary || ""), ...(info?.once ? { once: true } : {}) }, "n");
   ctx.askUser = ({ question, options = [] }) => ask({ type: "question", question, options }, "(no answer: the client disconnected)");
   ctx.askLine = (q) => ask({ type: "question", question: String(q).replace(/\x1b\[[0-9;]*m/g, "").trim(), options: [] }, "");
   ctx.checkpointer = ctx.settings.checkpoints === false ? null : new Checkpointer({ limits: ctx.settings.checkpoints });
-  setTimeout(() => { sweepCheckpoints({ limits: ctx.settings.checkpoints }).catch(() => {}); }, 10000).unref?.();
+  setTimeout(() => { sweepCheckpoints({ limits: ctx.settings.checkpoints }).catch(() => {}); sweepSessionTemps().catch(() => {}); startArchive(); }, 10000).unref?.();
 
   // Session records become events. /fork and /clear swap ctx.session, so
   // the wrap is checked before every turn.

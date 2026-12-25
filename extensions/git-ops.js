@@ -180,7 +180,8 @@ export default {
         name: "git_clone",
         description:
           "Clone a remote repository into a local directory. " +
-          "Wraps `git clone`. The clone destination must stay inside the current workspace directory.",
+          "Wraps `git clone`. The clone destination must stay inside the current workspace directory. " +
+          "Always asks the user first, in every mode. Pass depth: 1 unless they want the history.",
         parameters: {
           type: "object",
           properties: {

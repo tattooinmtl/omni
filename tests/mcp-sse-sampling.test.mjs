@@ -135,7 +135,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   }
   send({ jsonrpc: "2.0", id: msg.id, result });
 });
-setInterval(() => {}, 1 << 30);
+process.stdin.on("end", () => process.exit()); // the test is over: don't stay behind
 `);
 
 await new Promise((r) => sseServer.listen(0, "127.0.0.1", r));

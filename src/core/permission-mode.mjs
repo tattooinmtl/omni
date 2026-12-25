@@ -120,6 +120,40 @@ function writesAnyway(cmd) {
   return !args.every((w) => LISTS.test(w) || LOOKS.test(w) || (listing && !w.startsWith("-")));
 }
 
+// Does a whole command line only look? Wider than isReadOnlyCommand, and only
+// for deciding whether a checkpoint is due (plan mode keeps the strict one):
+// several looking commands in a row, and any program asked for its version or
+// help. "git log; git branch -a" and "llama-server.exe --version" used to
+// count as changes, so a question about a folder snapshotted all of it.
+const LOOKING_STEP = /^(?:cd|chdir|set-location|sl|echo|write-host|write-output|select-object|sort-object|measure-object|format-(?:table|list|wide)|out-string|out-null|get-item|get-process|get-command|get-filehash|resolve-path|sort|uniq|hostname|whoami)\b/i;
+const VERSION_OR_HELP = /^(?:&\s*)?(?:"[^"]+"|'[^']+'|[^\s"']+)\s+(?:--version|--help|-version)$/i;
+// Inside quotes ; & | > are only text ("dory|nemotron").
+const plainQuotes = (s) => s.replace(/"[^"]*"|'[^']*'/g, (q) => q.replace(/[;&|>\r\n]/g, "."));
+export function onlyLooks(command) {
+  const cmd = String(command || "").replace(/\d?>&\d|\d?>\s*(?:\$null|\/dev\/null|nul\b)/gi, " ");
+  // Anything that can run a command inside another, or hide where one ends.
+  if (!cmd.trim() || /\$\(|`|\\["']|[\u2018-\u201e]/.test(cmd)) return false;
+  const steps = [];
+  let step = "", quote = "";
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    if (quote) { step += ch; if (ch === quote) quote = ""; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; step += ch; continue; }
+    if (/[(){}<>]/.test(ch)) return false;
+    if (ch === "&" && cmd[i + 1] !== "&") {
+      if (step.trim()) return false; // "x &" runs in the background
+      step += ch; // PowerShell's call operator: & "C:\x.exe"
+      continue;
+    }
+    if (/[;|&\r\n]/.test(ch)) { steps.push(step); step = ""; if (cmd[i + 1] === ch) i++; continue; }
+    step += ch;
+  }
+  if (quote) return false;
+  steps.push(step);
+  return steps.map((s) => s.trim()).filter(Boolean).every((s) =>
+    LOOKING_STEP.test(s) || VERSION_OR_HELP.test(s) || isReadOnlyCommand(plainQuotes(s).replace(/^git\s+-C\s+(?:"[^"]*"|'[^']*'|\S+)/, "git")));
+}
+
 // Is this call allowed in plan mode?
 export function planModeAllows(name, args = {}) {
   if (READ_ONLY_TOOLS.has(name)) return true;
@@ -136,7 +170,7 @@ export function planModeAllows(name, args = {}) {
 
 // Does this call change anything? (Checkpoints are taken before the first one.)
 export function isMutatingCall(name, args = {}) {
-  if (name === "run_shell") return !isReadOnlyCommand(args?.command);
+  if (name === "run_shell") return !isReadOnlyCommand(args?.command) && !onlyLooks(args?.command);
   if (name === "project_todo" || name === "spawn_agent" || name === "self_review" || name === "rag_index") return false;
   return !planModeAllows(name, args);
 }

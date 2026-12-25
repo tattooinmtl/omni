@@ -19,11 +19,11 @@ import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { htmlToMarkdown, budgetText } from "../src/core/html-markdown.mjs";
 import { HOME } from "../src/core/config.mjs";
 import { atomicWriteFileSync } from "../src/core/atomic-write.mjs";
+import { sessionTempDir } from "../src/core/session-temp.mjs";
 import { fenceUntrusted } from "../src/core/untrusted.mjs";
 import { vendorDir } from "../src/local/runtime-pack.mjs";
 import { searchChain, formatResults } from "../src/integrations/web-backends.mjs";
@@ -451,7 +451,7 @@ const PDF_HINT = process.platform === "win32"
 async function pdfText(bytes) {
   const bin = findPdftotext();
   if (!bin) return { error: `web_fetch: that URL is a PDF, and reading it needs pdftotext, which isn't installed. ${PDF_HINT}, then try again.` };
-  const tmp = path.join(os.tmpdir(), `omni-pdf-${process.pid}-${crypto.randomBytes(4).toString("hex")}.pdf`);
+  const tmp = path.join(sessionTempDir(), `omni-pdf-${process.pid}-${crypto.randomBytes(4).toString("hex")}.pdf`);
   fs.writeFileSync(tmp, bytes);
   try {
     const out = await new Promise((resolve, reject) => {

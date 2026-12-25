@@ -40,6 +40,8 @@ import { shouldOfferLearning, learnPrompt } from "../core/skill-learn.mjs";
 import { unreadCount } from "../core/scheduler.mjs";
 import { getPermissionMode, cyclePermissionMode, modeLabel } from "../core/permission-mode.mjs";
 import { Checkpointer, sweepCheckpoints, formatBytes } from "../core/checkpoints.mjs";
+import { sweepSessionTemps } from "../core/session-temp.mjs";
+import { startArchive } from "../core/session-archive.mjs";
 import { updateNotice, refreshUpdateCacheInBackground } from "../integrations/update-check.mjs";
 import { PasteFilter, pasteInsertion, expandPastes, PASTE_START, PASTE_END } from "./paste.mjs";
 import { createFooter, stripAnsi } from "./footer.mjs";
@@ -505,7 +507,7 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
   // `info.autoOk`: turning auto mode on (/yolo) while this is asked answers
   // it yes. A delete or high-risk command never has it, so it is asked again.
   ctx.confirmToolUse = async function confirmToolUse(name, summary, info = {}) {
-    const { detail, question } = confirmQuestion(name, summary);
+    const { detail, question } = confirmQuestion(name, summary, 80, { once: info?.once });
     if (detail) console.log(detail);
     return ctx.askLine(question, {
       recheck: () => (info?.autoOk && getPermissionMode() === "auto" ? "y" : null),
@@ -829,6 +831,11 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
   const sweepTimer = setTimeout(() => {
     sweepCheckpoints({ limits: ctx.settings.checkpoints }).then((r) => {
       if (r.freedBytes > 50 * 1024 * 1024) noteLine(`cleared ${formatBytes(r.freedBytes)} of old checkpoints`);
+    }).catch(() => {});
+    startArchive(); // logs untouched for 30 days: compressed, still resumable
+    // Temp folders of sessions that crashed (core/session-temp.mjs).
+    sweepSessionTemps().then((r) => {
+      if (r.bytes > 50 * 1024 * 1024) noteLine(`cleared ${formatBytes(r.bytes)} of temp files from sessions that are gone`);
     }).catch(() => {});
   }, 10000);
   sweepTimer.unref?.();

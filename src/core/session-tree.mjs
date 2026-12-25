@@ -6,10 +6,10 @@
 // resumed from, oldest first.
 
 import path from "node:path";
-import fs from "node:fs";
+import { listSessionLogs, plainLogPath } from "./session-log.mjs";
 import { projectSessionsDir, readSessionRecords, describeSession } from "./config.mjs";
 
-const key = (f) => path.resolve(f).toLowerCase();
+const key = (f) => path.resolve(plainLogPath(f)).toLowerCase(); // a parent may have been compressed since
 
 // The conversation a log was last forked or resumed from: { file, how } or null.
 export function sessionParent(records) {
@@ -24,9 +24,7 @@ export function sessionParent(records) {
 // first. Logs nothing was typed into, and sub-agent logs, are left out unless
 // `include` (the running session) names them.
 export function buildSessionTree({ cwd = process.cwd(), include = null } = {}) {
-  let files = [];
-  const dir = projectSessionsDir(cwd);
-  try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort().map((f) => path.join(dir, f)); } catch { return []; }
+  const files = listSessionLogs(projectSessionsDir(cwd));
   const nodes = new Map();
   for (const file of files) {
     const records = readSessionRecords(file);

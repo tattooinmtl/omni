@@ -20,9 +20,9 @@ export function canAskInTerminal({ print = false, jsonOut = false, stdin = proce
 // should approve a command whose end they can't see. Control characters are
 // shown as "?", so a command can't draw over itself.
 const DETAIL_MAX = 6000;
-export function confirmQuestion(name, summary, max = 80) {
+export function confirmQuestion(name, summary, max = 80, { once = false } = {}) {
   const text = stripAnsi(String(summary || "")).replace(/\r\n/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "?").trim();
-  const ask = (what) => c.yellow(`  allow ${name}${what ? ` (${what})` : ""}? [y/N/a=always] `);
+  const ask = (what) => c.yellow(`  allow ${name}${what ? ` (${what})` : ""}? ${once ? "[y/N, this time only]" : "[y/N/a=always]"} `);
   if (text.length <= max && !text.includes("\n")) return { detail: "", question: ask(text) };
   const over = text.length - DETAIL_MAX;
   const shown = over > 0 ? `${text.slice(0, DETAIL_MAX)}\n… ${over} more characters NOT shown` : text;
@@ -40,8 +40,8 @@ export function oneShotAsker({ input = process.stdin, output = process.stdout } 
     // Ctrl-D or a closed stdin is a no.
     rl.on("close", () => { if (!answered) resolve(""); });
   });
-  const confirmTool = (name, summary) => {
-    const { detail, question } = confirmQuestion(name, summary, 160);
+  const confirmTool = (name, summary, info = {}) => {
+    const { detail, question } = confirmQuestion(name, summary, 160, { once: info?.once });
     if (detail) { stopStatus(); output.write(detail + "\n"); }
     return askLine(question);
   };
