@@ -509,5 +509,67 @@ await ok("/rewind off, on, status and clear", async () => {
   }
 });
 
+await ok("model files stay out even when the project's .gitignore takes them back in", async () => {
+  const dir = newWork("negated");
+  write(".gitignore", "*.gguf\n!/models/vocab-*.gguf\n", dir);
+  write("models/vocab-a.gguf", "weights", dir);
+  write("models/Vocab-B.GGUF", "weights", dir);
+  write("a.txt", "a", dir);
+  const c = new Checkpointer({ cwd: dir, home });
+  const e = await c.snapshot({});
+  assert.deepEqual(lsTree(c, e.tree), [".gitignore", "a.txt"]);
+  // One an older Omni already took is dropped from the next checkpoint, and left on disk.
+  spawnSync("git", [`--git-dir=${c.gitDir}`, `--work-tree=${dir}`, "add", "-f", "models/vocab-a.gguf"], { cwd: dir });
+  write("a.txt", "b", dir);
+  assert.deepEqual(lsTree(c, (await c.snapshot({})).tree), [".gitignore", "a.txt"]);
+  assert.ok(exists("models/vocab-a.gguf", dir));
+});
+
+await ok("a first snapshot is one pack, not a file per file, and restores byte for byte", async () => {
+  const dir = newWork("pack");
+  for (let i = 0; i < 300; i++) write(`d${i % 10}/f${i}.txt`, `file ${i}\r\nline\n`, dir);
+  write("empty.txt", "", dir);
+  const c = new Checkpointer({ cwd: dir, home });
+  const e = await c.snapshot({});
+  const counts = spawnSync("git", [`--git-dir=${c.gitDir}`, "count-objects", "-v"], { encoding: "utf8" }).stdout;
+  assert.ok(Number(/in-pack: (\d+)/.exec(counts)[1]) >= 300 && Number(/^count: (\d+)/m.exec(counts)[1]) < 50, counts);
+  assert.equal(lsTree(c, e.tree).length, 301);
+  write("d1/f1.txt", "changed", dir);
+  fs.rmSync(path.join(dir, "d2/f2.txt"));
+  await c.restore(e);
+  assert.equal(read("d1/f1.txt", dir), "file 1\r\nline\n");
+  assert.equal(read("d2/f2.txt", dir), "file 2\r\nline\n");
+});
+
+await ok("dropping a checkpoint frees what its pack held", async () => {
+  const dir = newWork("packfree");
+  write("old.txt", "only in the first checkpoint", dir);
+  const c = new Checkpointer({ cwd: dir, home });
+  await c.snapshot({});
+  const blob = spawnSync("git", ["hash-object", "old.txt"], { cwd: dir, encoding: "utf8" }).stdout.trim();
+  const has = () => spawnSync("git", [`--git-dir=${c.gitDir}`, "cat-file", "-e", blob]).status === 0;
+  assert.ok(has());
+  fs.rmSync(path.join(dir, "old.txt"));
+  write("new.txt", "second", dir);
+  const second = await c.snapshot({});
+  await maintainStore(c.dir, { ...cpm.DEFAULT_LIMITS, maxPerProject: 1 });
+  assert.ok(!has(), "the dropped checkpoint's file is still in the store");
+  assert.deepEqual(lsTree(c, second.tree), ["new.txt"]);
+});
+
+await ok("a folder that was only slow is tried again after a day, one that is too big after a week", () => {
+  const dir = newWork("slow");
+  const c = new Checkpointer({ cwd: dir, home });
+  const off = (reason, hours) => {
+    fs.mkdirSync(c.dir, { recursive: true });
+    fs.writeFileSync(c.disabledFile, JSON.stringify({ reason, time: Date.now() - hours * 3600e3, manual: false }));
+    return c.disabled;
+  };
+  assert.match(off("snapshotting took over 20s (folder too big or too slow)", 23), /took over/);
+  assert.equal(off("snapshotting took over 20s (folder too big or too slow)", 25), null);
+  assert.match(off("folder is 2.0 GB (limit 1.0 GB)", 25), /2\.0 GB/);
+  assert.equal(off("folder is 2.0 GB (limit 1.0 GB)", 24 * 7 + 1), null);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

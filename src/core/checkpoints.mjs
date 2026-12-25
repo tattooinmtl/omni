@@ -52,6 +52,12 @@ export const DEFAULT_EXCLUDES = [
   "**/blobs/sha256-*",
 ];
 
+// The binary kinds above are left out even when the project's own .gitignore
+// takes them back in ("!/models/ggml-vocab-*.gguf" in every llama.cpp), which
+// beats an exclude list: 213 MB of .gguf got in that way.
+const NEVER = new Set(DEFAULT_EXCLUDES.filter((p) => /^\*\.\w+$/.test(p) && p !== "*.log" && p !== "*.tmp").map((p) => p.slice(1)));
+const neverTaken = (rel) => NEVER.has(path.posix.extname(rel).toLowerCase()) || /(?:^|\/)blobs\/sha256-[^/]*$/.test(rel);
+
 export const DEFAULT_LIMITS = {
   maxFileMB: 50,          // a single file bigger than this isn't snapshotted
   maxWorkspaceMB: 1024,   // a folder bigger than this (after excludes) isn't checkpointed
@@ -61,6 +67,7 @@ export const DEFAULT_LIMITS = {
   keepDays: 14,           // checkpoints (and unused stores) older than this go
   maxTotalMB: 3072,       // all stores together
   disabledDays: 7,        // an automatic "off" is retried after this long
+  slowRetryDays: 1,       // the same when it was only slow (a busy disk, a cold cache)
 };
 
 const MB = 1024 * 1024;
@@ -281,7 +288,7 @@ export async function maintainStore(dir, limits = DEFAULT_LIMITS, { now = Date.n
       writeManifest(manifestFile, keep);
       // The index holds the last staged state; objects only it reaches are
       // kept by prune, which is what we want for the next snapshot's speed.
-      await storeGit(gitDir, ["prune", "--expire=now"], { timeoutMs: 300000 });
+      await freeUnreached(gitDir);
     }
 
     const counts = await storeGit(gitDir, ["count-objects", "-v"], { timeoutMs: 60000 });
@@ -297,12 +304,22 @@ export async function maintainStore(dir, limits = DEFAULT_LIMITS, { now = Date.n
   }
 }
 
+// Drop what no checkpoint reaches. prune only deletes loose objects, and a
+// first snapshot is one pack (addChecked), so packs are rewritten first.
+async function freeUnreached(gitDir) {
+  if (hasPacks(gitDir)) await storeGit(gitDir, ["repack", "-a", "-d", "-q"], { timeoutMs: 600000 });
+  await storeGit(gitDir, ["prune", "--expire=now"], { timeoutMs: 300000 });
+}
+function hasPacks(gitDir) {
+  try { return fs.readdirSync(path.join(gitDir, "objects", "pack")).some((f) => f.endsWith(".pack")); } catch { return false; }
+}
+
 // Free objects no checkpoint reaches (after a failed snapshot).
 export async function pruneStore(dir) {
   const lock = acquireStoreLock(dir);
   if (!lock) return false;
   try {
-    await storeGit(path.join(dir, "shadow.git"), ["prune", "--expire=now"], { timeoutMs: 300000 });
+    await freeUnreached(path.join(dir, "shadow.git"));
     return true;
   } finally {
     lock.release();
@@ -342,7 +359,8 @@ export class Checkpointer {
     if (why) return `checkpoints off here: ${why}`;
     const d = readJson(this.disabledFile);
     if (!d) return null;
-    if (!d.manual && Date.now() - Number(d.time || 0) > this.limits.disabledDays * DAY) {
+    const days = /^snapshotting took over/.test(d.reason || "") ? Math.min(this.limits.slowRetryDays, this.limits.disabledDays) : this.limits.disabledDays;
+    if (!d.manual && Date.now() - Number(d.time || 0) > days * DAY) {
       try { fs.unlinkSync(this.disabledFile); } catch { /* gone */ }
       return null;
     }
@@ -392,7 +410,7 @@ export class Checkpointer {
       `--git-dir=${this.gitDir}`, `--work-tree=${this.cwd}`, ...args,
     ], { cwd: this.cwd, input, timeoutMs, signal });
     if (!allow.includes(r.status)) {
-      const verb = args.find((a) => !a.startsWith("-")) || args[0];
+      const verb = args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "-c") || args[0];
       throw errorCode("EGIT", `git ${verb} failed: ${(r.stderr || r.stdout || "").trim().split(/\r?\n/)[0]}`);
     }
     return r.stdout;
@@ -425,15 +443,16 @@ export class Checkpointer {
       if (e.code === "EMAXBUFFER") return { files: Infinity, bytes: 0, big: [] };
       throw e;
     }
-    const paths = [...new Set(raw.split("\0").filter(Boolean))];
+    const gone = [];
+    const paths = [...new Set(raw.split("\0").filter(Boolean))].filter((p) => !neverTaken(p) || (gone.push(p), false));
     if (paths.length > this.limits.maxFiles && !this.forced()) return { files: paths.length, bytes: 0, big: [] };
     const maxFile = this.limits.maxFileMB * MB;
     let bytes = 0;
     const big = [];
     // keep: what may be staged (exactly these paths, nothing found later);
-    // gone: tracked paths no longer on disk.
+    // gone: what must not be in the index: tracked paths no longer on disk,
+    // and files that are never taken.
     const keep = [];
-    const gone = [];
     let i = 0;
     const worker = async () => {
       while (i < paths.length) {
@@ -456,6 +475,11 @@ export class Checkpointer {
   async addChecked(keep, gone, { deadline, signal }) {
     let list = keep;
     const drop = [...gone];
+    // The first snapshot of a folder stores every file. As one new file each,
+    // thousands take minutes on Windows; a threshold of 1 byte makes git
+    // stream them into a single pack instead. Later ones store only what
+    // changed, as loose objects, which are cheap to prune.
+    const pack = fs.existsSync(path.join(this.gitDir, "index")) ? [] : ["-c", "core.bigFileThreshold=1"];
     for (let attempt = 0; ; attempt++) {
       const present = [];
       for (const rel of list) (fs.existsSync(path.join(this.cwd, rel)) ? present : drop).push(rel);
@@ -467,7 +491,7 @@ export class Checkpointer {
       // Exit 1 = some files couldn't be read (open in another program): the
       // rest is staged, which beats no checkpoint.
       try {
-        await this.git(["--literal-pathspecs", "add", "-A", "--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: present.join("\0") + "\0", deadline, signal, allow: [0, 1] });
+        await this.git([...pack, "--literal-pathspecs", "add", "-A", "--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: present.join("\0") + "\0", deadline, signal, allow: [0, 1] });
         return present;
       } catch (e) {
         // A path vanished between the check above and git reading it: retry once.

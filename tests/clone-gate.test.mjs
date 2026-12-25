@@ -9,7 +9,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import readline from "node:readline";
 import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([a-zA-Z]:)/, "$1"));
@@ -123,6 +125,82 @@ await test("other git work and text that only mentions a clone don't ask", async
 
 await test("the system prompt tells the model not to clone on its own", () => {
   assert.match(systemPrompt(), /Never copy a repository to this PC[^\n]*asks the user and waits, in every mode/);
+});
+
+// The real program in auto mode, everything allowed, with a model that clones.
+await test("omni itself: auto mode waits; no answer and a no clone nothing, a yes clones, looking takes no checkpoint", async () => {
+  const { startMockProvider } = await load("tests/_mock-provider.mjs");
+  const mock = await startMockProvider();
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), "omni-clone-e2e-"));
+  const [h, work, src] = ["home", "work", "src"].map((d) => { const p = path.join(T, d); fs.mkdirSync(p); return p; });
+  const git = (...a) => execFileSync("git", a, { cwd: src });
+  git("init", "-q");
+  fs.writeFileSync(path.join(src, "a.txt"), "a");
+  git("add", ".");
+  git("-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "x");
+  fs.writeFileSync(path.join(work, "w.txt"), "w");
+  fs.writeFileSync(path.join(h, "settings.json"), JSON.stringify({
+    defaultModel: "mock/main", permissions: { "*": "allow" }, router: { enabled: false },
+    providers: { mock: { baseUrl: mock.baseUrl, apiKey: "k" } },
+    models: { "mock/main": { provider: "mock", id: "m", maxTokens: 256, contextWindow: 200000 } },
+  }));
+  const run = (args, stdio) => spawn(process.execPath, [path.join(root, "bin", "omni.mjs"), ...args], { cwd: work, env: { ...process.env, OMNI_HOME: h, OMNI_NO_HOOKS: "1" }, stdio });
+  const url = pathToFileURL(src).href;
+  const clones = (d) => ({ tool: "run_shell", args: { command: `git clone ${url} ${d}` } });
+  const has = (d) => fs.existsSync(path.join(work, d, "a.txt"));
+  const checkpoints = () => { try { return fs.readdirSync(path.join(h, "checkpoints")).filter((d) => fs.existsSync(path.join(h, "checkpoints", d, "checkpoints.jsonl"))).length; } catch { return 0; } };
+  const child = run(["--rpc", "--mode", "auto"], ["pipe", "pipe", "ignore"]);
+  try {
+    const seen = [], waiting = [];
+    readline.createInterface({ input: child.stdout }).on("line", (l) => {
+      let m; try { m = JSON.parse(l); } catch { return; }
+      seen.push(m);
+      for (const w of [...waiting]) if (w.match(m)) { waiting.splice(waiting.indexOf(w), 1); w.resolve(m); }
+    });
+    const waitFor = (match) => new Promise((resolve, reject) => {
+      const found = seen.find(match);
+      if (found) return resolve(found);
+      waiting.push({ match, resolve });
+      setTimeout(() => reject(new Error("timed out: " + JSON.stringify(seen.slice(-2)).slice(0, 500))), 60000).unref();
+    });
+    let id = 0;
+    const send = (method, params) => { const i = ++id; child.stdin.write(JSON.stringify({ id: i, method, params }) + "\n"); return waitFor((m) => m.id === i); };
+    const question = (n) => waitFor((m) => m.type === "confirm" && seen.filter((x) => x.type === "confirm").indexOf(m) === n);
+    await waitFor((m) => m.type === "ready");
+
+    mock.push({ tool: "run_shell", args: { command: "git --version; echo hi" } }, "looked");
+    await send("prompt", { text: "look" });
+    assert.equal(checkpoints(), 0, "looking took a checkpoint");
+
+    mock.push(clones("no"), "ok");
+    let turn = send("prompt", { text: "do I have the right version?" });
+    let q = await question(0);
+    assert.match(q.summary, /COPIES A REPO.*full history/);
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.ok(!has("no"), "cloned before the answer");
+    await send("confirm", { requestId: q.requestId, answer: "n" });
+    await turn;
+    assert.ok(!has("no"), "cloned after a no");
+
+    mock.push(clones("yes"), "ok");
+    turn = send("prompt", { text: "clone it" });
+    q = await question(1);
+    await send("confirm", { requestId: q.requestId, answer: "y" });
+    await turn;
+    assert.ok(has("yes"), "a yes must let it through");
+    assert.equal(checkpoints(), 1, "a clone is a change");
+
+    // A scripted run has no one to ask.
+    mock.push(clones("alone"), "done");
+    const alone = run(["-p", "--mode", "auto", "clone it"], "ignore");
+    await new Promise((r) => alone.on("close", r));
+    assert.ok(!has("alone"), "cloned with no one to ask");
+  } finally {
+    child.kill();
+    await new Promise((r) => (child.exitCode !== null || child.signalCode ? r() : child.on("close", r)));
+    await mock.close();
+    try { fs.rmSync(T, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may still hold it */ }
+  }
 });
 
 fs.rmSync(home, { recursive: true, force: true });

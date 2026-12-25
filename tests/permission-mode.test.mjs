@@ -148,6 +148,26 @@ await ok("isMutatingCall: edits, writes and non-read-only shell; not reads or pl
   assert.ok(!pm.isMutatingCall("project_todo", { action: "add" }));
 });
 
+// A question about C:\models snapshotted the whole folder (2026-12-24): these
+// counted as changes. The commands are that session's own.
+await ok("isMutatingCall: several looking commands, or a program's version, change nothing", () => {
+  const changes = (command) => pm.isMutatingCall("run_shell", { command });
+  for (const c of [
+    'cd C:\\models\\llama.cpp && git log --oneline -5 && echo "---BRANCH---" && git branch -a && git remote -v; git status --short',
+    "C:\\models\\llama.cpp\\llama-server.exe --version 2>&1 | head -20", '& "C:\\my dir\\x.exe" --version',
+    'x.exe --help 2>&1 | Select-String -Pattern "dory|nemotron"', "cd C:\\models; Get-ChildItem *.zip | Select-Object Name, Length",
+    "git -C ../x status; git diff 2>$null", "where cmake; where git",
+  ]) assert.ok(!changes(c), c);
+  for (const c of [
+    "git log; rm -rf x", "git status && git push", "echo hi > a.txt", "echo a >> b", "ls | tee b", "cd x; npm i", "echo $(rm x)", "echo `rm x`",
+    "ls | % { rm $_ }", "dir (Remove-Item x)", "x.exe --version y", "rm --version x", "x.exe &", "git status & del x", "git -C x reset --hard",
+    'echo "a\\"; rm x; echo "b"', "echo 'open; rm x", "git diff --output=x; ls", "ls\nrm x", "& ./build.ps1", "Get-ChildItem | Remove-Item",
+  ]) assert.ok(changes(c), c);
+  pm.setPermissionMode("plan");
+  assert.ok(!pm.planModeAllows("run_shell", { command: "git log; git status" }), "plan mode stays as strict as it was");
+  pm.setPermissionMode("default");
+});
+
 await ok("the system prompt says which mode is on, and only while it is", () => {
   const msgs = [{ role: "system", content: "BASE" }];
   pm.syncModeGuidance(msgs, "plan");
