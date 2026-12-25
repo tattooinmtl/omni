@@ -32,6 +32,7 @@ entries were rebuilt from git history).
   - A suite started on its own (`node tests/x.test.mjs`) still leaves its temp folder.
   - On Windows, disconnecting an MCP server stops only the shell around it; a server that ignores a closed input keeps running.
   - `computer-use` and `mcp-http-timeout` can still fail when suites run three at a time; they pass alone.
+  - `browser-actions` failed once in the final `npm test` (the browser had one tab more than expected) and passed in four other runs. Cause unknown; neither the browser tool nor that test changed here.
   - README doesn't list `/clean` yet.
 
 ## 3.6.92 — 2026-12-24
