@@ -653,6 +653,7 @@ export function systemPrompt() {
     "- File tools are workspace-scoped. Do not try to work outside the current directory unless the user changes cwd before launching Omni Agent.",
     "- To find where something is on the PC outside the workspace (a project, file or folder the user names), use search_pc: it searches every drive by name and returns paths. Don't tell the user you can't look elsewhere — search first, then give them the path (to work on it, they relaunch Omni from that folder).",
     "- Use run_shell with dry_run=true to inspect risk before uncertain commands.",
+    "- Never copy a repository to this PC (git clone, git_clone, gh repo clone, a repo zip) on your own initiative. First look for a copy already on the PC (search_pc), and to read a few files fetch just those (web_fetch, github). If a clone is really needed, say why and how big it is likely to be; Omni then asks the user and waits, in every mode. A question ('do I have the right version?') is answered, not acted on. Clone with --depth 1 unless the user wants the history, and delete any temporary folder you created or unpacked once you are done with it.",
     "- run_shell blocks obviously destructive commands unless allow_unsafe=true; set that only when the user explicitly authorized the exact action.",
     "- When searching, prefer specific patterns over broad ones to reduce noise.",
     "- If a tool call fails, read the error carefully and retry with corrected parameters. If a tool is DENIED by permissions, do not retry it — use another approach or ask the user.",
@@ -1022,6 +1023,9 @@ export async function checkPermission(name, summary, permissions, confirmTool, a
 // go through it too, judged as the command they amount to (toolCallCommand
 // in tools/index.mjs): the same call must not ask through run_shell and run
 // silently through a tool.
+//
+// Copying a whole repository (copiesRepo in tools/index.mjs) is one of these:
+// it asks in every mode, each time, and a yes covers that one call only.
 export const SHELL_GATED_TOOLS = new Set(["run_shell", "run_test", "start_process"]);
 export async function checkCommandRisk(name, args, confirmTool) {
   const shell = SHELL_GATED_TOOLS.has(name);
@@ -1033,17 +1037,19 @@ export async function checkCommandRisk(name, args, confirmTool) {
     if (risk.level !== "blocked" && !risk.destructive) return null;
   } else if (risk.level !== "blocked") return null;
   if (!confirmTool) {
-    return { allowed: false, message: `DENIED: this ${shell ? "command" : "call"} ${risk.reason}, which requires interactive confirmation, but this session is non-interactive.` };
+    return { allowed: false, message: `DENIED: this ${shell ? "command" : "call"} ${risk.reason}, which requires interactive confirmation, but this session is non-interactive.${risk.copiesRepo ? ` ${NO_OTHER_WAY}` : ""}` };
   }
   // The question names what it is about: the whole command, or the tool's target.
   const target = shell ? "" : `${argSummary(name, args || {})}: `;
   const what = shell ? `: ${command}` : "";
-  const answer = String((await confirmTool(name, `⚠ ${risk.level === "blocked" ? "HIGH RISK" : "DELETE"} — ${target}${risk.reason}${what}`, { gate: "risk", autoOk: false })) || "").trim().toLowerCase();
+  const answer = String((await confirmTool(name, `⚠ ${risk.copiesRepo ? "COPIES A REPO" : risk.level === "blocked" ? "HIGH RISK" : "DELETE"} — ${target}${risk.reason}${what}`, { gate: "risk", autoOk: false })) || "").trim().toLowerCase();
   if (answer === "y" || answer === "yes" || answer === "a" || answer === "always") {
     return { allowed: true, approvedUnsafe: true };
   }
-  return { allowed: false, message: `DENIED: the user declined this high-risk command (${risk.reason}).` };
+  return { allowed: false, message: `DENIED: the user declined this high-risk command (${risk.reason}).${risk.copiesRepo ? ` ${NO_OTHER_WAY}` : ""}` };
 }
+// With a refused clone: the same repository by another route is the same no.
+const NO_OTHER_WAY = "Don't get this repository another way (a zip, git init and fetch, a script, another tool). Carry on without it, or tell the user why it is needed.";
 
 // Extra gate for create_tool: writing + hot-loading + persisting a new
 // extension is the single most powerful tool in the registry — unlike a

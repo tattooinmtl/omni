@@ -391,13 +391,37 @@ export function isDeleteCommand(command) {
   return DELETE_PATTERNS.some((re) => re.test(c));
 }
 
+// A command that copies a whole repository onto this disk: git clone, gh repo
+// clone, a submodule, a repository archive, degit. Always the user's decision
+// (checkCommandRisk in agent.mjs asks in every mode): asked only whether a
+// folder held the right llama.cpp, a model cloned a 1.2 GB fork.
+// Returns why it asks, or null.
+const COPIES_REPO = [
+  /\bgit(?:\.exe)?["']?\s+(?:-\S+\s+(?:(?!clone\b)[^\s;&|]+\s+)?)*clone\b/,
+  /\bg(?:h|lab)(?:\.exe)?["']?\s+repo\s+(?:clone\b|fork\b[^\n;&|]*\s--clone\b)/,
+  /\bgit(?:\.exe)?["']?\s+submodule\s+(?:add\b|update\b[^\n;&|]*\s--init\b)/,
+  /\bgithub\.com\/[^\s"']+\/(?:archive|zipball|tarball)\b|\bcodeload\.github\.com\/|\/-\/archive\//,
+  /\b(?:degit|tiged)(?:@\S+)?\s+[^\s-]/,
+];
+// Text that only mentions a clone: a commit message, a search pattern. One
+// with a $( ) or a backtick in it can run something, so it stays.
+const MENTIONS = /(\s(?:-[a-z]*m|--message)(?:=|\s*)|\b(?:rg|grep|findstr|select-string)\b[^\n;&|"']*)(?:"(?:(?!\$\()[^"`])*"|'[^']*')/g;
+export function copiesRepo(command) {
+  const c = plainGit(command).toLowerCase().replace(MENTIONS, "$1x");
+  if (!COPIES_REPO.some((re) => re.test(c))) return null;
+  const full = COPIES_REPO.slice(0, 2).some((re) => re.test(c)) && !/\s--(?:depth|shallow-since|shallow-exclude)\b/.test(c);
+  return `copies a whole repository onto this disk${full ? ", with its full history (no --depth 1)" : ""}`;
+}
+
 export function commandRisk(command) {
   const raw = plainGit(command);
   const c = raw.toLowerCase();
   const destructive = isDeleteCommand(c);
+  const copies = copiesRepo(command);
   const hit = BLOCKED_PATTERNS.find(({ re, caseSensitive }) => re.test(caseSensitive ? raw : c));
   if (hit) return { level: "blocked", reason: hit.reason, destructive };
   if (touchesOmniInstall(command)) return { level: "blocked", reason: "writes into Omni's own install or settings (extensions, omni.config.json, keys) from the shell", destructive };
+  if (copies) return { level: "blocked", reason: copies, destructive, copiesRepo: true };
   if (destructive) return { level: "caution", reason: "deletes or removes something", destructive };
   const elevated = [
     /\bnpm\s+(install|i)\b/,
@@ -445,6 +469,16 @@ export function toolCallCommand(name, args = {}, { cwd = process.cwd() } = {}) {
       return a.action === "create" && a.force ? "git tag -f x" : null;
     case "git_remote":
       return a.action === "remove" ? "git remote remove x" : null;
+    case "git_clone":
+      return Number.isInteger(a.depth) && a.depth > 0 ? "git clone --depth 1 x" : "git clone x";
+    // Text that reaches a shell or a program some other way. Only a clone is
+    // looked for: the rest of it isn't a command line to judge.
+    case "process_input":
+    case "execute_code": {
+      const text = String((name === "execute_code" ? a.code : a.input) ?? "");
+      // spawn("git", ["clone", …]) reads as git clone once the quotes and commas go.
+      return copiesRepo(text) || copiesRepo(text.replace(/["'`,[\]\s]+/g, " ")) ? "git clone x" : null;
+    }
     default:
       return null;
   }
