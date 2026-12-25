@@ -25,8 +25,9 @@ entries were rebuilt from git history).
 - Still open:
   - A clone hidden inside a script file, a build step (CMake FetchContent, npm git dependencies), `git fetch` of a URL into an empty repository, or another agent that Omni starts (`opencode`) is not seen by the check.
   - A first checkpoint of 10,000 files or more can still pass the 20 s limit: `C:\models` did, at 20.4 s, so it stays without checkpoints. Nothing is left behind when that happens.
-  - `computer-use` and `mcp-http-timeout` failed when the suites ran four at a time, and passed when run alone.
+  - `computer-use` (twice), `mcp-http-timeout` and `audit-low-commands` (once each) failed when the suites ran three or four at a time, and passed when run alone.
   - The test suites leave thousands of `omni-*` folders in the Temp folder.
+  - A test run can leave its `omni-mcp-sse-*` server running (seen in two runs of two).
   - README's `/yolo` text doesn't list clones yet.
 
 ## 3.6.91 — 2026-12-22
