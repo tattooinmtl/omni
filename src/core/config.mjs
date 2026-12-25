@@ -1641,7 +1641,6 @@ export class Session {
         schemaVersion: L0_SCHEMA_VERSION,
         ...record,
       }, this.file));
-      this._summarize(stamped);
       // One write at a time, in the order the records came: callers don't all
       // wait, and a tool result must not land before its call.
       const file = this.file;
@@ -1651,6 +1650,7 @@ export class Session {
       const settled = write.catch(() => {}).then(() => { if (this._lastWrite === settled) this._lastWrite = null; });
       this._lastWrite = settled; // a failed write doesn't stop the next
       await write;
+      this._summarize(stamped); // after the log: it must not hide a log that can't be written
       // "session events -> L0 immutable conversation log" (NewPlanConversion.md)
       // — every captured record pulses the L0 node in the /neuralview map.
       publishActivity({ kind: "l0_event", eventType: record.type || "event" });

@@ -8,6 +8,32 @@ Each entry's **Shipped** line reads:
 `PR · merge commit · branch · session`. A `—` means it wasn't recorded (older
 entries were rebuilt from git history).
 
+## 3.6.93 — 2026-12-24
+
+- **Shipped:** this PR · — · TattooAI/checkpoint-snapshot-perf-171530 · a8c72978-715b-428a-a1fb-40bec76b63b9
+- **One temp folder per session, erased when the session ends.** Commands Omni runs, programs from `execute_code`, and the video, speech and PDF tools write their temp files in `omni-temp/<session>` inside the system's temp folder.
+  - A program the session left running keeps the folder. After a crash, a later Omni erases it once the session and its programs are gone. What can't be checked is kept.
+  - New `/clean`, and `omni clean` outside a session: lists what is left and why the rest is kept, then asks (`yes` skips the question). A running session is never touched. It also covers the folders that older versions and crashed installs left, once a day old.
+  - The system prompt says where temp files go and to clean with `omni clean`.
+- **A slim summary per session.** `summary.md` beside each log holds what was asked and done, files changed, what is left (the unfinished request and open todos) and the resume code. It is a few KB, made without a model, and rewritten as the work goes on. `/resume` shows what was left; `/history` and `session_search` give its path.
+- **Smaller session logs.**
+  - A picture is stored once in `agent/session-pictures` instead of twice as text in the log.
+  - Logs untouched for 30 days are compressed, never deleted; `/resume`, `/history`, `/tree` and session codes read them as before. The original goes only after the copy has been read back and matches.
+  - On copies of 23 real logs: 103 MB became 48 MB, and every record came back the same.
+- **Test runs clean up.** `npm test` gives each suite its own temp folder and erases it, stops programs a suite left running, and clears what a stopped run left. The MCP test's server now ends with its test.
+- Tests: `session-temp` (10, one drives the real program), `session-log` (10), `run-temp` (3).
+- Still open:
+  - Programs that choose their own folder (Visual Studio) and Omni's MCP and language servers don't use the session folder. A browser profile is still erased by the browser tool. Installs (`llama`, `runtime`, packages) still use the system temp folder and erase it themselves.
+  - A program two starts away from a command that has ended, with no file open in the folder, isn't recognised on Windows. On a Mac this goes for any program left in the background.
+  - The Linux check (reading `/proc`) was not run on Linux here, only its decision was tested.
+  - Pictures an earlier version damaged with `[redacted]` stay in their old logs as they are.
+  - Version 3.6.92 or older can't read compressed logs or the new picture entries.
+  - Nothing deletes pictures, as nothing deletes logs.
+  - A suite started on its own (`node tests/x.test.mjs`) still leaves its temp folder.
+  - On Windows, disconnecting an MCP server stops only the shell around it; a server that ignores a closed input keeps running.
+  - `computer-use` and `mcp-http-timeout` can still fail when suites run three at a time; they pass alone.
+  - README doesn't list `/clean` yet.
+
 ## 3.6.92 — 2026-12-24
 
 - **Shipped:** this PR · — · TattooAI/checkpoint-snapshot-perf-171530 · a8c72978-715b-428a-a1fb-40bec76b63b9

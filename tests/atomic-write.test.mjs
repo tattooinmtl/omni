@@ -107,6 +107,9 @@ await ok("no module writes a state file with a raw fs.writeFileSync", () => {
     // A throwaway probe file that is written, read, and deleted immediately
     // to test whether the folder is writable at all.
     ["src/core/workspace.mjs", 1],
+    // A lock file: it has to fail when the file exists ("wx"), and a rename
+    // over the top never does.
+    ["src/core/session-archive.mjs", 1],
     // The tmp-file write INSIDE okf's own atomic write helper.
     ["packages/okf/server.mjs", 1],
     // Screenshots the user asked for: an output file, not state.

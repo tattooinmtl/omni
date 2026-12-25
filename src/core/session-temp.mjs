@@ -20,6 +20,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { atomicWriteFileSync } from "./atomic-write.mjs";
 
 const NAME = /^(\d+)-[0-9a-f]{6}$/;
 const DAY = 86_400_000;
@@ -49,7 +50,7 @@ function own() {
     const dir = path.join(root, name);
     fs.mkdirSync(root, { recursive: true });
     // The note first: a folder is never there without its owner.
-    fs.writeFileSync(path.join(root, `${name}.json`), JSON.stringify({ pid: process.pid, started: Math.round(Date.now() - process.uptime() * 1000), cwd: process.cwd() }));
+    atomicWriteFileSync(path.join(root, `${name}.json`), JSON.stringify({ pid: process.pid, started: Math.round(Date.now() - process.uptime() * 1000), cwd: process.cwd() }));
     fs.mkdirSync(dir, { mode: 0o700 });
     mine = { root, name, dir };
     process.on("exit", releaseSessionTemp);

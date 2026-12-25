@@ -128,6 +128,49 @@ await test("an Omni started by an Omni gets a folder beside it, not inside", () 
   assert.equal(systemTemp(), base);
 });
 
+// The real program with a model that writes a temp file and a project file.
+await test("omni itself: temp files in its own folder, a summary beside the log, /clean spares it, nothing left after exit", async () => {
+  const { startMockProvider } = await import(url("tests/_mock-provider.mjs"));
+  const mock = await startMockProvider();
+  const [h, work] = ["e2e-home", "e2e-work"].map((d) => { const p = path.join(base, d); fs.mkdirSync(p); return p; });
+  fs.writeFileSync(path.join(h, "settings.json"), JSON.stringify({
+    defaultModel: "mock/main", permissions: { "*": "allow" }, router: { enabled: false }, checkpoints: false,
+    providers: { mock: { baseUrl: mock.baseUrl, apiKey: "k" } },
+    models: { "mock/main": { provider: "mock", id: "m", maxTokens: 256, contextWindow: 200000 } },
+  }));
+  const child = spawn(process.execPath, [path.join(repo, "bin", "omni.mjs"), "--rpc", "--mode", "auto"], { cwd: work, env: { ...env, OMNI_HOME: h, OMNI_NO_HOOKS: "1" }, stdio: ["pipe", "pipe", "pipe"] });
+  try {
+    const seen = [];
+    let said = ""; // a command's own output goes to stderr: stdout is the protocol
+    child.stderr.on("data", (d) => { said += d; });
+    let rest = "";
+    child.stdout.on("data", (d) => { rest += d; const ls = rest.split("\n"); rest = ls.pop(); for (const l of ls) try { seen.push(JSON.parse(l)); } catch { /* not JSON */ } });
+    let id = 0;
+    const send = async (method, params) => {
+      const i = ++id;
+      child.stdin.write(JSON.stringify({ id: i, method, params }) + "\n");
+      assert.ok(await until(() => seen.some((m) => m.id === i)), "no answer: " + JSON.stringify(seen.slice(-2)).slice(0, 400));
+      return seen.find((m) => m.id === i);
+    };
+    await until(() => seen.some((m) => m.type === "ready"));
+    const cmd = win ? "Set-Content (Join-Path $env:TEMP 'scratch.txt') hi" : "echo hi > \"$TMPDIR/scratch.txt\"";
+    mock.push({ tool: "run_shell", args: { command: cmd } }, { tool: "write_file", args: { path: "page.html", content: "<p>hi</p>" } }, "The page is ready.");
+    await send("prompt", { text: "make the page" });
+    const [name] = entries().filter((n) => fs.existsSync(path.join(root, n, "scratch.txt")));
+    assert.ok(name?.startsWith(child.pid + "-"), "in " + entries());
+    const md = fs.readdirSync(path.join(h, "sessions"), { recursive: true }).map(String).find((p) => p.endsWith("summary.md"));
+    const text = fs.readFileSync(path.join(h, "sessions", md), "utf8");
+    assert.match(text, /\*\*make the page\*\* → The page is ready\./);
+    assert.match(text, /- page\.html/);
+    assert.ok((await send("command", { line: "/clean yes" })).result?.ok);
+    assert.match(said, /something still uses them[\s\S]*this session/);
+    assert.ok(fs.existsSync(path.join(root, name, "scratch.txt")), "/clean must not touch the running session");
+    child.stdin.end();
+    assert.ok(await until(() => child.exitCode !== null), "still running");
+    assert.ok(await until(() => !fs.existsSync(path.join(root, name))), "left: " + entries());
+  } finally { child.kill(); mock.close?.(); }
+});
+
 killAll();
 process.on("exit", () => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5 }); } catch { /* temp */ } });
 console.log(`\n${n} passed`);

@@ -151,6 +151,15 @@ await test("an old log's inline pictures move out; damaged lines and base64 stay
   assert.equal(readSessionLog(f)[2].result.base64, bad);
 });
 
+await test("two sweeps at once: the second leaves it; a dead one's lock doesn't block", () => {
+  const f = path.join(SESSIONS_DIR, "x", "2026-02-02T00-00-00-000Z.jsonl"), lock = path.join(SESSIONS_DIR, ".archive.lock");
+  fs.writeFileSync(f, '{"type":"user","content":"a"}\n'); old(f);
+  for (const held of [String(process.pid), ""]) { fs.writeFileSync(lock, held); assert.deepEqual(archiveOldSessions(), { logs: 0, left: 1, bytes: 0 }); }
+  fs.writeFileSync(lock, "999999999");
+  assert.equal(archiveOldSessions().logs, 1);
+  assert.ok(!fs.existsSync(lock));
+});
+
 await test("the start-up job does it in a program of its own, and starts none for nothing", async () => {
   assert.equal(startArchive(), null);
   old(shot.file);

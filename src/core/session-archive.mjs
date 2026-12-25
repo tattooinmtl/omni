@@ -22,10 +22,14 @@ function lock(file) {
     try { fs.writeFileSync(file, String(process.pid), { flag: "wx" }); return () => { try { fs.unlinkSync(file); } catch { /* gone */ } }; } catch (e) { if (e.code !== "EEXIST") return null; }
     let pid = 0;
     try { pid = Number(fs.readFileSync(file, "utf8")); } catch { continue; }
-    if (pid && pidAlive(pid)) return null;
+    if (pid ? pidAlive(pid) : lockAge(file) < 60_000) return null; // no number yet: just being made
     try { fs.unlinkSync(file); } catch { return null; }
   }
   return null;
+}
+
+function lockAge(file) {
+  try { return Date.now() - fs.statSync(file).mtimeMs; } catch { return Infinity; }
 }
 
 export function archiveOldSessions({ sessionsDir = SESSIONS_DIR, days, now } = {}) {
