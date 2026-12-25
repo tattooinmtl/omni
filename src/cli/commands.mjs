@@ -141,6 +141,15 @@ async function rewindAdmin(ctx, sub, rest) {
   } catch (e) { warnLine(e.message); }
 }
 
+// After a resume: what that conversation had not finished.
+function sayLeft(session) {
+  const left = session?.leftToDo?.() || [];
+  if (!left.length) return;
+  infoLine("left to do:");
+  for (const l of left.slice(0, 6)) console.log(`    ${l}`);
+  if (left.length > 6) console.log(`    … and ${left.length - 6} more`);
+}
+
 export const COMMANDS = [
   // ── Session ────────────────────────────────────────────────────────────
   {
@@ -351,6 +360,7 @@ export const COMMANDS = [
         const n = await resumeSessionInto(ctx, file);
         infoLine(`resumed "${info.title || info.code}" from ${formatWhen(info.started || info.updated)}: ${n} message(s)`);
         if (info.cwd && path.resolve(info.cwd).toLowerCase() !== process.cwd().toLowerCase()) warnLine(`that conversation happened in ${info.cwd}`);
+        sayLeft(ctx.session);
         return;
       }
       const sessions = Session.list({ exclude: ctx.session?.file });
@@ -375,6 +385,7 @@ export const COMMANDS = [
       if (!pick) { warnLine(`no session "${want}" here — /resume lists them`); return; }
       const n = await resumeSessionInto(ctx, pick.file);
       infoLine(`resumed "${pick.title || pick.id}" from ${formatWhen(pick.started || pick.updated)}: ${n} message(s)`);
+      sayLeft(ctx.session);
     },
   },
   {
@@ -396,7 +407,7 @@ export const COMMANDS = [
     handler: async (ctx) => {
       const from = ctx.session;
       if (!from?.file || !from.conversationLength) { warnLine("nothing to fork yet: say something first"); return; }
-      const records = readSessionRecords(from.file);
+      const records = readSessionRecords(from.file, { pictures: true });
       const fork = new Session();
       await copyConversation(records, fork, { type: "forked_from", file: from.file, code: from.code });
       fork._cost = { ...from.cost };
@@ -451,7 +462,7 @@ export const COMMANDS = [
       format = format || ext || "md";
       if (file && !ext) file += "." + format;
       if (!ctx.session?.file) { warnLine("nothing to export"); return; }
-      const records = readSessionRecords(ctx.session.file);
+      const records = readSessionRecords(ctx.session.file, { pictures: true });
       const info = describeSession(ctx.session.file, records);
       try {
         const out = exportSession(records, { format, file, title: info.title || "Omni session", code: info.code, started: formatWhen(info.started) });

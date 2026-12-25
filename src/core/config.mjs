@@ -2,7 +2,8 @@
 //
 // Layout (mirrors pi's ~/.pi/agent):
 //   <home>/settings.json          provider + model config
-//   <home>/sessions/<cwd-slug>/<ts>.jsonl    one line per message/event
+//   <home>/sessions/<cwd-slug>/<ts>.jsonl    one line per message/event (session-log.mjs)
+//   <home>/sessions/<cwd-slug>/<ts>/summary.md   what was asked, done and left (session-summary.mjs)
 //
 // <home> resolves to %OMNI_HOME% if set, otherwise <install-dir>/agent,
 // where install-dir is the Omni Agent project root (parent of this file's dir).
@@ -19,6 +20,8 @@ import { opencodeKeyFor } from "./opencode-auth.mjs";
 import { getLastProvider, setLastProvider } from "./last-provider.mjs";
 import { isConversationRecord } from "./session-export.mjs";
 import { recordSession } from "./brain/store.mjs";
+import { listSessionLogs, findSessionLog, readSessionLog, firstSessionRecord, sessionLogId, storePictures } from "./session-log.mjs";
+import { SessionSummary, projectTodos } from "./session-summary.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INSTALL_ROOT = path.resolve(__dirname, "..", "..");
@@ -1337,10 +1340,8 @@ function sessionSlug(cwd = process.cwd()) {
   if (fs.existsSync(path.join(SESSIONS_DIR, own))) pick = own;
   else {
     let others = 0, mine = false;
-    let files = [];
-    try { files = fs.readdirSync(path.join(SESSIONS_DIR, slug)).filter((f) => f.endsWith(".jsonl")); } catch { /* new here */ }
-    for (const f of files) {
-      const from = sessionCwd(path.join(SESSIONS_DIR, slug, f));
+    for (const f of listSessionLogs(path.join(SESSIONS_DIR, slug))) {
+      const from = firstSessionRecord(f)?.cwd;
       if (!from) continue;
       if (same(from) === me) { mine = true; break; }
       others++;
@@ -1352,31 +1353,15 @@ function sessionSlug(cwd = process.cwd()) {
   return pick;
 }
 
-// The folder a session log was started in: on its first line.
-function sessionCwd(file) {
-  let fd;
-  try {
-    fd = fs.openSync(file, "r");
-    const buf = Buffer.alloc(4096);
-    const line = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0)).toString("utf8").split("\n")[0];
-    return JSON.parse(line).cwd || null;
-  } catch { return null; }
-  finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
-}
-
 // Folder holding the session logs for `cwd`.
 export function projectSessionsDir(cwd = process.cwd()) {
   return path.join(SESSIONS_DIR, sessionSlug(cwd));
 }
 
-export function readSessionRecords(file) {
-  try {
-    return fs.readFileSync(file, "utf8").split(/\r?\n/)
-      .map((l) => { if (!l.trim()) return null; try { return JSON.parse(l); } catch { return null; } })
-      .filter(Boolean);
-  } catch {
-    return [];
-  }
+// The records of a session log, compressed since or not. { pictures: true }
+// puts the pixels back, for a conversation that goes on.
+export function readSessionRecords(file, opts) {
+  return readSessionLog(file, opts);
 }
 
 // What you typed, as opposed to the notes Omni adds to the conversation on
@@ -1405,6 +1390,11 @@ export function sessionCode(file) {
   return `omni-session-${ms.toString(36)}-${folderHash(path.basename(path.dirname(file)))}`;
 }
 
+// Where a session's slim summary is (core/session-summary.mjs).
+export function sessionSummaryPath(file) {
+  return path.join(path.dirname(file), sessionLogId(file), "summary.md");
+}
+
 export function isSessionCode(text) {
   return CODE_RE.test(String(text || "").trim().toLowerCase());
 }
@@ -1420,8 +1410,8 @@ export function resolveSessionCode(code) {
   try { dirs = fs.readdirSync(SESSIONS_DIR); } catch { return null; }
   for (const d of dirs) {
     if (folderHash(d) !== m[2]) continue;
-    const file = path.join(SESSIONS_DIR, d, name);
-    if (fs.existsSync(file)) return file;
+    const file = findSessionLog(path.join(SESSIONS_DIR, d, name));
+    if (file) return file;
   }
   return null;
 }
@@ -1445,7 +1435,7 @@ export function describeSession(file, records = readSessionRecords(file)) {
   let mtime = null;
   try { mtime = fs.statSync(file).mtime.toISOString(); } catch { /* gone */ }
   return {
-    id: path.basename(file, ".jsonl"),
+    id: sessionLogId(file),
     code: sessionCode(file),
     file,
     cwd: start.cwd || null,
@@ -1582,6 +1572,7 @@ export class Session {
     this.kind = kind;
     this._cost = emptyCost();
     this._contextTokens = 0; // tokens in the CURRENT conversation (last request)
+    this._summary = kind === "main" ? new SessionSummary({ code: this.code }) : null;
     this.append({ type: "session_start", cwd: process.cwd(), time: new Date().toISOString(), kind });
     // Live-layer session + project nodes for /neuralview — one per launch
     // and one per cwd, so the graph gains a visible root the moment omni
@@ -1645,11 +1636,12 @@ export class Session {
     if (record?.type === "rewind" && Number.isInteger(record.keep)) this._conversationLength = Math.min(this.conversationLength, record.keep);
     else if (isConversationRecord(record)) this._conversationLength = this.conversationLength + 1;
     try {
-      const stamped = deepRedact({
+      const stamped = deepRedact(storePictures({
         eventId: stableEventId(),
         schemaVersion: L0_SCHEMA_VERSION,
         ...record,
-      });
+      }, this.file));
+      this._summarize(stamped);
       // One write at a time, in the order the records came: callers don't all
       // wait, and a tool result must not land before its call.
       const file = this.file;
@@ -1675,6 +1667,25 @@ export class Session {
       this.appendFailures = (this.appendFailures || 0) + 1;
       return false;
     }
+  }
+
+  // What is not done yet, one line each (the summary's "Left to do").
+  leftToDo() {
+    return this._summary?.left(projectTodos(process.cwd())) || [];
+  }
+
+  // <time>/summary.md: rewritten when a turn ends, and every 15 s while one
+  // is running, so a killed session has one too.
+  _summarize(record) {
+    if (!this._summary) return;
+    try {
+      const ended = this._summary.feed(record);
+      if (!ended && Date.now() - (this._summaryAt || 0) < 15_000) return;
+      const text = this._summary.render({ todos: projectTodos(this._summary.cwd || process.cwd()) });
+      if (!text) return;
+      this._summaryAt = Date.now();
+      atomicWriteFileSync(sessionSummaryPath(this.file), redactForModel(text));
+    } catch { /* the log is what counts */ }
   }
 
   addCost(usage) {
@@ -1720,12 +1731,9 @@ export class Session {
   // session running now, which is the newest file the moment Omni starts).
   static list({ cwd = process.cwd(), exclude = null, limit = 60 } = {}) {
     const dir = projectSessionsDir(cwd);
-    let files = [];
-    try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort().reverse(); } catch { return []; }
     const skip = exclude ? path.resolve(exclude).toLowerCase() : null;
     const out = [];
-    for (const f of files) {
-      const file = path.join(dir, f);
+    for (const file of listSessionLogs(dir).reverse()) {
       if (skip && path.resolve(file).toLowerCase() === skip) continue;
       const info = describeSession(file);
       if (info.kind !== "main" || !info.prompts) continue;
@@ -1736,7 +1744,7 @@ export class Session {
   }
 
   static load(file) {
-    const records = readSessionRecords(file);
+    const records = readSessionRecords(file, { pictures: true });
     return records.length ? { file, records } : null;
   }
 

@@ -8,7 +8,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { SESSIONS_DIR, projectSessionsDir, readSessionRecords, describeSession } from "./config.mjs";
+import { listSessionLogs } from "./session-log.mjs";
+import { SESSIONS_DIR, projectSessionsDir, readSessionRecords, describeSession, sessionSummaryPath } from "./config.mjs";
 import { rankChunks, tokenize } from "./bm25.mjs";
 
 const MAX_FILES = 300;
@@ -23,12 +24,7 @@ function sessionFiles(scope, cwd) {
   } else {
     dirs.push(projectSessionsDir(cwd));
   }
-  const files = [];
-  for (const dir of dirs) {
-    try {
-      for (const f of fs.readdirSync(dir)) if (f.endsWith(".jsonl")) files.push(path.join(dir, f));
-    } catch { /* missing dir */ }
-  }
+  const files = dirs.flatMap(listSessionLogs);
   // Newest first by name (names are ISO timestamps), capped.
   return files.sort((a, b) => path.basename(b).localeCompare(path.basename(a))).slice(0, MAX_FILES);
 }
@@ -111,6 +107,8 @@ export function formatHits(hits, { scope = "project", cwd = process.cwd() } = {}
     lines.push(`${formatWhen(s.started || s.updated)} · "${s.title || "(untitled)"}"${elsewhere ? ` · in ${s.cwd}` : ""}`);
     lines.push(`  ${h.role}: ${h.snippet}`);
     lines.push(`  resume: /resume ${s.code}${elsewhere ? "  (from another folder)" : ""}`);
+    const summary = s.file && sessionSummaryPath(s.file);
+    if (summary && fs.existsSync(summary)) lines.push(`  what was done and left: ${summary}`);
   }
   if (scope !== "all") lines.push("", "(searched this project only; scope \"all\" searches every project)");
   return lines.join("\n");

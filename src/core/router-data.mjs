@@ -11,6 +11,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { listSessionLogs } from "./session-log.mjs";
 import { SESSIONS_DIR, projectSessionsDir, readSessionRecords, describeSession } from "./config.mjs";
 import { effectiveRecords } from "./session-export.mjs";
 import { INSTALL_ROOT } from "../paths.mjs";
@@ -53,10 +54,7 @@ export function exportRouterData({ cwd = process.cwd(), all = false, out = path.
   else dirs.push(projectSessionsDir(cwd));
   const seen = new Map();
   for (const dir of dirs) {
-    let files = [];
-    try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")); } catch { continue; }
-    for (const f of files) {
-      const file = path.join(dir, f);
+    for (const file of listSessionLogs(dir)) {
       const records = readSessionRecords(file);
       if (describeSession(file, records).kind !== "main") continue;
       for (const row of labelTurns(records)) seen.set(row.text.toLowerCase(), row);
