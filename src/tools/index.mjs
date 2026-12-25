@@ -19,6 +19,7 @@ import { chooseSubagentModel, recordOutcome, TASK_KINDS } from "../core/model-ch
 import { getWorkspaceScope } from "../core/workspace.mjs";
 import { atomicWriteFileSync } from "../core/atomic-write.mjs";
 import { killTree } from "../core/kill-tree.mjs";
+import { sessionTempEnv, noteCommand } from "../core/session-temp.mjs";
 import { gitBinary } from "../core/git-run.mjs";
 
 // The search, list and git tools run their command with spawnSync, which
@@ -669,7 +670,9 @@ async function runShellCommand({ command, timeout_ms = 120000, allow_unsafe = fa
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
         detached: process.platform !== "win32", // own process group, so the whole tree can be killed
+        ...(inv ? {} : { env: sessionTempEnv() }), // its temp files go in this session's folder
       });
+      if (!inv) noteCommand(child.pid);
     } catch (e) {
       resolveRun(clip(`[spawn error: ${e.message}]\n[exit code: null]`));
       return;
@@ -3431,7 +3434,9 @@ async function startManagedProcess({ command, cwd = ".", name, allow_unsafe = fa
     cwd: procCwd,
     stdio: ["pipe", "pipe", "pipe"], // stdin piped so process_input can answer prompts / drive REPLs
     windowsHide: true,
+    ...(inv ? {} : { env: sessionTempEnv() }),
   });
+  if (!inv) noteCommand(child.pid);
   // Swallow stdin errors (EPIPE when the child closes stdin early or exits)
   // so a process_input write to a dying child can't crash the whole session —
   // the exit handler below records the state either way.

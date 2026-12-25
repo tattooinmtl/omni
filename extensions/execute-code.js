@@ -22,8 +22,8 @@
 
 import { fork } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { sessionTempDir, sessionTempEnv, noteCommand } from "../src/core/session-temp.mjs";
 
 const MAX_CALLS = 200;
 const MAX_OUTPUT = 60_000;
@@ -70,7 +70,7 @@ async function executeCode(args = {}, ctx = {}) {
   const { tools, runTool } = await import("../src/tools/index.mjs");
   const names = tools.map((t) => t.function?.name).filter((n) => n && callable(n));
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omni-code-"));
+  const dir = fs.mkdtempSync(path.join(sessionTempDir(), "omni-code-"));
   const file = path.join(dir, "program.mjs");
   fs.writeFileSync(file, wrap(code));
   const timeoutMs = Math.max(1000, Math.min(Number(args.timeout_ms) || 120_000, 15 * 60_000));
@@ -83,9 +83,10 @@ async function executeCode(args = {}, ctx = {}) {
   return await new Promise((resolve) => {
     const child = fork(file, [], {
       cwd: process.cwd(), silent: true, execArgv: [],
-      env: { ...process.env, OMNI_CODE_TOOLS: JSON.stringify(names) },
+      env: { ...sessionTempEnv(), OMNI_CODE_TOOLS: JSON.stringify(names) },
       windowsHide: true,
     });
+    noteCommand(child.pid);
     child.stdout.on("data", take);
     child.stderr.on("data", take);
     let timedOut = false, aborted = false, ended = false;

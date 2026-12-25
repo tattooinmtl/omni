@@ -40,6 +40,7 @@ import { shouldOfferLearning, learnPrompt } from "../core/skill-learn.mjs";
 import { unreadCount } from "../core/scheduler.mjs";
 import { getPermissionMode, cyclePermissionMode, modeLabel } from "../core/permission-mode.mjs";
 import { Checkpointer, sweepCheckpoints, formatBytes } from "../core/checkpoints.mjs";
+import { sweepSessionTemps } from "../core/session-temp.mjs";
 import { updateNotice, refreshUpdateCacheInBackground } from "../integrations/update-check.mjs";
 import { PasteFilter, pasteInsertion, expandPastes, PASTE_START, PASTE_END } from "./paste.mjs";
 import { createFooter, stripAnsi } from "./footer.mjs";
@@ -829,6 +830,10 @@ export async function startRepl(ctx, { resumeMode = false } = {}) {
   const sweepTimer = setTimeout(() => {
     sweepCheckpoints({ limits: ctx.settings.checkpoints }).then((r) => {
       if (r.freedBytes > 50 * 1024 * 1024) noteLine(`cleared ${formatBytes(r.freedBytes)} of old checkpoints`);
+    }).catch(() => {});
+    // Temp folders of sessions that crashed (core/session-temp.mjs).
+    sweepSessionTemps().then((r) => {
+      if (r.bytes > 50 * 1024 * 1024) noteLine(`cleared ${formatBytes(r.bytes)} of temp files from sessions that are gone`);
     }).catch(() => {});
   }, 10000);
   sweepTimer.unref?.();

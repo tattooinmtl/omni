@@ -8,6 +8,7 @@
 import { syntheticUser } from "../core/synthetic.mjs";
 import fs from "node:fs";
 import { Checkpointer, clearAllCheckpoints, formatBytes } from "../core/checkpoints.mjs";
+import { cleanCommand, CLEAN_USAGE } from "./clean-cmd.mjs";
 import path from "node:path";
 import readline from "node:readline";
 import { spawnSync } from "node:child_process";
@@ -1565,6 +1566,14 @@ export const COMMANDS = [
     name: "dashboard", aliases: ["products"], usage: PRODUCTS_USAGE, category: "Tools",
     summary: "the Omni products dashboard in your browser: what's installed and running, install, start, and link apps to the brains",
     handler: (ctx, arg) => runProductsCommand(ctx, arg),
+  },
+
+  {
+    name: "clean", aliases: [], usage: CLEAN_USAGE, category: "Tools",
+    summary: "erase temp files left by Omni sessions that are gone: shows the list first, never touches a running session",
+    handler: (ctx, arg) => cleanCommand(ctx, arg, {
+      pick: ctx.canRaw ? async (title) => (await runArrowPicker([{ id: "no", label: "No, keep them" }, { id: "yes", label: "Yes, erase them" }], { ctx, title })) === "yes" : null,
+    }),
   },
 
   // ── Packages & Integrations ───────────────────────────────────────────

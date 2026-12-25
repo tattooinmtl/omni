@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { IMAGE_CACHE } from "../src/core/config.mjs";
+import { sessionTempDir } from "../src/core/session-temp.mjs";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 
@@ -329,7 +330,7 @@ export default {
       if (!duration) throw new Error(`could not probe duration of ${p} (ffprobe missing or file unreadable)`);
 
       const workDir = path.join(
-        os.tmpdir(),
+        sessionTempDir(),
         `omni-video-${process.pid}-${crypto.createHash("sha1").update(full).digest("hex").slice(0, 8)}`
       );
       fs.mkdirSync(workDir, { recursive: true });

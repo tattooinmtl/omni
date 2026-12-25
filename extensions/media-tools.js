@@ -18,6 +18,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveContained } from "./file-tools.js";
+import { sessionTempDir } from "../src/core/session-temp.mjs";
 
 const HOME = process.env.OMNI_HOME || path.join(os.homedir(), ".omni");
 export const MEDIA_DIR = path.join(HOME, "media");
@@ -150,7 +151,7 @@ async function speechToText(args = {}) {
     const ffmpeg = which("ffmpeg");
     if (!isPcmWav(file) && !ffmpeg) return "speech_to_text error: this file isn't a 16-bit PCM WAV, and ffmpeg isn't installed to convert it (winget install ffmpeg)";
     if (ffmpeg) {
-      converted = path.join(os.tmpdir(), `omni-stt-${process.pid}-${Date.now()}.wav`);
+      converted = path.join(sessionTempDir(), `omni-stt-${process.pid}-${Date.now()}.wav`);
       const c = await run(ffmpeg, ["-y", "-loglevel", "error", "-i", file, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", converted], { timeoutMs: 10 * 60_000 });
       if (c.code !== 0) return `speech_to_text error: ffmpeg could not read it: ${(c.err || "").trim().split(/\r?\n/).pop()}`;
       input = converted;

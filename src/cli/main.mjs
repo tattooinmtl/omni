@@ -114,6 +114,13 @@ export async function main(args) {
     process.exit(0);
   }
 
+  // `omni clean [yes]`: list the temp files Omni left, then erase the ones no
+  // session needs. Only this exact form; "omni clean up the readme" is a prompt.
+  if (args[0] === "clean" && (args.length === 1 || (args.length === 2 && /^(--)?yes$/i.test(args[1])))) {
+    const { cleanCommand } = await import("./clean-cmd.mjs");
+    process.exit((await cleanCommand(null, args[1] || "")) ? 0 : 1);
+  }
+
   // --version / -V before anything else: no settings load, no workspace
   // prompt, no network. "What version am I on?" has to be answerable even
   // when the install is half-broken — that's usually when you're asking.
